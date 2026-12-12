@@ -1,6 +1,6 @@
 // 서비스 워커: 앱 화면 파일을 저장해 두어 빨리 열리게 하고, "홈 화면에 추가"를 가능하게 해요.
 // 파일을 고쳐서 다시 올릴 때는 아래 버전 숫자를 올려 주세요. (예: v2 → v3)
-const CACHE = 'dm-shell-v17';
+const CACHE = 'dm-shell-v46';
 const SHELL = [
   './',
   './index.html',
@@ -10,6 +10,7 @@ const SHELL = [
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/apple-touch-icon.png',
+  './icons/badge-96.png',
 ];
 
 self.addEventListener('install', (e) => {
@@ -45,23 +46,52 @@ self.addEventListener('push', (e) => {
   let data = {};
   try { data = e.data ? e.data.json() : {}; } catch { data = { body: e.data ? e.data.text() : '' }; }
   e.waitUntil((async () => {
-    // 앱을 보고 있는 중이면 알림을 띄우지 않음 (아이폰·사파리는 매번 띄워야 해서 예외)
+    // 지금 그 대화방을 실제로 보고 있을 때만 알림 생략.
+    // (안드로이드는 화면을 꺼도 '보고 있음'으로 남는 경우가 있어서, 앱에 직접 물어보고
+    //  대답이 없으면(=화면 꺼짐·백그라운드) 무조건 알림을 띄워요)
     const ua = self.navigator.userAgent || '';
-    const mustShow = /Safari/.test(ua) && !/Chrome|Chromium|CriOS|Android|Edg/.test(ua);
-    if (!mustShow) {
-      const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-      if (wins.some((w) => w.visibilityState === 'visible' && w.focused)) return;
-    }
-    await self.registration.showNotification(data.title || 'DM', {
+    const mustShow = data.kind === 'test' || (/Safari/.test(ua) && !/Chrome|Chromium|CriOS|Android|Edg/.test(ua));
+    if (!mustShow && data.kind === 'message' && await isViewing(data.url)) return;
+    await self.registration.showNotification(data.title || 'inbox', {
       body: data.body || '',
       tag: data.tag || undefined,
       renotify: !!data.tag,
       icon: 'icons/icon-192.png',
-      badge: 'icons/icon-192.png',
+      badge: 'icons/badge-96.png',      // 안드로이드 상태 표시줄용 흰색 아이콘
       data: { url: data.url || '#/' },
       requireInteraction: !!data.requireInteraction,
       vibrate: data.kind === 'call' ? [400, 200, 400, 200, 400] : [200, 100, 200],
+      timestamp: Date.now(),
     });
+  })());
+});
+
+// 열려 있는 앱에게 "지금 이 화면 보고 있어?" 물어보기 (0.5초 안에 대답 없으면 아니라고 봄)
+async function isViewing(url) {
+  const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  const answers = await Promise.all(wins.map((w) => new Promise((resolve) => {
+    const ch = new MessageChannel();
+    const t = setTimeout(() => resolve(false), 500);
+    ch.port1.onmessage = (ev) => {
+      clearTimeout(t);
+      const a = ev.data || {};
+      resolve(!!a.active && a.hash === url);
+    };
+    try { w.postMessage({ type: 'ping' }, [ch.port2]); } catch { clearTimeout(t); resolve(false); }
+  })));
+  return answers.some(Boolean);
+}
+
+// 폰이 알림 등록 정보를 바꾸면(안드로이드에서 가끔 생김) 바로 새로 등록해 두고,
+// 다음에 앱을 열 때 서버에 새 정보를 알려줘요.
+self.addEventListener('pushsubscriptionchange', (e) => {
+  e.waitUntil((async () => {
+    try {
+      const opts = e.oldSubscription ? e.oldSubscription.options : null;
+      if (opts && opts.applicationServerKey) {
+        await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: opts.applicationServerKey });
+      }
+    } catch { /* 앱을 열면 다시 등록돼요 */ }
   })());
 });
 

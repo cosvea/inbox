@@ -3,22 +3,25 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />
-  <title>DM</title>
+  <title>inbox</title>
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#16a34a" id="launch-theme" />
   <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-  <meta name="apple-mobile-web-app-title" content="DM" />
+  <meta name="apple-mobile-web-app-title" content="inbox" />
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="icons/icon-192.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <div id="app">
-    <div class="splash"><div class="spinner"></div></div>
+  <!-- 앱을 열 때 나오는 화면 (앱 아이콘처럼 초록 + 종이비행기) -->
+  <div id="launch">
+    <svg class="plane" viewBox="0 0 100 100" aria-hidden="true"><polygon points="79,23 45,56 53,79" fill="#fff" fill-opacity=".78"/><polygon points="45,56 42,70 53,79" fill="#fff" fill-opacity=".55"/><polygon points="79,23 20,47 45,56" fill="#fff"/></svg>
   </div>
+  <div id="app"></div>
   <script type="module" src="app.js"></script>
   <script>
     if ('serviceWorker' in navigator) {
