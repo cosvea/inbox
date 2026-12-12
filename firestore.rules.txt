@@ -1,0 +1,143 @@
+rules_version = '2';
+
+// 이 내용을 Firebase 콘솔 → Firestore Database → 규칙(Rules) 탭에 통째로 붙여넣고 "게시"를 누르세요.
+// 누가 어떤 데이터를 읽고 쓸 수 있는지 정하는 "보안 규칙"이에요.
+// 이게 없으면 아무나 남의 메시지를 읽을 수 있으니 꼭 적용하세요.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function userPath(uid) { return /databases/$(database)/documents/users/$(uid); }
+    function isPrivate(uid) { return get(userPath(uid)).data.get('isPrivate', false) == true; }
+    function acceptedFollower(follower, followee) {
+      let p = /databases/$(database)/documents/follows/$(follower + '_' + followee);
+      return exists(p) && get(p).data.status == 'accepted';
+    }
+
+    // ---------------- 아이디 중복 방지 ----------------
+    match /usernames/{name} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if signedIn()
+        && name.matches('^[a-z0-9._]{3,20}$')
+        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == request.auth.uid
+        && getAfter(userPath(request.auth.uid)).data.usernameLower == name;
+      allow update, delete: if false;
+    }
+
+    // ---------------- 프로필 ----------------
+    function validProfile(d) {
+      return d.keys().hasOnly(['username', 'usernameLower', 'displayName', 'bio', 'photo', 'isPrivate', 'createdAt'])
+        && d.displayName is string && d.displayName.size() <= 30
+        && d.bio is string && d.bio.size() <= 150
+        && d.photo is string && d.photo.size() <= 150000
+        && d.isPrivate is bool;
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.auth.uid == uid
+        && validProfile(request.resource.data)
+        && request.resource.data.username == request.resource.data.usernameLower
+        && request.resource.data.createdAt == request.time
+        // app.js의 ID_DOMAIN을 바꾸면 여기도 똑같이 바꿔야 해요
+        && request.auth.token.email == request.resource.data.usernameLower + '@users.dmapp.example'
+        && getAfter(/databases/$(database)/documents/usernames/$(request.resource.data.usernameLower)).data.uid == uid;
+      allow update: if signedIn() && request.auth.uid == uid
+        && validProfile(request.resource.data)
+        && request.resource.data.username == resource.data.username
+        && request.resource.data.usernameLower == resource.data.usernameLower
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if false;
+    }
+
+    // ---------------- 팔로우 ----------------
+    // 문서 ID = "팔로우하는사람uid_팔로우받는사람uid"
+    match /follows/{fid} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['follower', 'followee', 'status', 'createdAt'])
+        && request.resource.data.follower == request.auth.uid
+        && request.resource.data.followee != request.auth.uid
+        && fid == request.auth.uid + '_' + request.resource.data.followee
+        && exists(userPath(request.resource.data.followee))
+        && ((isPrivate(request.resource.data.followee) && request.resource.data.status == 'pending')
+            || (!isPrivate(request.resource.data.followee) && request.resource.data.status == 'accepted'));
+      // 비공개 계정 주인이 요청을 수락
+      allow update: if signedIn()
+        && resource.data.followee == request.auth.uid
+        && resource.data.status == 'pending'
+        && request.resource.data.status == 'accepted'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'acceptedAt']);
+      // 언팔로우(내가) 또는 팔로워 삭제/요청 거절(상대가)
+      allow delete: if signedIn()
+        && (resource.data.follower == request.auth.uid || resource.data.followee == request.auth.uid);
+    }
+
+    // ---------------- 대화방 ----------------
+    // 1:1 대화: 문서 ID = "dm_작은uid_큰uid"
+    function needsRequest(other) {
+      return isPrivate(other) && !acceptedFollower(request.auth.uid, other);
+    }
+    function requestOk(other, rf) {
+      return (needsRequest(other) && rf == [other]) || (!needsRequest(other) && rf.size() == 0);
+    }
+    function validNewDM(cid, d) {
+      return d.members.size() == 2
+        && d.members[0] < d.members[1]
+        && cid == 'dm_' + d.members[0] + '_' + d.members[1]
+        && ((d.members[0] == request.auth.uid && requestOk(d.members[1], d.requestFor))
+            || (d.members[1] == request.auth.uid && requestOk(d.members[0], d.requestFor)));
+    }
+    function validNewConv(cid, d) {
+      return d.keys().hasOnly(['members', 'isGroup', 'name', 'createdBy', 'requestFor', 'createdAt', 'updatedAt', 'lastRead', 'lastMessage'])
+        && d.members is list && request.auth.uid in d.members
+        && d.createdBy == request.auth.uid
+        && d.name is string && d.name.size() <= 40
+        && d.requestFor is list
+        && d.lastRead is map
+        && ((d.isGroup == true && d.members.size() >= 2 && d.members.size() <= 50 && d.requestFor.size() == 0)
+            || (d.isGroup == false && validNewDM(cid, d)));
+    }
+    function validConvUpdate() {
+      let d = request.resource.data;
+      let o = resource.data;
+      return d.diff(o).affectedKeys().hasOnly(['lastRead', 'lastMessage', 'updatedAt', 'requestFor', 'name', 'members'])
+        // 1:1 대화는 멤버·이름 변경 불가
+        && (o.isGroup == true || (d.members == o.members && d.name == o.name))
+        // 그룹: 다른 사람을 내보낼 수는 없고, 추가하거나 내가 나가는 것만 가능
+        && d.members.hasAll(o.members.removeAll([request.auth.uid]))
+        && d.members.size() <= 50
+        && d.name is string && d.name.size() <= 40
+        // 요청함: 나 자신만 요청 목록에서 빠질 수 있음(=수락)
+        && (d.requestFor == o.requestFor || d.requestFor == o.requestFor.removeAll([request.auth.uid]))
+        // 읽음 표시: 내 것만 바꿀 수 있음
+        && d.lastRead.diff(o.lastRead).affectedKeys().hasOnly([request.auth.uid]);
+    }
+
+    match /conversations/{cid} {
+      allow get: if signedIn() && (resource == null || request.auth.uid in resource.data.members);
+      allow list: if signedIn() && request.auth.uid in resource.data.members;
+      allow create: if signedIn() && validNewConv(cid, request.resource.data);
+      allow update: if signedIn() && request.auth.uid in resource.data.members && validConvUpdate();
+      // 받은 메시지 요청 삭제(거절)
+      allow delete: if signedIn() && resource.data.isGroup == false && request.auth.uid in resource.data.requestFor;
+
+      match /messages/{mid} {
+        allow read: if signedIn()
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(cid)).data.members;
+        allow create: if signedIn()
+          && request.auth.uid in getAfter(/databases/$(database)/documents/conversations/$(cid)).data.members
+          && request.resource.data.keys().hasOnly(['senderId', 'text', 'image', 'w', 'h', 'system', 'createdAt'])
+          && request.resource.data.senderId == request.auth.uid
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.get('text', '') is string
+          && request.resource.data.get('text', '').size() <= 2000
+          && request.resource.data.get('image', '').size() <= 750000;
+        allow update, delete: if false;
+      }
+    }
+  }
+}
