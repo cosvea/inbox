@@ -13,3 +13,4 @@ export const firebaseConfig = {
 // ② 앱 이름 (화면 위쪽, 로그인 화면에 표시돼요)
 //    홈 화면 아이콘 아래 이름은 manifest.webmanifest와 index.html에서 바꿔요.
 export const APP_NAME = "DM";
+export const PUSH_SERVER_URL = "https://dm-push.alclsalcls9999.workers.dev/";
