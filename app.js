@@ -3,6 +3,7 @@
 //  Firebase Authentication + Cloud Firestore, 서버 없이 GitHub Pages에서 동작
 // =====================================================================
 import { firebaseConfig, APP_NAME } from './firebase-config.js';
+import * as appConfig from './firebase-config.js';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js';
 import {
   getAuth, onAuthStateChanged, createUserWithEmailAndPassword,
@@ -143,6 +144,7 @@ async function followUser(uid) {
   await setDoc(doc(db, 'follows', `${me.uid}_${uid}`), {
     follower: me.uid, followee: uid, status: fresh.isPrivate ? 'pending' : 'accepted', createdAt: serverTimestamp(),
   });
+  notifyServer({ type: 'follow', followee: uid });
 }
 async function unfollowUser(uid) {
   await deleteDoc(doc(db, 'follows', `${me.uid}_${uid}`));
@@ -540,6 +542,7 @@ async function startApp(user) {
     history.pushState({ fromHome: true }, '', target);
   }
   route();
+  refreshPushSubscription();
 }
 
 function renderShell() {
@@ -745,6 +748,8 @@ function viewInbox() {
   // 평소 메시지함
   function renderNormal() {
     list.replaceChildren();
+    const pushTip = pushTipBanner();
+    if (pushTip) list.append(pushTip);
     if (!isStandalone() && !tipClosed) {
       const tip = h('div', { class: 'install-tip' },
         h('div', {}, h('b', {}, '앱처럼 쓰려면 '), '아이폰은 사파리 공유 버튼, 안드로이드는 크롬 메뉴(⋮)에서 "홈 화면에 추가"를 눌러 주세요.'),
@@ -1062,6 +1067,7 @@ function viewChat(cid) {
       if (image) Object.assign(msg, { image, w, h: hh });
       b.set(doc(collection(convRef, 'messages')), msg);
       await b.commit();
+      notifyServer({ type: 'message', convId: cid }); // 상대방 폰으로 알림
     }
   }
 
@@ -1510,6 +1516,7 @@ function viewProfile(param) {
       await setDoc(doc(db, 'follows', `${me.uid}_${uid}`), {
         follower: me.uid, followee: uid, status: fresh.isPrivate ? 'pending' : 'accepted', createdAt: serverTimestamp(),
       });
+      notifyServer({ type: 'follow', followee: uid });
       loadCounts();
     } catch (e) { console.error(e); toast(authErrorText(e)); }
   }
@@ -1618,8 +1625,9 @@ function viewEdit() {
         h('div', {}, h('div', { class: 't' }, '비공개 계정'),
           h('div', { class: 'd' }, '팔로우를 내가 승인해야 하고, 나를 팔로우하지 않는 사람의 메시지는 요청함으로 가요.')),
         priv),
+      pushSettingsRow(),
       h('div', { style: 'margin-top:28px' },
-        h('button', { class: 'btn block danger', onclick: async () => { if (confirm('로그아웃할까요?')) { navStack.length = 0; history.replaceState(null, '', HOME); await signOut(auth); } } }, '로그아웃')),
+        h('button', { class: 'btn block danger', onclick: async () => { if (confirm('로그아웃할까요?')) { await disablePush().catch(() => {}); navStack.length = 0; history.replaceState(null, '', HOME); await signOut(auth); } } }, '로그아웃')),
     )),
   ));
 }
@@ -1912,6 +1920,7 @@ async function startCall(otherUid, video) {
   }
   if (call.finished) return;
   flushLocalCands(call, 'callerCandidates');
+  notifyServer({ type: 'call', callId: call.id }); // 앱이 꺼져 있어도 알림이 가게
   setCallStatus(call, video ? '영상 통화 거는 중...' : '전화 거는 중...');
   startTone('ringback');
   watchCallDoc(call);
@@ -2039,4 +2048,160 @@ async function logCall(call, connected, duration) {
     b.update(convRef, { updatedAt: now, lastMessage: { text, senderId: me.uid, at: now, system: true, image: false } });
     await b.commit();
   } catch (e) { console.warn('통화 기록', e); }
+}
+
+
+// =====================================================================
+//  ⑩ 푸시 알림 — 앱이 꺼져 있어도 메시지·전화·팔로우 알림 받기
+//     firebase-config.js에 PUSH_SERVER_URL(알림 서버 주소)이 있어야 작동해요.
+// =====================================================================
+const PUSH_SERVER = String(appConfig.PUSH_SERVER_URL || '').trim().replace(/\/+$/, '');
+
+function isIOS() {
+  return /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+function pushSupported() {
+  return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+}
+function b64ToBytes(b64) {
+  const s = b64.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((b64.length + 3) % 4);
+  return Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+}
+function pushFlagKey() { return `pushOn_${me?.uid}`; }
+
+async function pushApi(path, body) {
+  const token = await auth.currentUser.getIdToken();
+  return fetch(PUSH_SERVER + path, {
+    method: 'POST', keepalive: true,
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+// 상대방에게 알림 보내 달라고 서버에 요청 (실패해도 앱 동작에는 영향 없음)
+function notifyServer(body) {
+  if (!PUSH_SERVER || !auth.currentUser) return;
+  pushApi('/notify', body).catch(() => {});
+}
+
+// 'no-server' | 'need-install' | 'unsupported' | 'blocked' | 'on' | 'off'
+async function pushStatus() {
+  if (!PUSH_SERVER) return 'no-server';
+  if (isIOS() && !isStandalone()) return 'need-install';
+  if (!pushSupported()) return 'unsupported';
+  if (Notification.permission === 'denied') return 'blocked';
+  if (Notification.permission !== 'granted') return 'off';
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    let flag = null;
+    try { flag = localStorage.getItem(pushFlagKey()); } catch { /* 무시 */ }
+    return sub && flag === '1' ? 'on' : 'off';
+  } catch { return 'off'; }
+}
+
+async function enablePush() {
+  const st = await pushStatus();
+  if (st === 'no-server') throw new Error('알림 서버 주소가 아직 설정되지 않았어요');
+  if (st === 'need-install') throw new Error('아이폰은 홈 화면에 추가한 앱에서만 알림을 켤 수 있어요');
+  if (st === 'unsupported') throw new Error('이 기기·브라우저는 알림을 지원하지 않아요');
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') throw new Error('알림이 차단돼 있어요. 폰 설정에서 이 앱의 알림을 허용해 주세요');
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) {
+    const res = await fetch(PUSH_SERVER + '/vapid');
+    if (!res.ok) throw new Error('알림 서버에 연결할 수 없어요');
+    const { publicKey } = await res.json();
+    sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(publicKey) });
+  }
+  const r = await pushApi('/subscribe', { subscription: sub.toJSON() });
+  if (!r.ok) {
+    const msg = (await r.json().catch(() => ({}))).error;
+    throw new Error('알림 서버 등록 실패' + (msg ? `: ${msg}` : ''));
+  }
+  try { localStorage.setItem(pushFlagKey(), '1'); localStorage.setItem(`${pushFlagKey()}_t`, String(Date.now())); } catch { /* 무시 */ }
+}
+
+async function disablePush() {
+  try { localStorage.removeItem(pushFlagKey()); } catch { /* 무시 */ }
+  if (!pushSupported()) return;
+  const reg = await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.getSubscription();
+  if (!sub) return;
+  if (PUSH_SERVER && auth.currentUser) await pushApi('/unsubscribe', { endpoint: sub.endpoint }).catch(() => {});
+  await sub.unsubscribe().catch(() => {});
+}
+
+// 앱을 열 때 하루에 한 번, 이 기기 정보를 서버에 다시 알려줌 (기기 정보가 바뀌었을 때 대비)
+async function refreshPushSubscription() {
+  try {
+    if ((await pushStatus()) !== 'on') return;
+    const last = Number(localStorage.getItem(`${pushFlagKey()}_t`)) || 0;
+    if (Date.now() - last < 24 * 3600 * 1000) return;
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (!sub) return;
+    const r = await pushApi('/subscribe', { subscription: sub.toJSON() });
+    if (r.ok) localStorage.setItem(`${pushFlagKey()}_t`, String(Date.now()));
+  } catch { /* 무시 */ }
+}
+
+// 알림을 누르면 열린 앱이 그 화면으로 이동
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('message', (e) => {
+    if (e.data && e.data.type === 'open' && typeof e.data.url === 'string' && me) go(e.data.url);
+  });
+}
+
+// 설정 화면의 "알림" 줄
+function pushSettingsRow() {
+  const desc = h('div', { class: 'd' }, '확인 중...');
+  const btn = h('button', { class: 'btn sm' }, '...');
+  const row = h('div', { class: 'toggle-row' }, h('div', {}, h('div', { class: 't' }, '알림'), desc), btn);
+  async function refresh() {
+    const st = await pushStatus();
+    btn.disabled = false;
+    btn.style.display = '';
+    btn.className = 'btn sm';
+    const texts = {
+      'no-server': ['알림 서버가 아직 연결되지 않았어요.', null],
+      'need-install': ['아이폰은 홈 화면에 추가한 앱에서만 알림을 받을 수 있어요.', null],
+      unsupported: ['이 기기·브라우저는 알림을 지원하지 않아요.', null],
+      blocked: ['알림이 차단돼 있어요. 폰 설정에서 이 앱의 알림을 허용해 주세요.', null],
+      on: ['메시지·전화·팔로우 알림을 받고 있어요.', '끄기'],
+      off: ['앱이 꺼져 있어도 메시지·전화·팔로우 알림을 받아요.', '켜기'],
+    }[st];
+    desc.textContent = texts[0];
+    if (!texts[1]) { btn.style.display = 'none'; return; }
+    btn.textContent = texts[1];
+    if (st === 'off') btn.classList.add('primary');
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        if (st === 'on') { await disablePush(); toast('이 기기의 알림을 껐어요'); }
+        else { await enablePush(); toast('알림을 켰어요'); }
+      } catch (e) { console.error(e); toast(e.message || '알림 설정에 실패했어요', 3500); }
+      refresh();
+    };
+  }
+  refresh();
+  return row;
+}
+
+// 메시지함 위쪽 "알림 켜기" 안내 (한 번 닫으면 안 보임)
+function pushTipBanner() {
+  if (!PUSH_SERVER || !pushSupported() || (isIOS() && !isStandalone())) return null;
+  if (Notification.permission !== 'default') return null;
+  try { if (localStorage.getItem(`pushTipClosed_${me.uid}`) === '1') return null; } catch { /* 무시 */ }
+  const close = () => { tip.remove(); try { localStorage.setItem(`pushTipClosed_${me.uid}`, '1'); } catch { /* 무시 */ } };
+  const tip = h('div', { class: 'install-tip push-tip' },
+    h('div', { style: 'flex:1' }, h('b', {}, '알림 켜기 '), '앱이 꺼져 있어도 메시지와 전화를 놓치지 않아요.'),
+    h('button', { class: 'btn sm primary', style: 'font-size:13px', onclick: async () => {
+      try { await enablePush(); toast('알림을 켰어요'); close(); }
+      catch (e) { toast(e.message || '알림을 켜지 못했어요', 3500); }
+    } }, '켜기'),
+    h('button', { 'aria-label': '닫기', onclick: close }, '×'),
+  );
+  return tip;
 }

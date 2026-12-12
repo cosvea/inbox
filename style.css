@@ -439,3 +439,6 @@ textarea.field { height: auto; padding: 12px 14px; resize: none; }
 .call.video.connected .call-name { font-size: 18px; margin-top: 0; }
 .call.video.connected .call-status { font-size: 14px; }
 .call.video.cam-off .call-local { opacity: .25; }
+
+.push-tip { align-items: center; }
+.push-tip > button[aria-label="닫기"] { margin-left: 0; }
