@@ -11,7 +11,7 @@ import {
 import {
   getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, collection, query,
   where, orderBy, limit, limitToLast, onSnapshot, serverTimestamp, writeBatch,
-  getDocs, getCountFromServer, arrayRemove, arrayUnion,
+  getDocs, getCountFromServer, arrayRemove, arrayUnion, addDoc,
 } from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js';
 
 const fbApp = initializeApp(firebaseConfig);
@@ -88,8 +88,9 @@ function h(tag, props, ...kids) {
 const ICON = {
   back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
   edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg>',
-  chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3C7 3 3 6.6 3 11c0 2.4 1.2 4.6 3.1 6L5.5 21l4-2.1c.8.2 1.6.3 2.5.3 5 0 9-3.6 9-8s-4-8.2-9-8.2z"/></svg>',
-  chatFill: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3C7 3 3 6.6 3 11c0 2.4 1.2 4.6 3.1 6L5.5 21l4-2.1c.8.2 1.6.3 2.5.3 5 0 9-3.6 9-8s-4-8.2-9-8.2z"/></svg>',
+  // 메시지 탭: 앱 로고와 같은 모양의 종이비행기 (평소: 테두리 / 선택됨: 채움)
+  chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"><path d="M22 2.5L2 10.6l8.5 3.1-1 4.7 3.7 3.1z"/><path d="M22 2.5L10.5 13.7"/></svg>',
+  chatFill: '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"><path d="M22 2.5L2 10.6l8.5 3.1-1 4.7 3.7 3.1z"/><path d="M22 2.5L10.5 13.7" fill="none" style="stroke:var(--bg)" stroke-width="1.6" stroke-linecap="round"/></svg>',
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>',
   searchBold: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>',
   heart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 20s-7.5-4.6-9.3-9.2C1.5 7.6 3.6 4.5 7 4.5c2 0 3.5 1.1 5 3 1.5-1.9 3-3 5-3 3.4 0 5.5 3.1 4.3 6.3C19.5 15.4 12 20 12 20z"/></svg>',
@@ -98,6 +99,13 @@ const ICON = {
   info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/></svg>',
   lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 018 0v3"/></svg>',
   settings: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
+  phone: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M5 3.5h3.2l1.6 4.2-2.1 1.4a11 11 0 006.2 6.2l1.4-2.1 4.2 1.6V18a2.5 2.5 0 01-2.7 2.5C9.6 19.9 4.1 14.4 3.5 7.2A2.5 2.5 0 015 3.5z"/></svg>',
+  video: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="2.5" y="6" width="13" height="12" rx="3"/><path d="M15.5 10.5l6-3.5v10l-6-3.5z"/></svg>',
+  mic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21"/></svg>',
+  micOff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21M4 4l16 16"/></svg>',
+  camOff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="13" height="12" rx="3"/><path d="M15.5 10.5l6-3.5v10l-6-3.5zM3 3l18 18"/></svg>',
+  flip: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9a8 8 0 0114-3l2 2M20 15a8 8 0 01-14 3l-2-2"/><path d="M20 4v4h-4M4 20v-4h4"/></svg>',
+  hangup: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 9c-3.7 0-7.2 1.2-9.3 3.3a1.6 1.6 0 000 2.3l1.6 1.6a1.6 1.6 0 002 .2l2.3-1.4a1.6 1.6 0 00.7-1.6l-.3-1.6a13 13 0 016 0l-.3 1.6a1.6 1.6 0 00.7 1.6l2.3 1.4a1.6 1.6 0 002-.2l1.6-1.6a1.6 1.6 0 000-2.3C19.2 10.2 15.7 9 12 9z"/></svg>',
 };
 
 function icon(name) { return h('span', { html: ICON[name], style: 'display:contents' }); }
@@ -211,14 +219,52 @@ function header({ back, left, title, titleEl, right, big }) {
     h('div', { class: 'header-inner' },
       back ? h('button', {
         class: 'icon-btn', 'aria-label': '뒤로',
-        onclick: () => (typeof back === 'string' ? go(back) : (history.length > 1 ? history.back() : go('#/'))),
+        onclick: () => (typeof back === 'string' ? go(back, { replace: true }) : goBack()),
       }, icon('back')) : (left || null),
       titleEl || h('div', { class: 'title' + (big ? ' big' : '') }, title || ''),
       right || null,
     ));
 }
 
-function go(hash) { if (location.hash !== hash) location.hash = hash; else route(); }
+// ---------------------------------------------------------------------
+//  화면 이동 기록
+//  - 브라우저(폰) 기록에는 항상 [메시지함, 지금 화면] 두 칸만 남겨요.
+//    그래서 화면 왼쪽 끝에서 쓸어넘기기(뒤로 가기 제스처)나 안드로이드 뒤로 버튼을 쓰면
+//    바로 전 화면이 아니라 언제나 메시지함으로 돌아가요.
+//  - 화면 위쪽의 < 버튼은 앱 안에서 따로 기억해 둔 바로 전 화면으로 가요.
+// ---------------------------------------------------------------------
+const HOME = '#/';
+const isHome = (hsh) => !hsh || hsh === '#' || hsh === HOME;
+const navStack = [];
+
+function go(hash, { replace = false } = {}) {
+  const cur = location.hash || HOME;
+  if (hash === cur) { route(); return; }
+  if (isHome(hash)) {
+    navStack.length = 0;
+    if (history.state && history.state.fromHome) history.back(); // 쌓인 기록 없이 메시지함으로
+    else { history.replaceState(null, '', HOME); route(); }
+    return;
+  }
+  if (!replace) navStack.push(cur);
+  if (isHome(cur)) history.pushState({ fromHome: true }, '', hash);
+  else history.replaceState({ fromHome: !!(history.state && history.state.fromHome) }, '', hash);
+  route();
+}
+
+function goBack() {
+  const prev = navStack.pop();
+  if (!prev || isHome(prev)) go(HOME);
+  else go(prev, { replace: true });
+}
+
+// 앱 안의 모든 링크(<a href="#/...">)도 위 규칙대로 이동
+document.addEventListener('click', (e) => {
+  const a = e.target.closest && e.target.closest('a[href^="#"]');
+  if (!a || e.defaultPrevented || e.metaKey || e.ctrlKey) return;
+  e.preventDefault();
+  go(a.getAttribute('href'));
+});
 
 function dmId(a, b) { return a < b ? `dm_${a}_${b}` : `dm_${b}_${a}`; }
 function dmOther(cid) {
@@ -415,6 +461,7 @@ onAuthStateChanged(auth, async (user) => {
 });
 
 function teardown() {
+  if (activeCall) hangup(activeCall);
   globalUnsubs.forEach((u) => u());
   globalUnsubs = [];
   if (viewCleanup) { viewCleanup(); viewCleanup = null; }
@@ -471,8 +518,27 @@ async function startApp(user) {
     },
     (e) => console.error('팔로잉', e),
   ));
+  // 나에게 걸려오는 전화
+  globalUnsubs.push(onSnapshot(
+    query(collection(db, 'calls'), where('callee', '==', me.uid), where('status', '==', 'ringing')),
+    (s) => {
+      s.docs.forEach((d) => {
+        const data = d.data({ serverTimestamps: 'estimate' });
+        if (seenCalls.has(d.id)) return;
+        seenCalls.add(d.id);
+        if (Date.now() - ms(data.createdAt) > 60_000) return; // 오래된(끊긴) 전화는 무시
+        showIncoming(d.id, data);
+      });
+    },
+    (e) => console.error('전화', e),
+  ));
   globalUnsubs.push(() => window.removeEventListener('hashchange', route));
   window.addEventListener('hashchange', route);
+  if (!isHome(location.hash)) {
+    const target = location.hash;
+    history.replaceState(null, '', HOME);
+    history.pushState({ fromHome: true }, '', target);
+  }
   route();
 }
 
@@ -546,6 +612,7 @@ function route() {
   if (!view) return;
   view.replaceChildren();
   const hash = location.hash || '#/';
+  if (isHome(hash)) navStack.length = 0;
   for (const [re, fn] of ROUTES) {
     const m = hash.match(re);
     if (m) { viewCleanup = fn(m) || null; return; }
@@ -554,6 +621,71 @@ function route() {
 }
 
 function mount(el) { document.getElementById('view').replaceChildren(el); }
+
+// ---------------------------------------------------------------------
+//  당겨서 새로고침 (네 개의 탭 화면 공통)
+// ---------------------------------------------------------------------
+let lastSearch = '';
+let justRefreshed = false;
+
+async function softRefresh() {
+  // 다른 사람 프로필 사진·이름 등을 새로 받아오고, 지금 화면을 다시 그림
+  userCache.clear();
+  try {
+    const s2 = await getDoc(doc(db, 'users', me.uid));
+    if (s2.exists()) me = { uid: me.uid, ...s2.data() };
+  } catch { /* 무시 */ }
+  userCache.set(me.uid, Promise.resolve(me));
+  // 앱 새 버전이 올라왔는지도 확인
+  try { const reg = await navigator.serviceWorker?.getRegistration(); reg?.update(); } catch { /* 무시 */ }
+  justRefreshed = true;
+  route();
+  justRefreshed = false;
+}
+
+function enablePullToRefresh(scrollEl, onRefresh = softRefresh) {
+  const spin = h('div', { class: 'ptr-spin' });
+  scrollEl.before(h('div', { class: 'ptr' }, spin));
+  const TRIGGER = 64;
+  let startY = null;
+  let pull = 0;
+  let busy = false;
+  const set = (y, animate) => {
+    scrollEl.style.transition = animate ? 'transform .25s ease' : 'none';
+    scrollEl.style.transform = y ? `translateY(${y}px)` : '';
+    spin.style.opacity = String(Math.min(1, y / TRIGGER));
+    if (!busy) spin.style.transform = `rotate(${y * 4}deg)`;
+  };
+  scrollEl.addEventListener('touchstart', (e) => {
+    if (busy || e.touches.length !== 1 || scrollEl.scrollTop > 0) { startY = null; return; }
+    startY = e.touches[0].clientY;
+    pull = 0;
+  }, { passive: true });
+  scrollEl.addEventListener('touchmove', (e) => {
+    if (startY === null || busy) return;
+    const dy = e.touches[0].clientY - startY;
+    if (dy <= 0 || scrollEl.scrollTop > 0) { if (pull) { pull = 0; set(0); } return; }
+    e.preventDefault();
+    pull = Math.min(110, dy * 0.5);
+    set(pull);
+  }, { passive: false });
+  const end = async () => {
+    if (startY === null || busy) return;
+    startY = null;
+    if (pull < TRIGGER) { pull = 0; set(0, true); return; }
+    busy = true;
+    if (navigator.vibrate) navigator.vibrate(10);
+    set(56, true);
+    spin.classList.add('spinning');
+    await new Promise((r) => setTimeout(r, 650));
+    try { await onRefresh(); } catch (e) { console.error(e); }
+    busy = false; pull = 0;
+    spin.classList.remove('spinning');
+    if (scrollEl.isConnected) set(0, true);
+  };
+  scrollEl.addEventListener('touchend', end);
+  scrollEl.addEventListener('touchcancel', end);
+}
 
 function watchConvs(fn) {
   convWatchers.add(fn);
@@ -585,19 +717,33 @@ function isStandalone() {
 function viewInbox() {
   setTabs('inbox');
   const list = h('div', { class: 'scroll' });
+  const searchIn = h('input', {
+    class: 'field', type: 'search', placeholder: '검색', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false',
+    'aria-label': '대화 및 사람 검색',
+  });
+  const cancelBtn = h('button', { class: 'search-cancel', style: 'display:none' }, '취소');
   mount(h('div', { class: 'screen' },
     header({
       left: h('div', { class: 'icon-btn', 'aria-hidden': 'true' }), // 아이디를 정확히 가운데 두기 위한 빈 칸
       titleEl: h('div', { class: 'title big center' }, h('span', { class: 'shimmer' }, me.username)),
       right: h('button', { class: 'icon-btn', 'aria-label': '새 메시지', onclick: () => go('#/new') }, icon('edit')),
     }),
+    h('div', { class: 'inbox-search' }, h('div', { class: 'search-wrap' }, icon('search'), searchIn), cancelBtn),
     list,
   ));
+  enablePullToRefresh(list);
 
   let tipClosed = false;
   try { tipClosed = localStorage.getItem('installTipClosed') === '1'; } catch { /* 무시 */ }
 
-  return watchConvs(() => {
+  let q = '';
+  let timer;
+  let renderId = 0;
+
+  const norm = (t) => (t || '').toLowerCase().replace(/\s/g, '');
+
+  // 평소 메시지함
+  function renderNormal() {
     list.replaceChildren();
     if (!isStandalone() && !tipClosed) {
       const tip = h('div', { class: 'install-tip' },
@@ -621,7 +767,68 @@ function viewInbox() {
       return;
     }
     normal.forEach((c) => list.append(convRow(c)));
+  }
+
+  // 검색 결과: 대화방(이름·아이디·그룹 이름) + 계정
+  async function renderSearch() {
+    const myId = ++renderId;
+    const query = norm(q);
+    const candidates = convs.filter((c) => c.lastMessage);
+    const matched = [];
+    await Promise.all(candidates.map(async (c) => {
+      const others = c.members.filter((u) => u !== me.uid);
+      const users = await getUsers(others);
+      const { title } = await convDisplay(c);
+      const hay = [title, c.name, ...users.map((u) => u.username), ...users.map((u) => u.displayName)].map(norm);
+      if (hay.some((t) => t.includes(query))) matched.push(c);
+    }));
+    matched.sort((a, b) => ms(b.updatedAt) - ms(a.updatedAt));
+    let people = [];
+    try { people = await searchUsers(q); } catch { /* 무시 */ }
+    if (myId !== renderId) return; // 더 최신 검색어로 이미 다시 그림
+
+    // 이미 1:1 대화가 있는 사람은 '계정'에서 빼기
+    const dmPartners = new Set(matched.filter((c) => !c.isGroup).map((c) => c.members.find((u) => u !== me.uid)));
+    people = people.filter((u) => !dmPartners.has(u.uid));
+
+    list.replaceChildren();
+    if (!matched.length && !people.length) {
+      list.append(h('div', { class: 'empty' }, `"${q}"에 대한 결과가 없어요.`));
+      return;
+    }
+    if (matched.length) {
+      list.append(h('div', { class: 'section-title' }, '채팅'));
+      matched.forEach((c) => list.append(convRow(c)));
+    }
+    if (people.length) {
+      list.append(h('div', { class: 'section-title' }, '계정'));
+      people.forEach((u) => list.append(h('a', { class: 'row', href: `#/c/${dmId(me.uid, u.uid)}` }, avatar(u, 56),
+        h('div', { class: 'main' }, h('div', { class: 'l1' }, displayName(u)), h('div', { class: 'l2' }, u.username)))));
+    }
+  }
+
+  function render() {
+    if (q.trim()) renderSearch();
+    else { renderId++; renderNormal(); }
+  }
+
+  searchIn.addEventListener('input', () => {
+    q = searchIn.value;
+    cancelBtn.style.display = q || document.activeElement === searchIn ? '' : 'none';
+    clearTimeout(timer);
+    timer = setTimeout(render, q.trim() ? 200 : 0);
   });
+  searchIn.addEventListener('focus', () => { cancelBtn.style.display = ''; });
+  searchIn.addEventListener('blur', () => { if (!searchIn.value) cancelBtn.style.display = 'none'; });
+  cancelBtn.addEventListener('click', () => {
+    searchIn.value = ''; q = '';
+    cancelBtn.style.display = 'none';
+    searchIn.blur();
+    render();
+  });
+
+  const unwatch = watchConvs(render);
+  return () => { unwatch(); clearTimeout(timer); };
 }
 
 function viewRequests() {
@@ -729,7 +936,7 @@ function viewNew() {
       });
       b.set(doc(collection(ref, 'messages')), { senderId: me.uid, text, system: true, createdAt: now });
       await b.commit();
-      location.replace(`#/c/${ref.id}`);
+      go(`#/c/${ref.id}`, { replace: true });
     },
   }));
 }
@@ -760,6 +967,12 @@ function viewChat(cid) {
 
   const headerSlot = h('div', { style: 'display:contents' });
   const msgBox = h('div', { class: 'messages' });
+  // 아래쪽 끝에서 얼마나 떨어져 있는지 기억해 둠 (키보드가 올라와 창이 줄어도 보던 위치 유지)
+  let distFromBottom = 0;
+  msgBox.addEventListener('scroll', () => {
+    distFromBottom = msgBox.scrollHeight - msgBox.scrollTop - msgBox.clientHeight;
+  }, { passive: true });
+  const scrollToBottom = () => { msgBox.scrollTop = msgBox.scrollHeight; distFromBottom = 0; };
   const footer = h('div', { style: 'display:contents' });
   mount(h('div', { class: 'screen' }, headerSlot, msgBox, footer));
 
@@ -771,6 +984,16 @@ function viewChat(cid) {
   const composer = h('div', { class: 'composer' }, composerNote, h('div', { class: 'composer-inner' }, photoBtn, ta, sendBtn));
   const autoGrow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 120) + 'px'; sendBtn.disabled = !ta.value.trim(); };
   ta.addEventListener('input', autoGrow);
+  // 입력란을 누르면(키보드가 올라오면) 맨 아래 메시지가 보이게
+  ta.addEventListener('focus', () => {
+    if (distFromBottom < 120) [50, 300, 600].forEach((t) => setTimeout(scrollToBottom, t));
+  });
+  // 창 크기가 바뀌어도(키보드, 화면 회전) 아래쪽 기준으로 위치 유지
+  const ro = new ResizeObserver(() => {
+    msgBox.scrollTop = msgBox.scrollHeight - msgBox.clientHeight - distFromBottom;
+  });
+  ro.observe(msgBox);
+  unsubs.push(() => ro.disconnect());
   ta.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && window.matchMedia('(pointer:fine)').matches) {
       e.preventDefault(); doSendText();
@@ -887,7 +1110,13 @@ function viewChat(cid) {
     h('div', { class: 'names' }, h('div', { class: 'n1' }, title), h('div', { class: 'n2' }, sub)));
     headerSlot.replaceChildren(header({
       back: '#/', titleEl: clickable,
-      right: isGroup ? h('button', { class: 'icon-btn', 'aria-label': '정보', onclick: () => go(`#/c/${cid}/info`) }, icon('info')) : null,
+      right: isGroup
+        ? h('button', { class: 'icon-btn', 'aria-label': '정보', onclick: () => go(`#/c/${cid}/info`) }, icon('info'))
+        : (others[0] && !others[0].missing
+          ? h('div', { style: 'display:flex' },
+            h('button', { class: 'icon-btn', 'aria-label': '음성 통화', onclick: () => startCall(others[0].uid, false) }, icon('phone')),
+            h('button', { class: 'icon-btn', 'aria-label': '영상 통화', onclick: () => startCall(others[0].uid, true) }, icon('video')))
+          : null),
     }));
   }
 
@@ -900,7 +1129,7 @@ function viewChat(cid) {
           h('button', { class: 'btn danger', onclick: async () => {
             if (!confirm('이 요청을 삭제할까요?')) return;
             await deleteDoc(convRef).catch((e) => toast(authErrorText(e)));
-            location.replace('#/requests');
+            go('#/requests', { replace: true });
           } }, '삭제'),
           h('button', { class: 'btn primary', onclick: () => updateDoc(convRef, { requestFor: arrayRemove(me.uid) }).catch((e) => toast(authErrorText(e))) }, '수락'),
         )));
@@ -913,7 +1142,8 @@ function viewChat(cid) {
   }
 
   function renderMessages(forceBottom = false) {
-    const nearBottom = msgBox.scrollHeight - msgBox.scrollTop - msgBox.clientHeight < 120;
+    const nearBottom = distFromBottom < 120;
+    const prevTop = msgBox.scrollTop;
     const all = [...msgs, ...pending];
     const frag = document.createDocumentFragment();
     const others = [...members.values()].filter((u) => u.uid !== me.uid);
@@ -980,7 +1210,9 @@ function viewChat(cid) {
     });
 
     msgBox.replaceChildren(frag);
-    if (forceBottom || nearBottom) msgBox.scrollTop = msgBox.scrollHeight;
+    // 다시 그려도 스크롤이 맨 위로 튀지 않게: 아래에 있었으면 맨 아래로, 아니면 보던 자리로
+    if (forceBottom || nearBottom) scrollToBottom();
+    else msgBox.scrollTop = prevTop;
   }
 
   // 대화 정보 실시간 구독
@@ -1032,7 +1264,7 @@ function viewChatInfo(cid) {
   const unsub = onSnapshot(convRef, async (s) => {
     if (!s.exists()) { body.replaceChildren(h('div', { class: 'empty' }, '대화를 찾을 수 없어요.')); return; }
     const conv = { id: cid, ...s.data() };
-    if (!conv.isGroup) { location.replace(`#/c/${cid}`); return; }
+    if (!conv.isGroup) { go(`#/c/${cid}`, { replace: true }); return; }
     const users = await getUsers(conv.members);
     const nameIn = h('input', { class: 'field', value: conv.name || '', placeholder: '그룹 이름', maxlength: '40' });
     const saveBtn = h('button', { class: 'btn sm primary', onclick: async () => {
@@ -1062,7 +1294,7 @@ function viewChatInfo(cid) {
               const extra = await systemMsg(b, `${displayName(me)}님이 ${added.map(displayName).join(', ')}님을 초대했어요`);
               b.update(convRef, { members: arrayUnion(...added.map((u) => u.uid)), ...extra });
               await b.commit();
-              location.replace(`#/c/${cid}`);
+              go(`#/c/${cid}`, { replace: true });
             },
           }));
         } }, '사람 추가'),
@@ -1074,7 +1306,7 @@ function viewChatInfo(cid) {
             b1.update(convRef, extra);
             await b1.commit();
             await updateDoc(convRef, { members: arrayRemove(me.uid) });
-            location.replace('#/');
+            go(HOME);
           } catch (e) { toast(authErrorText(e)); }
         } }, '채팅방 나가기'),
       ),
@@ -1093,6 +1325,7 @@ function viewSearch() {
   mount(h('div', { class: 'screen' },
     h('div', { class: 'header' }, h('div', { class: 'search-box' }, input)),
     list));
+  enablePullToRefresh(list);
   let timer;
   const render = (users, q) => {
     list.replaceChildren();
@@ -1104,10 +1337,16 @@ function viewSearch() {
   input.addEventListener('input', () => {
     clearTimeout(timer);
     const q = input.value.trim();
+    lastSearch = q;
     timer = setTimeout(async () => { render(q ? await searchUsers(q) : [], q); }, 250);
   });
-  render([], '');
-  setTimeout(() => input.focus(), 50);
+  if (lastSearch) {
+    input.value = lastSearch;
+    searchUsers(lastSearch).then((u) => render(u, lastSearch)).catch(() => render([], lastSearch));
+  } else {
+    render([], '');
+  }
+  if (!justRefreshed) setTimeout(() => input.focus(), 50);
   return () => clearTimeout(timer);
 }
 
@@ -1118,6 +1357,7 @@ function viewActivity() {
   setTabs('activity');
   const list = h('div', { class: 'scroll' });
   mount(h('div', { class: 'screen' }, header({ title: '알림', big: true }), list));
+  enablePullToRefresh(list);
   // 이 화면을 열기 전까지 안 본 알림은 강조 표시
   const prevSeen = getActivitySeen();
   setActivitySeen();
@@ -1208,6 +1448,7 @@ function viewProfile(param) {
   const body = h('div', { class: 'scroll' });
   const headerSlot = h('div', { style: 'display:contents' });
   mount(h('div', { class: 'screen' }, headerSlot, body));
+  enablePullToRefresh(body);
   const unsubs = [];
   let user = null;
   let followState = null; // null | 'pending' | 'accepted'
@@ -1229,7 +1470,8 @@ function viewProfile(param) {
     if (!user) return;
     headerSlot.replaceChildren(header({
       back: isMe ? null : true,
-      titleEl: h('div', { class: 'title' + (isMe ? ' big' : '') }, user.username, user.isPrivate ? h('span', { html: ICON.lock, style: 'display:inline-block;width:16px;height:16px;margin-left:6px;vertical-align:-1px' }) : null),
+      left: isMe ? h('div', { class: 'icon-btn', 'aria-hidden': 'true' }) : null, // 내 프로필: 아이디를 가운데 두기 위한 빈 칸
+      titleEl: h('div', { class: 'title' + (isMe ? ' big center' : '') }, user.username, user.isPrivate ? h('span', { html: ICON.lock, style: 'display:inline-block;width:16px;height:16px;margin-left:6px;vertical-align:-1px' }) : null),
       right: isMe ? h('button', { class: 'icon-btn', 'aria-label': '설정', onclick: () => go('#/edit') }, icon('settings')) : null,
     }));
     const canSee = isMe || !user.isPrivate || followState === 'accepted';
@@ -1377,7 +1619,424 @@ function viewEdit() {
           h('div', { class: 'd' }, '팔로우를 내가 승인해야 하고, 나를 팔로우하지 않는 사람의 메시지는 요청함으로 가요.')),
         priv),
       h('div', { style: 'margin-top:28px' },
-        h('button', { class: 'btn block danger', onclick: async () => { if (confirm('로그아웃할까요?')) { location.hash = '#/'; await signOut(auth); } } }, '로그아웃')),
+        h('button', { class: 'btn block danger', onclick: async () => { if (confirm('로그아웃할까요?')) { navStack.length = 0; history.replaceState(null, '', HOME); await signOut(auth); } } }, '로그아웃')),
     )),
   ));
+}
+
+
+// =====================================================================
+//  ⑨ 전화 (음성 · 영상) — WebRTC로 폰끼리 직접 연결
+//     연결 정보(offer/answer/ICE)만 Firestore의 calls 문서로 주고받아요.
+// =====================================================================
+
+// 연결을 도와주는 서버 목록. STUN은 무료 공개 서버예요.
+// 데이터(LTE·5G)나 일부 와이파이에서 연결이 자주 실패하면 중계 서버(TURN)를 여기에 추가해요.
+//   예) { urls: 'turn:서버주소:3478', username: '아이디', credential: '비밀번호' }
+const ICE_SERVERS = [
+  { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
+];
+const RING_TIMEOUT = 45_000;
+
+let activeCall = null;
+const seenCalls = new Set();
+
+// ---------- 소리 (벨소리 · 연결음) ----------
+let audioCtx = null;
+function unlockAudio() {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  } catch { /* 무시 */ }
+}
+// 아이폰은 화면을 한 번 터치해야 소리를 낼 수 있어서, 터치할 때마다 소리를 준비해 둬요.
+document.addEventListener('pointerdown', unlockAudio, { passive: true });
+
+let toneTimer = null;
+function beep(freqs, dur, vol = 0.12) {
+  if (!audioCtx) return;
+  const t = audioCtx.currentTime;
+  freqs.forEach((f) => {
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.type = 'sine'; o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.03);
+    g.gain.setValueAtTime(vol, t + dur - 0.05);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(audioCtx.destination);
+    o.start(t); o.stop(t + dur + 0.02);
+  });
+}
+function startTone(kind) {
+  stopTone();
+  const play = kind === 'ring'
+    ? () => { beep([880, 1320], 0.3); setTimeout(() => beep([880, 1320], 0.3), 420); if (navigator.vibrate) navigator.vibrate([400, 200, 400]); }
+    : () => beep([440, 480], 1.1, 0.06);
+  play();
+  toneTimer = setInterval(play, kind === 'ring' ? 2400 : 3500);
+}
+function stopTone() {
+  clearInterval(toneTimer); toneTimer = null;
+  if (navigator.vibrate) navigator.vibrate(0);
+}
+
+// ---------- 화면 ----------
+function fmtDuration(sec) {
+  const m = Math.floor(sec / 60), s2 = sec % 60;
+  return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}:${String(s2).padStart(2, '0')}` : `${m}:${String(s2).padStart(2, '0')}`;
+}
+
+function buildCallUI(other, video) {
+  const remoteVideo = h('video', { class: 'call-remote', autoplay: true, playsinline: true });
+  const localVideo = h('video', { class: 'call-local', autoplay: true, playsinline: true });
+  localVideo.muted = true; // 내 목소리가 내 스피커로 나오지 않게
+  const remoteAudio = h('audio', { autoplay: true });
+  const status = h('div', { class: 'call-status' });
+  const info = h('div', { class: 'call-info' },
+    avatar(other, 108),
+    h('div', { class: 'call-name' }, displayName(other)),
+    status);
+  const controls = h('div', { class: 'call-controls' });
+  const root = h('div', { class: 'call' + (video ? ' video' : '') }, remoteVideo, localVideo, remoteAudio, info, controls);
+  document.body.append(root);
+  return { root, remoteVideo, localVideo, remoteAudio, status, controls };
+}
+
+function callBtn(iconName, label, onclick, cls = '') {
+  return h('button', { class: 'call-btn ' + cls, onclick, 'aria-label': label },
+    h('span', { class: 'circle', html: ICON[iconName] }), h('span', {}, label));
+}
+
+function renderCallControls(call) {
+  const c = call.ui.controls;
+  if (call.role === 'callee' && call.state === 'ringing') {
+    c.replaceChildren(
+      callBtn('hangup', '거절', () => hangup(call), 'red'),
+      callBtn(call.video ? 'video' : 'phone', '받기', () => acceptCall(call), 'green'),
+    );
+    return;
+  }
+  const audioTrack = call.local?.getAudioTracks()[0];
+  const videoTrack = call.local?.getVideoTracks()[0];
+  const btns = [
+    callBtn(call.muted ? 'micOff' : 'mic', call.muted ? '음소거됨' : '음소거', () => {
+      call.muted = !call.muted;
+      if (audioTrack) audioTrack.enabled = !call.muted;
+      renderCallControls(call);
+    }, call.muted ? 'on' : ''),
+  ];
+  if (call.video) {
+    btns.push(callBtn('camOff', call.camOff ? '카메라 켜기' : '카메라 끄기', () => {
+      call.camOff = !call.camOff;
+      if (videoTrack) videoTrack.enabled = !call.camOff;
+      call.ui.root.classList.toggle('cam-off', call.camOff);
+      renderCallControls(call);
+    }, call.camOff ? 'on' : ''));
+    btns.push(callBtn('flip', '전환', () => flipCamera(call)));
+  }
+  btns.push(callBtn('hangup', '종료', () => hangup(call), 'red'));
+  c.replaceChildren(...btns);
+}
+
+function setCallStatus(call, text) { call.ui.status.textContent = text; }
+
+// ---------- 공통 ----------
+function newCall(fields) {
+  const call = {
+    id: null, ref: null, pc: null, local: null, remote: new MediaStream(),
+    state: 'ringing', muted: false, camOff: false, facing: 'user',
+    docReady: false, localCands: [], remoteCands: [], unsubs: [], timers: [],
+    connectedAt: 0, finished: false, wakeLock: null, ...fields,
+  };
+  activeCall = call;
+  return call;
+}
+
+function mediaErrorText(e) {
+  const n = e?.name || '';
+  if (n === 'NotAllowedError' || n === 'SecurityError') return '마이크·카메라 권한을 허용해 주세요';
+  if (n === 'NotFoundError') return '마이크나 카메라를 찾을 수 없어요';
+  if (n === 'NotReadableError') return '다른 앱이 마이크·카메라를 쓰고 있어요';
+  return '마이크·카메라를 켤 수 없어요';
+}
+
+async function getMedia(video, facing = 'user') {
+  return navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    video: video ? { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } } : false,
+  });
+}
+
+function attachLocal(call) {
+  if (call.video) {
+    call.ui.localVideo.srcObject = call.local;
+    call.ui.localVideo.play().catch(() => {});
+  }
+}
+
+function setupPeer(call, mySide) {
+  const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+  call.pc = pc;
+  call.local.getTracks().forEach((t) => pc.addTrack(t, call.local));
+  pc.ontrack = (e) => {
+    if (!call.remote.getTracks().includes(e.track)) call.remote.addTrack(e.track);
+    const el = call.video ? call.ui.remoteVideo : call.ui.remoteAudio;
+    if (el.srcObject !== call.remote) el.srcObject = call.remote;
+    el.play().catch(() => {});
+  };
+  pc.onicecandidate = (e) => {
+    if (!e.candidate) return;
+    const c = e.candidate.toJSON();
+    if (call.docReady) addDoc(collection(call.ref, mySide), c).catch(() => {});
+    else call.localCands.push(c);
+  };
+  const onState = () => {
+    const st = pc.connectionState || pc.iceConnectionState;
+    if (st === 'connected' || st === 'completed') onConnected(call);
+    else if (st === 'failed') hangup(call, '연결할 수 없어요. 와이파이나 데이터 환경 때문일 수 있어요.');
+    else if (st === 'disconnected' && call.state === 'connected') setCallStatus(call, '연결이 불안정해요...');
+  };
+  pc.onconnectionstatechange = onState;
+  pc.oniceconnectionstatechange = onState;
+}
+
+function flushLocalCands(call, mySide) {
+  call.docReady = true;
+  call.localCands.splice(0).forEach((c) => addDoc(collection(call.ref, mySide), c).catch(() => {}));
+}
+
+async function addRemoteCand(call, c) {
+  if (!call.pc || call.finished) return;
+  if (!call.pc.remoteDescription) { call.remoteCands.push(c); return; }
+  try { await call.pc.addIceCandidate(c); } catch (e) { console.warn('ICE', e); }
+}
+async function flushRemoteCands(call) {
+  for (const c of call.remoteCands.splice(0)) {
+    try { await call.pc.addIceCandidate(c); } catch (e) { console.warn('ICE', e); }
+  }
+}
+
+function listenCandidates(call, side) {
+  call.unsubs.push(onSnapshot(collection(call.ref, side), (s) => {
+    s.docChanges().forEach((ch) => { if (ch.type === 'added') addRemoteCand(call, ch.doc.data()); });
+  }, () => {}));
+}
+
+async function onConnected(call) {
+  if (call.state === 'connected' || call.finished) {
+    if (call.state === 'connected') call.ui.root.classList.add('connected');
+    return;
+  }
+  call.state = 'connected';
+  call.connectedAt = Date.now();
+  stopTone();
+  call.ui.root.classList.add('connected');
+  const tick = () => setCallStatus(call, fmtDuration(Math.floor((Date.now() - call.connectedAt) / 1000)));
+  tick();
+  call.timers.push(setInterval(tick, 1000));
+  try { call.wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* 무시 */ }
+}
+
+function watchCallDoc(call) {
+  call.unsubs.push(onSnapshot(call.ref, async (s) => {
+    const d = s.data();
+    if (!d || call.finished) return;
+    // 건 사람: 상대가 받으면 응답(answer)을 연결에 넣음
+    if (call.role === 'caller' && d.answer && !call.pc.remoteDescription && !call.settingRemote) {
+      call.settingRemote = true;
+      try {
+        await call.pc.setRemoteDescription(d.answer);
+        await flushRemoteCands(call);
+      } catch (e) { console.error(e); hangup(call, '연결에 실패했어요'); return; }
+    }
+    if (d.status === 'accepted') {
+      if (call.role === 'caller' && call.state === 'ringing') {
+        call.state = 'connecting';
+        stopTone();
+        call.timers.forEach(clearTimeout);
+        setCallStatus(call, '연결 중...');
+      }
+      if (call.role === 'callee' && call.state === 'ringing' && !call.accepting) {
+        finishCall(call, '다른 기기에서 받았어요');
+      }
+    }
+    if (['ended', 'declined', 'missed', 'canceled', 'busy'].includes(d.status)) {
+      if (d.status === 'busy') toast(`${displayName(call.other)}님이 다른 통화 중이에요`, 3500);
+      const msg = {
+        busy: '상대방이 통화 중이에요',
+        ended: '통화가 종료됐어요',
+        declined: '상대방이 전화를 받을 수 없어요',
+        missed: '응답이 없어요',
+        canceled: '부재중 전화',
+      }[d.status];
+      finishCall(call, msg);
+    }
+  }, () => {}));
+}
+
+// ---------- 전화 걸기 ----------
+async function startCall(otherUid, video) {
+  if (activeCall) { toast('이미 통화 중이에요'); return; }
+  if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) {
+    toast('이 브라우저에서는 통화를 할 수 없어요'); return;
+  }
+  unlockAudio();
+  const other = await getUser(otherUid, true);
+  const ui = buildCallUI(other, video);
+  const call = newCall({ role: 'caller', other, video, ui });
+  setCallStatus(call, '준비 중...');
+  renderCallControls(call);
+  try {
+    call.local = await getMedia(video);
+  } catch (e) { finishCall(call, mediaErrorText(e)); return; }
+  if (call.finished) { call.local.getTracks().forEach((t) => t.stop()); return; }
+  attachLocal(call);
+  renderCallControls(call);
+
+  call.ref = doc(collection(db, 'calls'));
+  call.id = call.ref.id;
+  setupPeer(call, 'callerCandidates');
+  try {
+    const offer = await call.pc.createOffer();
+    await call.pc.setLocalDescription(offer);
+    await setDoc(call.ref, {
+      caller: me.uid, callee: otherUid, video, status: 'ringing',
+      offer: { type: offer.type, sdp: offer.sdp }, createdAt: serverTimestamp(),
+    });
+  } catch (e) {
+    console.error(e);
+    const privateBlock = String(e?.code || '').includes('permission');
+    finishCall(call, privateBlock ? '비공개 계정이라 전화할 수 없어요. 팔로우가 수락되면 걸 수 있어요.' : '전화를 걸 수 없어요');
+    return;
+  }
+  if (call.finished) return;
+  flushLocalCands(call, 'callerCandidates');
+  setCallStatus(call, video ? '영상 통화 거는 중...' : '전화 거는 중...');
+  startTone('ringback');
+  watchCallDoc(call);
+  listenCandidates(call, 'calleeCandidates');
+  call.timers.push(setTimeout(() => { if (call.state === 'ringing') hangup(call); }, RING_TIMEOUT));
+}
+
+// ---------- 전화 받기 ----------
+async function showIncoming(id, data) {
+  const ref = doc(db, 'calls', id);
+  if (activeCall) { // 통화 중이면 자동으로 거절하고, 건 사람에게 '통화 중'이라고 알림
+    updateDoc(ref, { status: 'busy', endedAt: serverTimestamp(), endedBy: me.uid }).catch(() => {});
+    return;
+  }
+  const other = await getUser(data.caller);
+  if (activeCall) return;
+  const ui = buildCallUI(other, data.video);
+  const call = newCall({ role: 'callee', other, video: !!data.video, ui, id, ref, data, docReady: true });
+  setCallStatus(call, data.video ? '영상 통화가 왔어요' : '음성 통화가 왔어요');
+  renderCallControls(call);
+  startTone('ring');
+  watchCallDoc(call);
+  call.timers.push(setTimeout(() => { if (call.state === 'ringing') finishCall(call, '부재중 전화'); }, RING_TIMEOUT + 5000));
+}
+
+async function acceptCall(call) {
+  if (call.accepting) return;
+  call.accepting = true;
+  stopTone();
+  unlockAudio();
+  setCallStatus(call, '연결 중...');
+  call.ui.controls.replaceChildren(callBtn('hangup', '종료', () => hangup(call), 'red'));
+  try {
+    call.local = await getMedia(call.video);
+  } catch (e) {
+    updateDoc(call.ref, { status: 'declined', endedAt: serverTimestamp(), endedBy: me.uid }).catch(() => {});
+    finishCall(call, mediaErrorText(e));
+    return;
+  }
+  if (call.finished) { call.local.getTracks().forEach((t) => t.stop()); return; }
+  attachLocal(call);
+  setupPeer(call, 'calleeCandidates');
+  try {
+    await call.pc.setRemoteDescription(call.data.offer);
+    const answer = await call.pc.createAnswer();
+    await call.pc.setLocalDescription(answer);
+    call.state = 'connecting';
+    await updateDoc(call.ref, { answer: { type: answer.type, sdp: answer.sdp }, status: 'accepted', acceptedAt: serverTimestamp() });
+  } catch (e) {
+    console.error(e);
+    finishCall(call, '연결에 실패했어요');
+    return;
+  }
+  listenCandidates(call, 'callerCandidates');
+  renderCallControls(call);
+}
+
+// ---------- 카메라 전환 ----------
+async function flipCamera(call) {
+  if (!call.video || !call.local) return;
+  const next = call.facing === 'user' ? 'environment' : 'user';
+  try {
+    const s2 = await navigator.mediaDevices.getUserMedia({ video: { facingMode: next } });
+    const newTrack = s2.getVideoTracks()[0];
+    const old = call.local.getVideoTracks()[0];
+    const sender = call.pc?.getSenders().find((x) => x.track && x.track.kind === 'video');
+    if (sender) await sender.replaceTrack(newTrack);
+    if (old) { call.local.removeTrack(old); old.stop(); }
+    newTrack.enabled = !call.camOff;
+    call.local.addTrack(newTrack);
+    call.facing = next;
+    call.ui.root.classList.toggle('rear', next === 'environment');
+    call.ui.localVideo.srcObject = call.local;
+  } catch (e) { console.error(e); toast('카메라를 전환할 수 없어요'); }
+}
+
+// ---------- 끊기 ----------
+function hangup(call, msg) {
+  if (call.finished) return;
+  let status = 'ended';
+  if (call.state === 'ringing') status = call.role === 'caller' ? 'canceled' : 'declined';
+  if (call.ref && call.docReady) {
+    updateDoc(call.ref, { status, endedAt: serverTimestamp(), endedBy: me.uid }).catch(() => {});
+  }
+  finishCall(call, msg || (status === 'canceled' ? '전화를 취소했어요' : status === 'declined' ? '전화를 거절했어요' : '통화가 종료됐어요'));
+}
+
+function finishCall(call, msg) {
+  if (call.finished) return;
+  call.finished = true;
+  const wasConnected = call.connectedAt > 0;
+  const duration = wasConnected ? Math.floor((Date.now() - call.connectedAt) / 1000) : 0;
+  call.state = 'ended';
+  stopTone();
+  call.timers.forEach((t) => { clearTimeout(t); clearInterval(t); });
+  call.unsubs.forEach((u) => u());
+  call.local?.getTracks().forEach((t) => t.stop());
+  try { call.pc?.close(); } catch { /* 무시 */ }
+  try { call.wakeLock?.release(); } catch { /* 무시 */ }
+  if (activeCall === call) activeCall = null;
+
+  // 대화방에 통화 기록 남기기 (건 사람만, 실제로 전화를 건 경우만)
+  if (call.role === 'caller' && call.docReady) logCall(call, wasConnected, duration);
+
+  call.ui.root.classList.remove('connected');
+  call.ui.controls.replaceChildren();
+  setCallStatus(call, msg || '통화가 종료됐어요');
+  setTimeout(() => {
+    call.ui.root.classList.add('closing');
+    setTimeout(() => call.ui.root.remove(), 250);
+  }, 1300);
+}
+
+async function logCall(call, connected, duration) {
+  const cid = dmId(me.uid, call.other.uid);
+  const kind = call.video ? '영상 통화' : '음성 통화';
+  const text = connected ? `${kind} · ${fmtDuration(duration)}` : `부재중 ${kind}`;
+  try {
+    const convRef = doc(db, 'conversations', cid);
+    const exists = convs.some((c) => c.id === cid) || (await getDoc(convRef)).exists();
+    if (!exists) return; // 아직 대화방이 없으면 기록은 생략
+    const now = serverTimestamp();
+    const b = writeBatch(db);
+    b.set(doc(collection(convRef, 'messages')), { senderId: me.uid, text, system: true, createdAt: now });
+    b.update(convRef, { updatedAt: now, lastMessage: { text, senderId: me.uid, at: now, system: true, image: false } });
+    await b.commit();
+  } catch (e) { console.warn('통화 기록', e); }
 }

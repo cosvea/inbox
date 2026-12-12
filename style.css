@@ -318,7 +318,7 @@ textarea.field { height: auto; padding: 12px 14px; resize: none; }
 .toast {
   position: fixed; left: 50%; bottom: calc(80px + var(--safe-bottom)); transform: translateX(-50%);
   background: rgba(30,30,30,.92); color: #fff; padding: 10px 16px; border-radius: 10px;
-  font-size: 14px; z-index: 200; max-width: 90vw; text-align: center;
+  font-size: 14px; z-index: 400; max-width: 90vw; text-align: center;
 }
 
 .install-tip {
@@ -333,7 +333,7 @@ textarea.field { height: auto; padding: 12px 14px; resize: none; }
 
 /* 메시지 탭: 숫자 배지 */
 .badge.count {
-  top: 7px; left: calc(50% + 5px);
+  top: 5px; left: calc(50% + 12px);
   width: auto; height: 18px; min-width: 10px; padding: 0 4px; border-radius: 9px;
   color: #fff; font-size: 11px; font-weight: 700; line-height: 1;
   border: 2px solid var(--bg); box-sizing: content-box;
@@ -362,3 +362,80 @@ textarea.field { height: auto; padding: 12px 14px; resize: none; }
 @media (prefers-reduced-motion: reduce) {
   .shimmer { animation: none; color: var(--fg); -webkit-text-fill-color: var(--fg); background: none; }
 }
+
+/* 당겨서 새로고침 */
+.ptr { position: relative; height: 0; z-index: 0; }
+.ptr-spin {
+  position: absolute; top: 14px; left: 50%; margin-left: -14px;
+  width: 28px; height: 28px; border-radius: 50%;
+  border: 3px solid var(--bg3); border-top-color: var(--accent);
+  opacity: 0;
+}
+.ptr-spin.spinning { opacity: 1; animation: spin .8s linear infinite; }
+.screen > .scroll { position: relative; z-index: 1; background: var(--bg); }
+
+/* 메시지함 검색창 */
+.inbox-search { flex-shrink: 0; display: flex; align-items: center; gap: 10px; padding: 8px 16px; background: var(--bg); }
+.search-wrap { flex: 1; position: relative; display: flex; align-items: center; }
+.search-wrap > span svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); width: 17px; height: 17px; color: var(--fg2); pointer-events: none; }
+.search-wrap .field { height: 38px; border: 0; border-radius: 10px; padding-left: 38px; }
+.search-wrap .field::-webkit-search-cancel-button { -webkit-appearance: none; }
+.search-cancel { color: var(--fg); font-weight: 500; flex-shrink: 0; }
+
+/* =================== 전화 화면 =================== */
+.call {
+  position: fixed; inset: 0; z-index: 300;
+  background: radial-gradient(120% 80% at 50% 0%, #1f5f32 0%, #0b2414 55%, #050d08 100%);
+  color: #fff;
+  display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+  padding: calc(56px + var(--safe-top)) 20px calc(36px + var(--safe-bottom));
+  animation: callIn .25s ease;
+  -webkit-user-select: none; user-select: none;
+}
+.call.closing { opacity: 0; transition: opacity .25s; }
+@keyframes callIn { from { opacity: 0; transform: scale(1.02); } to { opacity: 1; transform: none; } }
+
+.call-info { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 10px; margin-top: 36px; text-align: center; }
+.call .avatar.default { background: rgba(255,255,255,.16); }
+.call .avatar.default svg { fill: rgba(255,255,255,.75); }
+.call-name { font-size: 28px; font-weight: 700; letter-spacing: -.3px; margin-top: 8px; text-shadow: 0 1px 8px rgba(0,0,0,.35); }
+.call-status { font-size: 16px; opacity: .85; text-shadow: 0 1px 6px rgba(0,0,0,.4); font-variant-numeric: tabular-nums; }
+
+.call-controls { position: relative; z-index: 2; display: flex; gap: 22px; justify-content: center; flex-wrap: wrap; }
+.call-btn { display: flex; flex-direction: column; align-items: center; gap: 8px; color: #fff; font-size: 12px; }
+.call-btn .circle {
+  width: 66px; height: 66px; border-radius: 50%; display: grid; place-items: center;
+  background: rgba(255,255,255,.18); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+}
+.call-btn .circle svg { width: 28px; height: 28px; }
+.call-btn.on .circle { background: #fff; color: #111; }
+.call-btn.red .circle { background: #ff3b30; }
+.call-btn.green .circle { background: #22b04f; }
+.call-btn.green .circle, .call-btn.red .circle { width: 72px; height: 72px; }
+.call-btn:active .circle { transform: scale(.94); }
+
+/* 영상 통화 */
+.call-remote, .call-local { display: none; background: #000; object-fit: cover; }
+.call.video .call-remote { display: block; position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; }
+.call.video .call-local {
+  display: block; position: absolute; z-index: 1;
+  top: calc(16px + var(--safe-top)); right: 16px; width: 104px; height: 150px;
+  border-radius: 16px; box-shadow: 0 4px 16px rgba(0,0,0,.4);
+  transform: scaleX(-1); transition: all .3s ease;
+}
+.call.video.rear .call-local { transform: none; }
+/* 연결 전에는 내 카메라를 화면 가득 */
+.call.video:not(.connected) .call-local { top: 0; right: 0; width: 100%; height: 100%; border-radius: 0; box-shadow: none; z-index: 0; }
+.call.video:not(.connected) .call-remote { display: none; }
+.call.video::after { /* 글자가 잘 보이도록 위아래 어둡게 */
+  content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  background: linear-gradient(180deg, rgba(0,0,0,.45) 0%, transparent 28%, transparent 70%, rgba(0,0,0,.55) 100%);
+}
+.call.video .call-local { z-index: 1; }
+.call.video.connected .call-local { z-index: 3; }
+/* 영상 연결되면 프로필은 작게 위로 */
+.call.video.connected .call-info { margin-top: 0; align-self: flex-start; align-items: flex-start; text-align: left; }
+.call.video.connected .call-info .avatar { display: none; }
+.call.video.connected .call-name { font-size: 18px; margin-top: 0; }
+.call.video.connected .call-status { font-size: 14px; }
+.call.video.cam-off .call-local { opacity: .25; }

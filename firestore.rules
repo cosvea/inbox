@@ -76,6 +76,44 @@ service cloud.firestore {
         && (resource.data.follower == request.auth.uid || resource.data.followee == request.auth.uid);
     }
 
+    // ---------------- 전화 (음성·영상) ----------------
+    // 연결 정보만 주고받고, 목소리·영상은 폰끼리 직접 오가요.
+    match /calls/{callId} {
+      function isParty() {
+        return request.auth.uid == resource.data.caller || request.auth.uid == resource.data.callee;
+      }
+      allow read: if signedIn() && isParty();
+      // 비공개 계정에는 그 계정을 팔로우(수락됨)한 사람만 전화할 수 있어요
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['caller', 'callee', 'video', 'status', 'offer', 'createdAt'])
+        && request.resource.data.caller == request.auth.uid
+        && request.resource.data.callee != request.auth.uid
+        && request.resource.data.status == 'ringing'
+        && request.resource.data.video is bool
+        && request.resource.data.offer is map
+        && request.resource.data.createdAt == request.time
+        && exists(userPath(request.resource.data.callee))
+        && (!isPrivate(request.resource.data.callee) || acceptedFollower(request.auth.uid, request.resource.data.callee));
+      allow update: if signedIn() && isParty()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'answer', 'acceptedAt', 'endedAt', 'endedBy'])
+        && request.resource.data.status in ['ringing', 'accepted', 'declined', 'ended', 'missed', 'canceled', 'busy']
+        // 전화를 받는(answer) 건 받는 사람만
+        && (!('answer' in request.resource.data.diff(resource.data).affectedKeys()) || request.auth.uid == resource.data.callee);
+      allow delete: if false;
+
+      // 연결 후보(ICE) 정보
+      match /{side}/{candId} {
+        function callData() { return get(/databases/$(database)/documents/calls/$(callId)).data; }
+        allow read: if signedIn()
+          && (side == 'callerCandidates' || side == 'calleeCandidates')
+          && (request.auth.uid == callData().caller || request.auth.uid == callData().callee);
+        allow create: if signedIn()
+          && ((side == 'callerCandidates' && request.auth.uid == callData().caller)
+              || (side == 'calleeCandidates' && request.auth.uid == callData().callee));
+        allow update, delete: if false;
+      }
+    }
+
     // ---------------- 대화방 ----------------
     // 1:1 대화: 문서 ID = "dm_작은uid_큰uid"
     function needsRequest(other) {
