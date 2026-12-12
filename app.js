@@ -27,11 +27,37 @@ const IMAGE_LIMIT = 700_000;   // 메시지 사진 최대 크기(글자 수)
 const AVATAR_LIMIT = 120_000;  // 프로필 사진 최대 크기
 
 // ---------------------------------------------------------------------
+//  실제 앱처럼 화면 고정
+// ---------------------------------------------------------------------
+// 아이폰 사파리는 user-scalable=no를 무시해서, 두 손가락 확대를 직접 막아요.
+['gesturestart', 'gesturechange', 'gestureend'].forEach((t) =>
+  document.addEventListener(t, (e) => e.preventDefault(), { passive: false }));
+document.addEventListener('touchmove', (e) => {
+  if (e.touches.length > 1 || (e.scale !== undefined && e.scale !== 1)) e.preventDefault();
+}, { passive: false });
+// 키보드가 올라오면 보이는 영역 높이에 맞춰 앱 틀을 줄이고, 페이지가 위로 밀리지 않게 되돌려요.
+function fitViewport() {
+  const vv = window.visualViewport;
+  const height = vv ? vv.height : window.innerHeight;
+  document.documentElement.style.setProperty('--app-h', `${Math.round(height)}px`);
+  if (window.scrollY !== 0 || window.scrollX !== 0) window.scrollTo(0, 0);
+}
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', fitViewport);
+  window.visualViewport.addEventListener('scroll', fitViewport);
+}
+window.addEventListener('resize', fitViewport);
+window.addEventListener('orientationchange', () => setTimeout(fitViewport, 300));
+fitViewport();
+
+// ---------------------------------------------------------------------
 //  상태
 // ---------------------------------------------------------------------
 let me = null;            // { uid, username, displayName, photo, bio, isPrivate }
 let convs = [];           // 내가 속한 대화 목록
 let followReqs = [];      // 나에게 온 팔로우 요청
+let followers = [];       // 나를 팔로우하는 사람 (최신순)
+let myFollows = new Map(); // 내가 팔로우한 사람 uid → 'accepted' | 'pending'
 let globalUnsubs = [];
 let viewCleanup = null;
 let signingUp = false;
@@ -76,10 +102,42 @@ const ICON = {
 
 function icon(name) { return h('span', { html: ICON[name], style: 'display:contents' }); }
 
-function toast(msg, ms = 2400) {
-  const t = h('div', { class: 'toast' }, msg);
+function toast(msg, ms = 2400, onclick = null) {
+  const t = h('div', { class: 'toast' + (onclick ? ' clickable' : ''), onclick: onclick ? () => { t.remove(); onclick(); } : null }, msg);
   document.body.append(t);
   setTimeout(() => t.remove(), ms);
+}
+
+// ---------------------------------------------------------------------
+//  팔로우 알림
+// ---------------------------------------------------------------------
+function followTime(f) { return ms(f.acceptedAt) || ms(f.createdAt); }
+
+// 알림 탭을 마지막으로 본 시각 (이 기기 기준)
+function seenKey() { return `activitySeen_${me?.uid}`; }
+function getActivitySeen() { try { return Number(localStorage.getItem(seenKey())) || 0; } catch { return 0; } }
+function setActivitySeen() { try { localStorage.setItem(seenKey(), String(Date.now())); } catch { /* 무시 */ } }
+function unseenFollowers() {
+  const seen = getActivitySeen();
+  return followers.filter((f) => followTime(f) > seen);
+}
+
+async function notifyFollow(f) {
+  const u = await getUser(f.follower);
+  const text = f.status === 'pending'
+    ? `${u.username}님이 팔로우를 요청했어요`
+    : `${u.username}님이 회원님을 팔로우하기 시작했어요`;
+  if (!location.hash.startsWith('#/activity')) toast(text, 4000, () => go('#/activity'));
+}
+
+async function followUser(uid) {
+  const fresh = await getUser(uid, true);
+  await setDoc(doc(db, 'follows', `${me.uid}_${uid}`), {
+    follower: me.uid, followee: uid, status: fresh.isPrivate ? 'pending' : 'accepted', createdAt: serverTimestamp(),
+  });
+}
+async function unfollowUser(uid) {
+  await deleteDoc(doc(db, 'follows', `${me.uid}_${uid}`));
 }
 
 function ms(ts) {
@@ -113,16 +171,15 @@ function timeLabel(t) {
   return `${d.toLocaleDateString('ko-KR', opts)} ${hm}`;
 }
 
-const AV_COLORS = ['#f77737', '#e1306c', '#833ab4', '#5851db', '#405de6', '#0095f6', '#00a67e', '#fcaf45'];
+// 프로필 사진이 없을 때 보여줄 회색 사람 실루엣
+const SILHOUETTE = '<svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="38" r="19"/><path d="M14 96c2-22 17-34 36-34s34 12 36 34z"/></svg>';
 function avatar(user, size = 44) {
-  const el = h('div', { class: 'avatar', style: `width:${size}px;height:${size}px;font-size:${Math.round(size * 0.42)}px` });
+  const el = h('div', { class: 'avatar', style: `width:${size}px;height:${size}px` });
   if (user?.photo) {
     el.append(h('img', { src: user.photo, alt: '' }));
   } else {
-    const name = user?.username || '?';
-    let n = 0; for (const c of name) n = (n * 31 + c.charCodeAt(0)) >>> 0;
-    el.style.background = AV_COLORS[n % AV_COLORS.length];
-    el.textContent = name[0] || '?';
+    el.classList.add('default');
+    el.innerHTML = SILHOUETTE;
   }
   return el;
 }
@@ -149,13 +206,13 @@ async function getUser(uid, fresh = false) {
 }
 const getUsers = (uids) => Promise.all(uids.map((u) => getUser(u)));
 
-function header({ back, title, titleEl, right, big }) {
+function header({ back, left, title, titleEl, right, big }) {
   return h('div', { class: 'header' },
     h('div', { class: 'header-inner' },
       back ? h('button', {
         class: 'icon-btn', 'aria-label': '뒤로',
         onclick: () => (typeof back === 'string' ? go(back) : (history.length > 1 ? history.back() : go('#/'))),
-      }, icon('back')) : null,
+      }, icon('back')) : (left || null),
       titleEl || h('div', { class: 'title' + (big ? ' big' : '') }, title || ''),
       right || null,
     ));
@@ -361,7 +418,7 @@ function teardown() {
   globalUnsubs.forEach((u) => u());
   globalUnsubs = [];
   if (viewCleanup) { viewCleanup(); viewCleanup = null; }
-  convs = []; followReqs = []; me = null; userCache.clear();
+  convs = []; followReqs = []; followers = []; myFollows = new Map(); me = null; userCache.clear();
 }
 
 async function startApp(user) {
@@ -387,14 +444,32 @@ async function startApp(user) {
     },
     (e) => console.error('대화 목록', e),
   ));
+  // 나를 팔로우하는 사람 / 나에게 온 팔로우 요청
+  let knownFollowIds = null;
   globalUnsubs.push(onSnapshot(
-    query(collection(db, 'follows'), where('followee', '==', me.uid), where('status', '==', 'pending')),
+    query(collection(db, 'follows'), where('followee', '==', me.uid)),
     (s) => {
-      followReqs = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const all = s.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) }));
+      // 앱을 켜 둔 동안 새로 생긴 팔로우/요청은 팝업으로 알려줌
+      if (knownFollowIds) {
+        all.filter((f) => !knownFollowIds.has(f.id)).forEach(notifyFollow);
+      }
+      knownFollowIds = new Set(all.map((f) => f.id));
+      followReqs = all.filter((f) => f.status === 'pending').sort((a, b) => followTime(b) - followTime(a));
+      followers = all.filter((f) => f.status === 'accepted').sort((a, b) => followTime(b) - followTime(a));
       updateBadges();
       convWatchers.forEach((f) => f());
     },
-    (e) => console.error('팔로우 요청', e),
+    (e) => console.error('팔로워', e),
+  ));
+  // 내가 팔로우하는 사람 (맞팔로우 버튼 상태용)
+  globalUnsubs.push(onSnapshot(
+    query(collection(db, 'follows'), where('follower', '==', me.uid)),
+    (s) => {
+      myFollows = new Map(s.docs.map((d) => [d.data().followee, d.data().status]));
+      convWatchers.forEach((f) => f());
+    },
+    (e) => console.error('팔로잉', e),
   ));
   globalUnsubs.push(() => window.removeEventListener('hashchange', route));
   window.addEventListener('hashchange', route);
@@ -406,7 +481,7 @@ function renderShell() {
   app.replaceChildren(
     h('div', { id: 'view' }),
     h('nav', { class: 'tabs', id: 'tabs' },
-      h('a', { class: 'tab', href: '#/', 'data-tab': 'inbox', 'aria-label': '메시지' }, h('span', { class: 'ic' }), h('span', { class: 'badge', id: 'badge-inbox' })),
+      h('a', { class: 'tab', href: '#/', 'data-tab': 'inbox', 'aria-label': '메시지' }, h('span', { class: 'ic' }), h('span', { class: 'badge count', id: 'badge-inbox' })),
       h('a', { class: 'tab', href: '#/search', 'data-tab': 'search', 'aria-label': '검색' }, h('span', { class: 'ic' })),
       h('a', { class: 'tab', href: '#/activity', 'data-tab': 'activity', 'aria-label': '알림' }, h('span', { class: 'ic' }), h('span', { class: 'badge', id: 'badge-activity' })),
       h('a', { class: 'tab', href: '#/u/me', 'data-tab': 'me', 'aria-label': '프로필' }, h('span', { class: 'ic' })),
@@ -439,10 +514,11 @@ function updateBadges() {
   const b1 = document.getElementById('badge-inbox');
   const b2 = document.getElementById('badge-activity');
   const n1 = unread + reqs;
-  if (b1) { b1.textContent = n1 ? String(n1) : ''; b1.dataset.n = n1; }
-  if (b2) { b2.textContent = followReqs.length ? String(followReqs.length) : ''; b2.dataset.n = followReqs.length; }
+  if (b1) { b1.textContent = n1 > 99 ? '99+' : String(n1); b1.dataset.n = n1; }
+  const n2 = followReqs.length + unseenFollowers().length;
+  if (b2) b2.dataset.n = n2;
   if ('setAppBadge' in navigator) {
-    const total = n1 + followReqs.length;
+    const total = n1 + n2;
     (total ? navigator.setAppBadge(total) : navigator.clearAppBadge()).catch(() => {});
   }
 }
@@ -511,7 +587,8 @@ function viewInbox() {
   const list = h('div', { class: 'scroll' });
   mount(h('div', { class: 'screen' },
     header({
-      titleEl: h('div', { class: 'title big' }, me.username),
+      left: h('div', { class: 'icon-btn', 'aria-hidden': 'true' }), // 아이디를 정확히 가운데 두기 위한 빈 칸
+      titleEl: h('div', { class: 'title big center' }, h('span', { class: 'shimmer' }, me.username)),
       right: h('button', { class: 'icon-btn', 'aria-label': '새 메시지', onclick: () => go('#/new') }, icon('edit')),
     }),
     list,
@@ -1041,25 +1118,83 @@ function viewActivity() {
   setTabs('activity');
   const list = h('div', { class: 'scroll' });
   mount(h('div', { class: 'screen' }, header({ title: '알림', big: true }), list));
+  // 이 화면을 열기 전까지 안 본 알림은 강조 표시
+  const prevSeen = getActivitySeen();
+  setActivitySeen();
+  updateBadges();
+
+  const userLink = (u, ...text) => h('a', { href: `#/u/${u.uid}`, style: 'display:flex;gap:12px;align-items:center;flex:1;min-width:0' },
+    avatar(u, 44), h('div', { class: 'main' }, ...text));
+
+  // 맞팔로우 버튼
+  function followBackBtn(uid) {
+    const state = myFollows.get(uid);
+    const busy = (btn, fn) => async () => {
+      btn.disabled = true;
+      try { await fn(); } catch (e) { console.error(e); toast(authErrorText(e)); btn.disabled = false; }
+    };
+    if (state === 'accepted') {
+      const b = h('button', { class: 'btn sm' }, '팔로잉');
+      b.onclick = busy(b, async () => { if (confirm('팔로우를 취소할까요?')) await unfollowUser(uid); else b.disabled = false; });
+      return b;
+    }
+    if (state === 'pending') {
+      const b = h('button', { class: 'btn sm' }, '요청됨');
+      b.onclick = busy(b, async () => { if (confirm('팔로우 요청을 취소할까요?')) await unfollowUser(uid); else b.disabled = false; });
+      return b;
+    }
+    const b = h('button', { class: 'btn sm primary' }, '맞팔로우');
+    b.onclick = busy(b, () => followUser(uid));
+    return b;
+  }
+
+  let renderId = 0;
   return watchConvs(async () => {
+    const myRender = ++renderId;
+    setActivitySeen(); // 이 화면을 보고 있는 동안 들어온 알림도 본 걸로 처리
+    updateBadges();
     const reqs = followReqs.slice();
-    const users = await getUsers(reqs.map((r) => r.follower));
+    const recent = followers.slice(0, 50);
+    const [reqUsers, recentUsers] = await Promise.all([
+      getUsers(reqs.map((r) => r.follower)),
+      getUsers(recent.map((r) => r.follower)),
+    ]);
+    if (myRender !== renderId) return; // 더 최신 화면이 이미 그려짐
     list.replaceChildren();
-    if (!reqs.length) {
-      list.append(h('div', { class: 'empty' }, h('div', { class: 'big' }, '새 알림이 없어요'),
-        me.isPrivate ? '팔로우 요청이 오면 여기에 표시돼요.' : '비공개 계정으로 바꾸면 팔로우 요청을 직접 승인할 수 있어요.'));
+
+    if (!reqs.length && !recent.length) {
+      list.append(h('div', { class: 'empty' }, h('div', { class: 'big' }, '아직 알림이 없어요'),
+        '누가 나를 팔로우하면 여기에 표시돼요.'));
       return;
     }
-    list.append(h('div', { class: 'section-title' }, '팔로우 요청'));
-    reqs.forEach((r, i) => {
-      const u = users[i];
-      const ref = doc(db, 'follows', r.id);
-      list.append(h('div', { class: 'row' },
-        h('a', { href: `#/u/${u.uid}`, style: 'display:flex;gap:12px;align-items:center;flex:1;min-width:0' }, avatar(u, 44),
-          h('div', { class: 'main' }, h('div', { class: 'l1' }, h('b', {}, u.username), '님이 팔로우를 요청했어요'), h('div', { class: 'l2' }, displayName(u)))),
-        h('button', { class: 'btn sm primary', onclick: () => updateDoc(ref, { status: 'accepted', acceptedAt: serverTimestamp() }).catch((e) => toast(authErrorText(e))) }, '확인'),
-        h('button', { class: 'btn sm', onclick: () => deleteDoc(ref).catch((e) => toast(authErrorText(e))) }, '삭제')));
-    });
+
+    if (reqs.length) {
+      list.append(h('div', { class: 'section-title' }, '팔로우 요청'));
+      reqs.forEach((r, i) => {
+        const u = reqUsers[i];
+        const ref = doc(db, 'follows', r.id);
+        list.append(h('div', { class: 'row' + (followTime(r) > prevSeen ? ' unread' : '') },
+          userLink(u,
+            h('div', { class: 'l1' }, h('b', {}, u.username), '님이 팔로우를 요청했어요'),
+            h('div', { class: 'l2' }, `${displayName(u)} · ${timeAgo(r.createdAt)}`)),
+          h('button', { class: 'btn sm primary', onclick: () => updateDoc(ref, { status: 'accepted', acceptedAt: serverTimestamp() }).catch((e) => toast(authErrorText(e))) }, '확인'),
+          h('button', { class: 'btn sm', onclick: () => deleteDoc(ref).catch((e) => toast(authErrorText(e))) }, '삭제')));
+      });
+    }
+
+    if (recent.length) {
+      list.append(h('div', { class: 'section-title' }, '최근 활동'));
+      recent.forEach((f, i) => {
+        const u = recentUsers[i];
+        const isNew = followTime(f) > prevSeen;
+        list.append(h('div', { class: 'row' + (isNew ? ' unread' : '') },
+          userLink(u,
+            h('div', { class: 'l1', style: 'white-space:normal' }, h('b', {}, u.username), '님이 회원님을 팔로우하기 시작했어요. ',
+              h('span', { style: 'color:var(--fg2);font-weight:400' }, timeAgo(followTime(f))))),
+          isNew ? h('div', { class: 'dot' }) : null,
+          followBackBtn(u.uid)));
+      });
+    }
   });
 }
 
