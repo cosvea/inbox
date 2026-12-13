@@ -886,7 +886,7 @@ function fmtLeft(msLeft) {
   return hh ? `${hh}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}` : `${mm}:${String(ss).padStart(2, '0')}`;
 }
 // 집중모드에서도 쓸 수 있는 화면: 메시지함, 채팅, 채팅방 설정, 새 메시지, 요청함
-const FOCUS_OK = [/^#\/records$/, /^$|^#?\/?$/, /^#\/requests$/, /^#\/new$/, /^#\/c\/[\w-]+$/, /^#\/c\/[\w-]+\/info$/];
+const FOCUS_OK = [/^#\/search$/, /^#\/records$/, /^$|^#?\/?$/, /^#\/requests$/, /^#\/new$/, /^#\/c\/[\w-]+$/, /^#\/c\/[\w-]+\/info$/];
 function focusTabFor(hash) {
   if (/^#\/search/.test(hash)) return 'search';
   if (/^#\/activity/.test(hash)) return 'activity';
@@ -904,7 +904,7 @@ function viewFocusLock(hash) {
       h('div', { class: 'focus-ic', html: FOCUS_ICON }),
       h('div', { class: 'focus-title' }, '집중모드 사용중'),
       left,
-      h('div', { class: 'focus-desc' }, '지금은 메시지만 쓸 수 있어요.', h('br'), '시간이 다 지나면 자동으로 꺼져요.'),
+      h('div', { class: 'focus-desc' }, '지금은 메시지와 검색만 쓸 수 있어요.', h('br'), '시간이 다 지나면 자동으로 꺼져요.'),
       h('button', { class: 'btn primary', onclick: () => go('#/') }, '메시지로 가기'))));
   const timer = setInterval(() => {
     const l = focusLeft();
@@ -1044,7 +1044,7 @@ function openFocusSheet() {
     h('div', { class: 'sheet focus-sheet' },
       h('div', { class: 'focus-ic sm', html: FOCUS_ICON }),
       h('div', { class: 'sheet-title' }, '집중모드'),
-      h('div', { class: 'focus-desc' }, '켜 두는 동안 담벼락·Q&A·스토리·검색 등은 쓸 수 없고 메시지만 쓸 수 있어요. 상대방 채팅 화면에는 "집중모드 사용중"이 보여요.'),
+      h('div', { class: 'focus-desc' }, '켜 두는 동안 담벼락·Q&A·스토리·알림 등은 쓸 수 없고 메시지와 검색만 쓸 수 있어요. 상대방 채팅 화면에는 "집중모드 사용중"이 보여요.'),
       chips,
       h('div', { class: 'focus-custom' }, h('span', {}, '직접 설정'), hSel, mSel),
       sum,
@@ -2878,9 +2878,11 @@ function viewSearch() {
   let timer;
   const render = (users, q) => {
     list.replaceChildren();
-    if (!q) { renderRecentSearches(list, (u) => `#/u/${u.uid}`, () => render([], '')); return; }
+    // 집중모드 중에는 프로필(담벼락·Q&A) 대신 바로 그 사람과의 채팅으로
+    const target = (u) => (inFocus() ? `#/c/${dmId(me.uid, u.uid)}` : `#/u/${u.uid}`);
+    if (!q) { renderRecentSearches(list, target, () => render([], '')); return; }
     if (!users.length) { list.append(h('div', { class: 'empty' }, '검색 결과가 없어요.')); return; }
-    users.forEach((u) => list.append(h('a', { class: 'row', href: `#/u/${u.uid}`, onclick: () => addRecentSearch(u.uid) }, avatar(u, 44),
+    users.forEach((u) => list.append(h('a', { class: 'row', href: target(u), onclick: () => addRecentSearch(u.uid) }, avatar(u, 44),
       h('div', { class: 'main' }, h('div', { class: 'l1' }, u.username), h('div', { class: 'l2' }, u.displayName || '')))));
   };
   input.addEventListener('input', () => {
