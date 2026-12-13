@@ -47,10 +47,18 @@ document.addEventListener('touchmove', (e) => {
   if (e.touches.length > 1 || (e.scale !== undefined && e.scale !== 1)) e.preventDefault();
 }, { passive: false });
 // 키보드가 올라오면 보이는 영역 높이에 맞춰 앱 틀을 줄이고, 페이지가 위로 밀리지 않게 되돌려요.
+let kbBaseH = 0; // 글자 입력 중이 아닐 때의 화면 높이 (키보드가 없을 때)
 function fitViewport() {
   const vv = window.visualViewport;
   const height = vv ? vv.height : window.innerHeight;
   document.documentElement.style.setProperty('--app-h', `${Math.round(height)}px`);
+  // 키보드가 올라와 있는지: 글자 칸에 커서가 있고, 화면이 평소보다 많이 줄었으면
+  //  (아이폰·삼성 둘 다 되게 '평소 높이'와 비교 / 키보드가 내려가면 바로 풀림)
+  const ae = document.activeElement;
+  const typing = !!ae && (ae.tagName === 'TEXTAREA' || (ae.tagName === 'INPUT' && !/^(checkbox|radio|file|button|range)$/.test(ae.type)));
+  if (!typing || height > kbBaseH) kbBaseH = Math.max(height, typing ? kbBaseH : 0);
+  const kb = typing && (kbBaseH - height > 120 || window.innerHeight - height > 120);
+  document.documentElement.classList.toggle('kb-open', kb);
   if (window.scrollY !== 0 || window.scrollX !== 0) window.scrollTo(0, 0);
 }
 if (window.visualViewport) {
@@ -58,6 +66,9 @@ if (window.visualViewport) {
   window.visualViewport.addEventListener('scroll', fitViewport);
 }
 window.addEventListener('resize', fitViewport);
+// 커서가 들어가고 나갈 때도 다시 확인 (키보드가 다 올라온 뒤에 한 번 더)
+document.addEventListener('focusin', () => { fitViewport(); setTimeout(fitViewport, 350); });
+document.addEventListener('focusout', () => setTimeout(fitViewport, 50));
 window.addEventListener('orientationchange', () => setTimeout(fitViewport, 300));
 fitViewport();
 
@@ -657,7 +668,7 @@ async function writeProfile(uid, username, name, email) {
   const b = writeBatch(db);
   b.set(doc(db, 'usernames', username), email ? { uid, email } : { uid });
   b.set(doc(db, 'users', uid), {
-    username, usernameLower: username, displayName: (name || '').slice(0, 30),
+    username, usernameLower: username, displayName: (name || '').slice(0, 30), nameKeys: nameKeysOf((name || '').slice(0, 30)),
     bio: '', photo: '', isPrivate: false, createdAt: serverTimestamp(),
   });
   await b.commit();
@@ -708,6 +719,13 @@ async function startApp(user) {
   if (!user.emailVerified) { renderVerifyGate(user); return; }
   // 인증을 마친 계정: 공개된 아이디 정보에 남아 있던 로그인용 가짜 이메일 정리
   cleanupUsernameEmail(user);
+  // 예전에 가입한 계정: 이름으로도 검색되게 이름 조각을 채워 둠 (한 번만)
+  {
+    const want = nameKeysOf(me.displayName || '');
+    if (JSON.stringify(want) !== JSON.stringify(me.nameKeys || [])) {
+      updateDoc(doc(db, 'users', me.uid), { nameKeys: want }).then(() => { me.nameKeys = want; }).catch(() => {});
+    }
+  }
   registerEmailOwner(user);
   registerLoginId(user);
 
@@ -812,7 +830,10 @@ function onProfileTabTap(e) {
   if (now - lastProfileTap < 350) {
     lastProfileTap = 0;
     const other = loadAccounts().filter((a) => a.app !== ACTIVE_APP).sort((a, b) => (b.usedAt || 0) - (a.usedAt || 0))[0];
-    if (other) { toast(`@${other.username}(으)로 전환 중...`); setTimeout(() => switchAccount(other.app), 150); }
+    if (other) {
+      if (inFocus()) { switchAccount(other.app); return; } // (막혔다는 안내만 나옴)
+      toast(`@${other.username}(으)로 전환 중...`); setTimeout(() => switchAccount(other.app), 150);
+    }
     return;
   }
   lastProfileTap = now;
@@ -1308,7 +1329,7 @@ function viewInbox() {
   };
   updFocusBar();
   const focusTimer = setInterval(() => { const was = focusBar.style.display !== 'none'; updFocusBar(); if (was && !inFocus()) route(); }, 1000);
-  list.append(focusBar, storyTray, h('div', { class: 'inbox-search' }, h('div', { class: 'search-wrap' }, icon('search'), searchIn), cancelBtn), listBody);
+  list.append(focusBar, storyTray, h('div', { class: 'inbox-search' }, h('div', { class: 'search-wrap' }, icon('search'), clearable(searchIn)), cancelBtn), listBody);
   enablePullToRefresh(list);
 
   let tipClosed = false;
@@ -1396,7 +1417,7 @@ function viewInbox() {
     if (inFocus()) { storyTray.style.display = 'none'; }
     else { renderStoryTray(storyTray); storyTray.style.display = q.trim() || searchFocused ? 'none' : ''; }
     if (q.trim()) renderSearch();
-    else if (searchFocused) { renderId++; renderRecentSearches(list, (u) => `#/c/${dmId(me.uid, u.uid)}`, render); }
+    else if (searchFocused) { renderId++; renderRecentSearches(listBody, (u) => `#/c/${dmId(me.uid, u.uid)}`, render); }
     else { renderId++; renderNormal(); }
   }
 
@@ -1439,12 +1460,49 @@ function viewRequests() {
 // ---------------------------------------------------------------------
 //  ② 새 메시지 (1:1 또는 그룹 만들기)
 // ---------------------------------------------------------------------
+// 검색창 오른쪽 끝 ⓧ: 누르면 글자를 다 지워요 (글자가 있을 때만 보임)
+function clearable(input, cls = '') {
+  const btn = h('button', { class: 'clear-x', type: 'button', 'aria-label': '지우기', tabindex: '-1',
+    html: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="currentColor"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7" stroke="var(--bg)" stroke-width="2" stroke-linecap="round"/></svg>' });
+  const sync = () => { btn.style.display = input.value ? '' : 'none'; };
+  input.addEventListener('input', sync);
+  btn.addEventListener('pointerdown', (e) => e.preventDefault()); // 키보드가 내려가지 않게
+  btn.addEventListener('click', () => {
+    input.value = '';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.focus();
+    sync();
+  });
+  sync();
+  return h('div', { class: 'clearable ' + cls }, input, btn);
+}
+
+// 이름 검색용 조각: 공백을 뺀 이름의 1~3글자 조각들 ("정승리" → 정, 승, 리, 정승, 승리, 정승리)
+function normName(x) { return String(x || '').toLowerCase().replace(/\s+/g, ''); }
+function nameKeysOf(name) {
+  const n = normName(name).slice(0, 30);
+  const keys = new Set();
+  for (let len = 1; len <= 3; len++) for (let i = 0; i + len <= n.length; i++) keys.add(n.slice(i, i + len));
+  return [...keys].slice(0, 100);
+}
+// 아이디(앞부분) 또는 이름(어느 부분이든)으로 사람 찾기
 async function searchUsers(q) {
   q = q.trim().toLowerCase().replace(/^@/, '');
   if (!q) return [];
-  const s = await getDocs(query(collection(db, 'users'),
-    where('usernameLower', '>=', q), where('usernameLower', '<=', q + ''), limit(20)));
-  return s.docs.map((d) => ({ uid: d.id, ...d.data() })).filter((u) => u.uid !== me.uid);
+  const nq = normName(q);
+  const [byId, byName] = await Promise.all([
+    getDocs(query(collection(db, 'users'), where('usernameLower', '>=', q), where('usernameLower', '<=', q + '\uf8ff'), limit(20))).catch(() => null),
+    nq ? getDocs(query(collection(db, 'users'), where('nameKeys', 'array-contains', nq.slice(0, 3)), limit(30))).catch(() => null) : null,
+  ]);
+  const map = new Map();
+  byId?.docs.forEach((d) => map.set(d.id, { uid: d.id, ...d.data() }));
+  byName?.docs.forEach((d) => {
+    const u = { uid: d.id, ...d.data() };
+    if (normName(u.displayName).includes(nq)) map.set(d.id, u); // 3글자보다 긴 검색어는 여기서 한 번 더 걸러요
+  });
+  // 아이디가 검색어로 시작 → 이름이 검색어로 시작 → 나머지 순서
+  const rank = (u) => (String(u.usernameLower || '').startsWith(q) ? 0 : normName(u.displayName).startsWith(nq) ? 1 : 2);
+  return [...map.values()].filter((u) => u.uid !== me.uid).sort((a, b) => rank(a) - rank(b)).slice(0, 25);
 }
 
 async function myFollowing(uid = me.uid) {
@@ -1504,7 +1562,7 @@ function userPicker({ title, back, actionLabel, onDone, exclude = [], allowGroup
 
   return h('div', { class: 'screen' },
     header({ back, title }),
-    h('div', { class: 'to-row' }, h('span', { class: 'to-label' }, '받는 사람:'), chips, input),
+    h('div', { class: 'to-row' }, h('span', { class: 'to-label' }, '받는 사람:'), chips, clearable(input, 'inline')),
     list,
     h('div', { class: 'bottom-bar' }, nameIn, doneBtn),
   );
@@ -1600,6 +1658,24 @@ function viewChat(cid) {
   const pinBar = h('div', { class: 'pin-bar', style: 'display:none' });
   const chatScreen = h('div', { class: 'screen chat-screen' }, headerSlot, pinBar, msgBox, footer);
   mount(chatScreen);
+  // 위쪽 바(반투명) 밑으로 메시지가 비쳐 보이게: 위쪽 바 + 고정 메시지 줄 높이만큼 목록을 위로 겹침
+  const updChatTop = () => {
+    const hd = headerSlot.firstElementChild;
+    const top = (hd ? hd.offsetHeight : 0) + (pinBar.style.display === 'none' ? 0 : pinBar.offsetHeight);
+    chatScreen.style.setProperty('--chat-top', `${top}px`);
+    // 아래쪽: 입력창 바깥 여백은 완전히 투명 → 그만큼 목록을 아래로 겹침 (입력창이 있을 때만)
+    const comp = footer.querySelector(':scope > .composer');
+    chatScreen.style.setProperty('--chat-bottom', `${comp ? comp.offsetHeight : 0}px`);
+    chatScreen.classList.toggle('see-through-bottom', !!comp);
+  };
+  const topObs = window.ResizeObserver ? new ResizeObserver(updChatTop) : null;
+  topObs?.observe(pinBar, { box: 'border-box' });
+  new MutationObserver(() => { const hd = headerSlot.firstElementChild; if (hd) topObs?.observe(hd, { box: 'border-box' }); updChatTop(); }).observe(headerSlot, { childList: true });
+  const watchComposer = () => { const c = footer.querySelector(':scope > .composer'); if (c) topObs?.observe(c, { box: 'border-box' }); updChatTop(); };
+  new MutationObserver(watchComposer).observe(footer, { childList: true });
+  watchComposer(); // 이미 들어 있는 입력창도 (여러 줄로 늘어나거나 키보드 여백이 바뀌면 다시 계산)
+  { const hd0 = headerSlot.firstElementChild; if (hd0) topObs?.observe(hd0, { box: 'border-box' }); }
+  unsubs.push(() => topObs?.disconnect());
 
   // 입력창 (한 번만 만들어서 재사용 — 다시 그려도 쓰던 글이 안 지워지게)
   const ta = h('textarea', { rows: '1', placeholder: '메시지 보내기...', maxlength: String(MAX_TEXT) });
@@ -2477,7 +2553,8 @@ function viewChat(cid) {
       onclick: () => { if (conv) go(`#/c/${cid}/info`); else if (others[0]) go(`#/u/${others[0].uid}`); },
     },
     convAvatar(conv || { isGroup }, isGroup ? others.slice(0, 2) : others, 34),
-    h('div', { class: 'names' }, h('div', { class: 'n1' }, title),
+    h('div', { class: 'names' }, h('div', { class: 'n1 with-chev' }, h('span', { class: 'n1-text' }, title),
+      h('span', { class: 'n1-chev', 'aria-hidden': 'true', html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5.5l6.5 6.5L9 18.5"/></svg>' })),
       h('div', { class: 'n2' }, sub, otherFocus ? h('span', { class: 'focus-badge', title: '지금은 집중하는 중이에요' }, h('span', { html: FOCUS_ICON }), '집중모드 사용중') : null)));
     headerSlot.replaceChildren(header({
       back: '#/', titleEl: clickable,
@@ -2869,10 +2946,10 @@ function viewChatInfo(cid) {
 // ---------------------------------------------------------------------
 function viewSearch() {
   setTabs('search');
-  const input = h('input', { class: 'field', placeholder: '아이디 검색', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', type: 'search' });
+  const input = h('input', { class: 'field', placeholder: '아이디 또는 이름 검색', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', type: 'search' });
   const list = h('div', { class: 'scroll' });
   mount(h('div', { class: 'screen' },
-    h('div', { class: 'header' }, h('div', { class: 'search-box' }, input)),
+    h('div', { class: 'header' }, h('div', { class: 'search-box' }, clearable(input))),
     list));
   enablePullToRefresh(list);
   let timer;
@@ -3204,6 +3281,7 @@ function viewEdit() {
     try {
       const wasPrivate = !!me.isPrivate;
       const data = { displayName: nameIn.value.trim().slice(0, 30), bio: bioIn.value.trim().slice(0, 150), photo, isPrivate: priv.checked };
+      data.nameKeys = nameKeysOf(data.displayName); // 이름 검색용
       const newName = userIn.value.trim().toLowerCase();
       if (newName !== me.username) {
         if (!canChange) throw new Error('아직 아이디를 바꿀 수 없어요');
@@ -4670,7 +4748,7 @@ function viewCloseFriends() {
   const countEl = h('div', { class: 'hint', style: 'padding:0 16px 8px' });
   mount(h('div', { class: 'screen' },
     header({ back: true, title: '친한 친구' }),
-    h('div', { style: 'padding:8px 16px' }, search),
+    h('div', { style: 'padding:8px 16px' }, clearable(search)),
     countEl,
     list));
   let selected = new Set();
@@ -4867,11 +4945,14 @@ function removeAccount(app) {
   lsSet(ACCOUNTS_KEY, JSON.stringify(loadAccounts().filter((a) => a.app !== app)));
 }
 function switchAccount(app) {
+  // 집중모드 중에는 다른 계정으로 빠져나갈 수 없어요
+  if (inFocus()) { toast(`집중모드 중에는 계정을 바꿀 수 없어요 (남은 시간 ${fmtLeft(focusLeft())})`); return; }
   lsSet(ACTIVE_KEY, app);
   history.replaceState(null, '', HOME);
   location.reload();
 }
 function addAccount() {
+  if (inFocus()) { toast(`집중모드 중에는 계정을 추가할 수 없어요 (남은 시간 ${fmtLeft(focusLeft())})`); return; }
   if (loadAccounts().length >= 5) { toast('계정은 최대 5개까지 추가할 수 있어요'); return; }
   lsSet(PREV_KEY, ACTIVE_APP);
   switchAccount(`acct_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`);

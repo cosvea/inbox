@@ -1123,3 +1123,47 @@ html, body { overscroll-behavior-x: none; }
 .rec-yesterday .ry-label { opacity: .9; }
 .rec-yesterday b { font-size: 16px; }
 .ry-diff { font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 10px; background: rgba(255,255,255,.22); }
+
+/* 검색창 ⓧ 지우기 */
+.clearable { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; }
+.clearable > input { flex: 1; min-width: 0; padding-right: 36px !important; }
+.clearable.inline { min-width: 80px; }
+.clear-x { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); width: 22px; height: 22px; padding: 0; border: 0; background: none; color: var(--fg2); opacity: .75; display: grid; place-items: center; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.clear-x svg { width: 18px; height: 18px; }
+.clear-x:active { opacity: 1; }
+input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+
+/* 채팅방 위 이름 옆 › (누르면 채팅방 설정) */
+.header-user .n1.with-chev { display: flex; align-items: center; gap: 3px; min-width: 0; }
+.header-user .n1-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.header-user .n1-chev { display: grid; flex-shrink: 0; color: var(--fg2); }
+.header-user .n1-chev svg { width: 15px; height: 15px; }
+
+/* 채팅 입력창 아래 검은 여백 줄이기: 홈 바 자리만 살짝 남기고, 키보드가 올라오면 거의 없앰 */
+.composer { padding: 6px 10px max(6px, calc(var(--safe-bottom) * .45 + 4px)); }
+.kb-open .composer { padding-bottom: 6px; }
+
+/* 채팅방 위쪽 바: 50% 투명 (아래로 메시지가 비쳐 보임) */
+#view .chat-screen .header, .chat-screen .pin-bar {
+  position: relative; z-index: 6;
+  background: color-mix(in srgb, var(--bg) 50%, transparent);
+}
+.chat-screen .messages {
+  margin-top: calc(-1 * var(--chat-top, 0px));
+  padding-top: calc(var(--chat-top, 0px) + 12px);
+  scroll-padding-top: calc(var(--chat-top, 0px) + 8px);
+}
+
+/* 채팅방 아래쪽: 입력창(텍스트 상자)은 그대로, 바깥 여백만 완전히 투명 */
+.chat-screen.see-through-bottom .composer { background: transparent; position: relative; z-index: 6; }
+.chat-screen.see-through-bottom .messages {
+  margin-bottom: calc(-1 * var(--chat-bottom, 0px));
+  padding-bottom: calc(var(--chat-bottom, 0px) + 4px);
+}
+
+/* 텍스트 상자: 키보드 내렸을 땐 50% 투명, 올리면 불투명 */
+.chat-screen .composer-inner { background: color-mix(in srgb, var(--bg) 50%, transparent); transition: background-color .2s; }
+.kb-open .chat-screen .composer-inner { background: var(--bg); }
+/* 텍스트 상자 안: 키보드 내렸을 때 20% 투명, 키보드 올리면 불투명 */
+.chat-screen .composer-inner { background: color-mix(in srgb, var(--bg) 80%, transparent); transition: background-color .2s; }
+.kb-open .chat-screen .composer-inner { background: var(--bg); }
