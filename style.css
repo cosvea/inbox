@@ -49,7 +49,7 @@ body {
   -webkit-user-select: none; user-select: none;   /* 버튼 등을 길게 눌러도 글자 선택 안 되게 */
   -webkit-touch-callout: none;
 }
-input, textarea, .bubble, .bio { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+input, textarea { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
 img { -webkit-user-drag: none; }
 button, input, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; border: 0; background: none; padding: 0; }
@@ -365,13 +365,32 @@ textarea.field { height: auto; padding: 12px 14px; resize: none; }
 
 /* 당겨서 새로고침 */
 .ptr { position: relative; height: 0; z-index: 0; }
-.ptr-spin {
-  position: absolute; top: 14px; left: 50%; margin-left: -14px;
-  width: 28px; height: 28px; border-radius: 50%;
-  border: 3px solid var(--bg3); border-top-color: var(--accent);
-  opacity: 0;
+/* 종이비행기 새로고침 */
+.ptr-stage { position: absolute; left: 0; right: 0; top: 0; height: var(--gap, 0px); opacity: 0; pointer-events: none; color: var(--accent); overflow: hidden; }
+.ptr-plane { position: absolute; left: 50%; top: calc(var(--gap, 0px) / 2 - 10px); width: 30px; height: 30px; will-change: transform; filter: drop-shadow(0 3px 5px rgba(0,0,0,.15)); }
+.ptr-plane .q-art, .ptr-orbit-plane .q-art { width: 100%; height: 100%; }
+.ptr-stage.ready .ptr-plane { animation: ptrHop .35s cubic-bezier(.3,1.6,.5,1); }
+@keyframes ptrHop { 40% { margin-top: -6px; } }
+/* 비행운 (당길수록 길어짐) */
+.ptr-trail { position: absolute; left: calc(50% - 74px); top: calc(var(--gap, 0px) / 2 - 26px); width: 62px; height: 30px; opacity: .55; }
+.ptr-trail svg { width: 100%; height: 100%; display: block; }
+.ptr-label { position: absolute; left: 50%; top: calc(var(--gap, 0px) - 20px); transform: translateX(-50%); font-size: 11px; font-weight: 700; color: var(--fg2); white-space: nowrap; letter-spacing: .3px; }
+.ptr-stage.ready .ptr-label, .ptr-stage.spinning .ptr-label { color: var(--accent); }
+/* 새로고침 중: 원을 그리며 비행 */
+.ptr-ring, .ptr-orbit { position: absolute; left: 50%; top: calc(var(--gap, 0px) / 2 - 10px); width: 52px; height: 52px; margin: -26px 0 0 -26px; opacity: 0; }
+.ptr-ring svg { width: 100%; height: 100%; opacity: .45; }
+.ptr-orbit-plane { position: absolute; left: 50%; top: 50%; width: 24px; height: 24px; margin: -12px 0 0 -12px; transform: translateX(21px) rotate(135deg); }
+.ptr-stage.spinning .ptr-plane, .ptr-stage.spinning .ptr-trail { opacity: 0; transition: opacity .15s; }
+.ptr-stage.spinning .ptr-ring { opacity: 1; animation: spin 2.4s linear infinite reverse; }
+.ptr-stage.spinning .ptr-orbit { opacity: 1; animation: spin .9s linear infinite; }
+/* 끝: 오른쪽 위로 휙 */
+.ptr-stage.launch .ptr-ring, .ptr-stage.launch .ptr-orbit, .ptr-stage.launch .ptr-trail { opacity: 0; transition: none; animation: none; }
+.ptr-stage.launch .ptr-plane { opacity: 1; animation: ptrLaunch .38s cubic-bezier(.5,0,.8,.4) forwards; }
+@keyframes ptrLaunch {
+  0% { transform: translate(-50%, -50%) rotate(-8deg) scale(1); opacity: 1; }
+  100% { transform: translate(140px, -70px) rotate(-14deg) scale(.6); opacity: 0; }
 }
-.ptr-spin.spinning { opacity: 1; animation: spin .8s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .ptr-stage.spinning .ptr-orbit, .ptr-stage.spinning .ptr-ring { animation-duration: 4s; } }
 .screen > .scroll { position: relative; z-index: 1; background: var(--bg); }
 
 /* 메시지함 검색창 */
@@ -798,7 +817,7 @@ textarea.field { height: auto; padding: 12px 14px; resize: none; }
 .wp-arrow { color: var(--fg2); font-size: 11px; }
 .wp-time { font-size: 12px; color: var(--fg2); }
 .wp-more { width: 36px; height: 36px; color: var(--fg2); font-size: 20px; }
-.wp-text { white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; font-size: 15px; line-height: 1.5; padding: 10px 0 8px; -webkit-user-select: text; user-select: text; }
+.wp-text { white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; font-size: 15px; line-height: 1.5; padding: 10px 0 8px; }
 .wp-acts { display: flex; gap: 6px; border-top: 1px solid var(--line); padding-top: 4px; }
 .wp-act { flex: 1; height: 36px; border-radius: 8px; color: var(--fg2); font-size: 14px; font-weight: 600; }
 .wp-act:active { background: var(--bg2); }
@@ -807,7 +826,7 @@ textarea.field { height: auto; padding: 12px 14px; resize: none; }
 @keyframes likePop { 0% { transform: scale(.6); } 60% { transform: scale(1.35); } 100% { transform: scale(1); } }
 .wp-comments { padding: 6px 0 4px; }
 .wp-c { display: flex; gap: 8px; align-items: flex-start; padding: 6px 0; }
-.wp-cbody { flex: 1; min-width: 0; font-size: 14px; background: var(--bg2); border-radius: 14px; padding: 7px 11px; word-break: break-word; -webkit-user-select: text; user-select: text; }
+.wp-cbody { flex: 1; min-width: 0; font-size: 14px; background: var(--bg2); border-radius: 14px; padding: 7px 11px; word-break: break-word; }
 .wp-cname { font-weight: 700; }
 .wp-cdel { width: 28px; height: 28px; color: var(--fg2); font-size: 13px; flex-shrink: 0; }
 .wp-cform { display: flex; gap: 8px; align-items: center; padding-top: 6px; }
@@ -882,7 +901,7 @@ textarea.field { height: auto; padding: 12px 14px; resize: none; }
 .qna-q::before { content: "Q. "; color: var(--accent); }
 .qna-a { display: flex; gap: 10px; align-items: flex-start; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .qna-a-body { flex: 1; min-width: 0; }
-.qna-a-text { font-size: 15px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; -webkit-user-select: text; user-select: text; }
+.qna-a-text { font-size: 15px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
 .qna-btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .qna-ask-big {
   display: flex; align-items: center; justify-content: center; gap: 8px;
@@ -1167,3 +1186,123 @@ input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; d
 /* 텍스트 상자 안: 키보드 내렸을 때 20% 투명, 키보드 올리면 불투명 */
 .chat-screen .composer-inner { background: color-mix(in srgb, var(--bg) 80%, transparent); transition: background-color .2s; }
 .kb-open .chat-screen .composer-inner { background: var(--bg); }
+
+/* 채팅방 테마 색: 휴대폰 일반/다크 모드를 실시간으로 따라감 */
+[style*="--t-me"] { --bubble-me: var(--t-me); }
+.chat-themed { --chat-bg: var(--t-bg); --accent: var(--t-accent); }
+@media (prefers-color-scheme: dark) {
+  [style*="--t-me"] { --bubble-me: var(--t-me-dark, var(--t-me)); }
+  .chat-themed { --chat-bg: var(--t-bg-dark); --accent: var(--t-accent-dark); }
+}
+
+/* 앱 어디서도 글씨 선택이 안 되게 (꾹 눌러도 선택·돋보기·복사 말풍선이 안 뜸)
+   단, 글자를 쓰는 칸(입력창)은 그대로 선택·편집 가능 */
+html, body, #app, #app * , .ctx-overlay, .ctx-overlay * {
+  -webkit-user-select: none; user-select: none;
+  -webkit-touch-callout: none;
+}
+input, textarea, [contenteditable="true"] {
+  -webkit-user-select: text; user-select: text;
+  -webkit-touch-callout: default;
+}
+img { -webkit-user-drag: none; }
+/* 키보드 내렸을 때 입력창을 조금 더 위로 (아이폰 약 29px, 홈 바 없는 폰 14px) */
+.composer { padding-bottom: max(14px, calc(var(--safe-bottom) * .45 + 14px)); }
+.kb-open .composer { padding-bottom: 6px; }
+
+/* 버튼 글씨가 두 줄로 꺾이지 않게 */
+.btn.sm, .btn.nowrap { white-space: nowrap; flex-shrink: 0; }
+.chat-settings .field { min-width: 0; flex: 1; }
+.btn.sm, .btn.nowrap { display: inline-flex; align-items: center; justify-content: center; }
+/* 그룹 이름 칸 옆 저장 버튼: 입력칸과 같은 높이 */
+.chat-settings .field + .btn.nowrap { align-self: stretch; height: auto; padding: 0 18px; border-radius: 12px; }
+
+/* 활동 상태 */
+.av-dot-wrap { position: relative; flex-shrink: 0; }
+.av-dot-wrap > .avatar { width: 100%; height: 100%; }
+.active-dot { position: absolute; right: 0; bottom: 0; width: var(--dot); height: var(--dot); border-radius: 50%; background: #22c55e; box-shadow: 0 0 0 2.5px var(--bg); }
+.act-text { color: var(--fg2); }
+.act-text.now { color: var(--fg2); }
+
+/* 메시지함: 꾹 누르기 메뉴 / 알림 끈 채팅 */
+#view .row.pressing { background: var(--bg2); transition: background .15s; }
+.muted-ic { display: grid; color: var(--fg2); flex-shrink: 0; margin-left: 6px; }
+.muted-ic svg { width: 16px; height: 16px; }
+.row .dot.muted { background: var(--fg2); }
+.conv-sheet .cs-head { display: flex; align-items: center; gap: 12px; padding: 6px 18px 12px; border-bottom: 1px solid var(--line); }
+.conv-sheet .cs-head .l1 { font-weight: 700; }
+.conv-sheet .cs-head .l2 { color: var(--fg2); font-size: 13px; }
+.sheet-items { display: flex; flex-direction: column; padding: 6px 0; }
+.sheet-item { display: flex; align-items: center; justify-content: space-between; padding: 15px 20px; font-size: 16px; font-weight: 500; color: var(--fg); text-align: left; }
+.sheet-item:active { background: var(--bg2); }
+.sheet-item.danger { color: var(--danger); }
+.sheet-item .si-ic { display: grid; }
+.sheet-item .si-ic svg { width: 22px; height: 22px; }
+.conv-sheet { padding-bottom: calc(16px + var(--safe-bottom)); }
+
+/* =====================================================================
+   리퀴드 글래스 (html.liquid-glass 일 때만)
+   ===================================================================== */
+.seg { display: inline-flex; background: var(--bg2); border-radius: 10px; padding: 3px; gap: 2px; }
+.seg button { padding: 6px 12px; border-radius: 8px; font-size: 13px; font-weight: 600; color: var(--fg2); white-space: nowrap; }
+.seg button.on { background: var(--bg); color: var(--fg); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+
+.liquid-glass {
+  --glass-tint: color-mix(in srgb, var(--bg) 52%, transparent);
+  --glass-tint-strong: color-mix(in srgb, var(--bg) 70%, transparent);
+  --glass-edge: rgba(255,255,255,.6);
+  --glass-shine: inset 0 1px 0.5px rgba(255,255,255,.75), inset 0 -1px 0.5px rgba(255,255,255,.25);
+  --glass-shadow: 0 10px 30px rgba(0,0,0,.14), 0 2px 6px rgba(0,0,0,.06);
+  --glass-blur: blur(22px) saturate(190%);
+}
+@media (prefers-color-scheme: dark) {
+  .liquid-glass {
+    --glass-edge: rgba(255,255,255,.16);
+    --glass-shine: inset 0 1px 0.5px rgba(255,255,255,.22), inset 0 -1px 0.5px rgba(255,255,255,.06);
+    --glass-shadow: 0 10px 30px rgba(0,0,0,.5);
+  }
+}
+/* 떠 있는 둥근 탭 바 */
+.liquid-glass .tabs {
+  position: absolute; left: 14px; right: 14px; bottom: calc(var(--safe-bottom) * .6 + 8px); z-index: 60;
+  padding: 5px 6px; border-radius: 34px; border: 1px solid var(--glass-edge);
+  background: var(--glass-tint); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-shine), var(--glass-shadow);
+}
+.liquid-glass .tab { height: calc(var(--tabs-h) - 6px); border-radius: 28px; transition: background .2s; }
+.liquid-glass .tab.active { background: color-mix(in srgb, var(--fg) 9%, transparent); box-shadow: inset 0 1px 0.5px rgba(255,255,255,.35); }
+.liquid-glass .badge { top: 8px; }
+/* 탭 바 밑으로 내용이 지나가도록 아래 여백 */
+.liquid-glass #view.tab-view .scroll { padding-bottom: calc(var(--tabs-h) + var(--safe-bottom) + 24px); }
+/* 위쪽 바 */
+.liquid-glass #view .header {
+  background: var(--glass-tint-strong); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  border-bottom-color: color-mix(in srgb, var(--line) 60%, transparent);
+}
+.liquid-glass #view .chat-screen .header, .liquid-glass .chat-screen .pin-bar { background: color-mix(in srgb, var(--bg) 50%, transparent); }
+/* 채팅 입력창: 키보드 내렸을 때 유리, 올리면 불투명 */
+.liquid-glass .chat-screen .composer-inner {
+  background: var(--glass-tint); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  border-color: var(--glass-edge); box-shadow: var(--glass-shine), var(--glass-shadow);
+}
+.liquid-glass.kb-open .chat-screen .composer-inner { background: var(--bg); }
+/* 아래에서 올라오는 메뉴: 떠 있는 유리 카드 */
+.liquid-glass .sheet {
+  margin: 0 8px calc(var(--safe-bottom) * .6 + 8px); width: calc(100% - 16px); border-radius: 30px; padding-bottom: 8px;
+  background: var(--glass-tint-strong); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-edge); box-shadow: var(--glass-shine), var(--glass-shadow);
+}
+.liquid-glass .sheet-back { background: rgba(0,0,0,.22); }
+.liquid-glass .conv-sheet { padding-bottom: 12px; }
+/* 말풍선 꾹 누르기 메뉴 */
+.liquid-glass .ctx-menu, .liquid-glass .react-bar {
+  background: var(--glass-tint-strong); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-edge); box-shadow: var(--glass-shine), var(--glass-shadow); border-radius: 22px;
+}
+.liquid-glass .ctx-item + .ctx-item { border-top-color: color-mix(in srgb, var(--line) 60%, transparent); }
+/* 알림 말풍선 */
+.liquid-glass .toast {
+  background: color-mix(in srgb, #1c1c1e 62%, transparent); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  border: 1px solid rgba(255,255,255,.18); border-radius: 22px; box-shadow: inset 0 1px 0.5px rgba(255,255,255,.3), 0 8px 24px rgba(0,0,0,.25);
+  bottom: calc(var(--tabs-h) + var(--safe-bottom) + 24px);
+}

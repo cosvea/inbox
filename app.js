@@ -72,6 +72,27 @@ document.addEventListener('focusout', () => setTimeout(fitViewport, 50));
 window.addEventListener('orientationchange', () => setTimeout(fitViewport, 300));
 fitViewport();
 
+// =====================================================================
+//  리퀴드 글래스 (iOS 26 이상 아이폰에서 자동으로 켜짐 · 설정에서 자동/켜기/끄기)
+//  ※ 애플 시스템 효과를 그대로 쓸 수는 없어서, 흐림·반투명·빛 테두리로 비슷하게 만든 거예요.
+// =====================================================================
+const LG_KEY = 'liquidGlass';
+function iosMajor() {
+  const ua = navigator.userAgent || '';
+  const isIOS = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (!isIOS) return 0;                       // 아이폰이 아님
+  const v = ua.match(/Version\/(\d+)/), os = ua.match(/OS (\d+)_/);
+  return Math.max(v ? +v[1] : 0, os ? +os[1] : 0) || -1; // -1: 아이폰인데 버전을 알 수 없음
+}
+function liquidGlassSupported() { return iosMajor() >= 26; }
+function liquidGlassPref() { return lsGet(LG_KEY) || 'auto'; }
+function applyLiquidGlass() {
+  const pref = liquidGlassPref();
+  const on = pref === 'on' || (pref === 'auto' && liquidGlassSupported());
+  document.documentElement.classList.toggle('liquid-glass', on);
+}
+applyLiquidGlass();
+
 // ---------------------------------------------------------------------
 //  상태
 // ---------------------------------------------------------------------
@@ -290,16 +311,17 @@ const CHAT_THEMES = [
 ];
 function themeOf(c) { return CHAT_THEMES.find((t) => t.id === c?.theme) || CHAT_THEMES[0]; }
 function applyTheme(el, c) {
+  // 일반·다크 두 벌의 색을 모두 넣어 두고, 어느 쪽을 쓸지는 CSS가 휴대폰 모드를 보고 정해요
+  //  → 채팅방에 있는 동안 다크 모드를 바꿔도 테마 색까지 바로 같이 바뀌어요
   const t = themeOf(c);
-  const dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
   el.classList.toggle('chat-themed', !!t.bg);
-  el.style.setProperty('--bubble-me', (dark && t.meDark) || t.me);
-  if (t.bg) {
-    el.style.setProperty('--chat-bg', dark ? t.bgDark : t.bg);
-    el.style.setProperty('--accent', dark ? t.accentDark : t.accent);
-  } else {
-    el.style.removeProperty('--chat-bg'); el.style.removeProperty('--accent');
-  }
+  const set = (k, v) => (v ? el.style.setProperty(k, v) : el.style.removeProperty(k));
+  set('--t-me', t.me);
+  set('--t-me-dark', t.meDark || t.me);
+  set('--t-bg', t.bg); set('--t-bg-dark', t.bgDark);
+  set('--t-accent', t.accent); set('--t-accent-dark', t.accentDark);
+  // 예전 방식으로 직접 넣었던 값은 지움
+  ['--bubble-me', '--chat-bg', '--accent'].forEach((k) => el.style.removeProperty(k));
 }
 // 단체방 표지가 있으면 표지, 없으면 멤버 사진 두 개
 function convAvatar(c, users, size) {
@@ -320,6 +342,50 @@ async function getUser(uid, fresh = false) {
   return p;
 }
 const getUsers = (uids) => Promise.all(uids.map((u) => getUser(u)));
+
+// =====================================================================
+//  활동 상태 (인스타그램처럼): 앱을 보고 있으면 1분마다 '활동 중' 시각을 남겨요.
+//  설정에서 끄면 내 상태가 안 보이고, 인스타그램처럼 나도 다른 사람의 상태를 볼 수 없어요.
+// =====================================================================
+const ACTIVE_NOW_MS = 3 * 60 * 1000;
+function activityShownToMe() { return me?.showActivity !== false; }
+function activityOf(u) {
+  if (!u || u.missing || u.uid === me?.uid || !activityShownToMe() || u.showActivity === false) return null;
+  const t = ms(u.activeAt);
+  if (!t) return null;
+  const d = Date.now() - t;
+  if (d < ACTIVE_NOW_MS) return { now: true, text: '활동 중' };
+  if (d < 3600000) return { now: false, text: `${Math.floor(d / 60000)}분 전 활동` };
+  if (d < 86400000) return { now: false, text: `${Math.floor(d / 3600000)}시간 전 활동` };
+  return null;
+}
+let lastBeat = 0;
+function activityBeat(force = false) {
+  if (!me || me.showActivity === false || document.hidden) return;
+  if (!force && Date.now() - lastBeat < 45000) return;
+  lastBeat = Date.now();
+  updateDoc(doc(db, 'users', me.uid), { activeAt: serverTimestamp() }).catch(() => {});
+}
+function startActivityBeat() {
+  activityBeat(true);
+  setInterval(() => activityBeat(), 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) activityBeat(true); });
+}
+// 활동 표시 켜기/끄기 (끄면 남아 있던 활동 시각도 지움)
+async function setShowActivity(on) {
+  const upd = on ? { showActivity: true, activeAt: serverTimestamp() } : { showActivity: false, activeAt: deleteField() };
+  await updateDoc(doc(db, 'users', me.uid), upd);
+  me.showActivity = on;
+  if (on) lastBeat = Date.now(); else delete me.activeAt;
+  userCache.delete(me.uid);
+}
+// 프로필 사진 + 활동 중이면 초록 점
+function avatarWithDot(u, size) {
+  const a = avatar(u, size);
+  const act = activityOf(u);
+  if (!act?.now) return a;
+  return h('div', { class: 'av-dot-wrap', style: `width:${size}px;height:${size}px` }, a, h('span', { class: 'active-dot', style: `--dot:${Math.max(10, Math.round(size * 0.27))}px` }));
+}
 
 function header({ back, left, title, titleEl, right, big }) {
   return h('div', { class: 'header' },
@@ -387,6 +453,53 @@ function isUnread(c) {
   return ms(lm.at) > ms(c.lastRead?.[me.uid]);
 }
 function isRequestForMe(c) { return (c.requestFor || []).includes(me.uid); }
+// 나에게서 삭제한 채팅: 삭제한 뒤로 새 메시지가 없으면 목록에서 숨김 (새 메시지가 오면 그것부터 다시 보여요)
+function deletedAtForMe(c) { return ms(c?.deletedAt?.[me.uid]); }
+function isDeletedForMe(c) { const d = deletedAtForMe(c); return !!d && ms(c.lastMessage?.at) <= d; }
+function isMuted(c) { return !!c?.muted?.[me.uid]; }
+// 알림 끄기·켜기 / 읽음으로 표시 / 나에게서 삭제
+async function setConvMuted(c, on) {
+  await updateDoc(doc(db, 'conversations', c.id), { [`muted.${me.uid}`]: on ? true : deleteField() });
+  toast(on ? '이 채팅의 알림을 껐어요' : '이 채팅의 알림을 켰어요');
+}
+async function markConvRead(c) {
+  await updateDoc(doc(db, 'conversations', c.id), { [`lastRead.${me.uid}`]: serverTimestamp() });
+}
+async function deleteConvForMe(c) {
+  await updateDoc(doc(db, 'conversations', c.id), { [`deletedAt.${me.uid}`]: serverTimestamp(), [`lastRead.${me.uid}`]: serverTimestamp() });
+  toast('채팅을 삭제했어요');
+}
+const BELL_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.7 3.9A6 6 0 0118 9c0 3.2.7 5.3 1.5 6.6M6.3 6.3A6 6 0 006 9c0 5-2.5 7-2.5 7h13"/><path d="M10.3 20a2 2 0 003.4 0"/><path d="M3 3l18 18"/></svg>';
+const BELL_ON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 9a6 6 0 10-12 0c0 5-2.5 7-2.5 7h17S18 14 18 9z"/><path d="M10.3 20a2 2 0 003.4 0"/></svg>';
+
+// 메시지함에서 채팅을 꾹 눌렀을 때 뜨는 메뉴
+async function openConvSheet(c) {
+  const { title, users } = await convDisplay(c);
+  const close = () => back.remove();
+  const item = (label, iconHtml, fn, danger = false) => h('button', { class: 'sheet-item' + (danger ? ' danger' : ''), onclick: async () => {
+    close();
+    try { await fn(); } catch (e) { toast(authErrorText(e)); }
+  } }, h('span', {}, label), h('span', { class: 'si-ic', html: iconHtml }));
+  const READ_IC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l4.5 4.5L20 6.5"/></svg>';
+  const TRASH_IC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>';
+  // 꾹 누르던 손가락을 뗄 때 생기는 '탭'으로 바로 닫히지 않게: 메뉴가 뜬 뒤 새로 누른 탭만 인정
+  let armed = false;
+  const back = h('div', { class: 'sheet-back', onclick: (e) => { if (armed && e.target === back) close(); } },
+    h('div', { class: 'sheet conv-sheet' },
+      h('div', { class: 'cs-head' }, c.isGroup ? convAvatar(c, users, 44) : avatar(users[0], 44),
+        h('div', { class: 'main' }, h('div', { class: 'l1' }, title), h('div', { class: 'l2' }, c.isGroup ? `${c.members.length}명` : (users[0]?.username || '')))),
+      h('div', { class: 'sheet-items' },
+        isUnread(c) ? item('읽음으로 표시', READ_IC, () => markConvRead(c)) : null,
+        isMuted(c) ? item('알림 켜기', BELL_ON, () => setConvMuted(c, false)) : item('알림 끄기', BELL_OFF, () => setConvMuted(c, true)),
+        item('삭제', TRASH_IC, async () => {
+          if (!confirm('이 채팅을 삭제할까요?\n나에게서만 삭제되고, 상대방에게는 그대로 남아요.')) return;
+          await deleteConvForMe(c);
+        }, true)),
+      h('button', { class: 'btn block', style: 'margin:6px 16px 0;width:auto', onclick: () => { if (armed) close(); } }, '취소')));
+  back.addEventListener('pointerdown', () => { armed = true; }, true);
+  back.querySelectorAll('.sheet-item').forEach((b) => b.addEventListener('click', (e) => { if (!armed) { e.stopImmediatePropagation(); } }, true));
+  document.body.append(back);
+}
 
 async function convDisplay(c) {
   const others = c.members.filter((u) => u !== me.uid);
@@ -711,7 +824,7 @@ async function startApp(user) {
 
   // 이 기기에 같은 계정이 이미 저장돼 있으면 그쪽으로 (중복 방지)
   const dup = loadAccounts().find((a) => a.uid === user.uid && a.app !== ACTIVE_APP);
-  if (dup) { await signOut(auth); lsDel(PREV_KEY); toast('이미 추가된 계정이에요'); switchAccount(dup.app); return; }
+  if (dup) { await signOut(auth); lsDel(PREV_KEY); toast('이미 추가된 계정이에요'); switchAccount(dup.app, { force: true }); return; }
   saveAccount({ app: ACTIVE_APP, uid: me.uid, username: me.username, usedAt: Date.now() });
   lsDel(PREV_KEY);
 
@@ -719,6 +832,7 @@ async function startApp(user) {
   if (!user.emailVerified) { renderVerifyGate(user); return; }
   // 인증을 마친 계정: 공개된 아이디 정보에 남아 있던 로그인용 가짜 이메일 정리
   cleanupUsernameEmail(user);
+  startActivityBeat();
   // 예전에 가입한 계정: 이름으로도 검색되게 이름 조각을 채워 둠 (한 번만)
   {
     const want = nameKeysOf(me.displayName || '');
@@ -832,7 +946,10 @@ function onProfileTabTap(e) {
     const other = loadAccounts().filter((a) => a.app !== ACTIVE_APP).sort((a, b) => (b.usedAt || 0) - (a.usedAt || 0))[0];
     if (other) {
       if (inFocus()) { switchAccount(other.app); return; } // (막혔다는 안내만 나옴)
-      toast(`@${other.username}(으)로 전환 중...`); setTimeout(() => switchAccount(other.app), 150);
+      refreshMyFocus().then(() => {
+        if (inFocus()) { toast(FOCUS_SWITCH_MSG()); return; }
+        toast(`@${other.username}(으)로 전환 중...`); setTimeout(() => switchAccount(other.app), 150);
+      });
     }
     return;
   }
@@ -862,7 +979,7 @@ function setTabs(active) {
 }
 
 function updateBadges() {
-  const unread = convs.filter((c) => !isRequestForMe(c) && isUnread(c)).length;
+  const unread = convs.filter((c) => !isRequestForMe(c) && !isDeletedForMe(c) && isUnread(c)).length;
   const reqs = convs.filter(isRequestForMe).length;
   const b1 = document.getElementById('badge-inbox');
   const b2 = document.getElementById('badge-activity');
@@ -1200,18 +1317,49 @@ async function softRefresh() {
   justRefreshed = false;
 }
 
+// 글씨 선택 막기: 꾹 눌렀을 때 뜨는 기본 메뉴(복사·선택)와 선택 시작을 막아요 (입력창은 제외)
+const isEditable = (t) => !!t?.closest?.('input, textarea, [contenteditable="true"]');
+document.addEventListener('selectstart', (e) => { if (!isEditable(e.target)) e.preventDefault(); });
+document.addEventListener('contextmenu', (e) => { if (!isEditable(e.target)) e.preventDefault(); });
+
 function enablePullToRefresh(scrollEl, onRefresh = softRefresh) {
-  const spin = h('div', { class: 'ptr-spin' });
-  scrollEl.before(h('div', { class: 'ptr' }, spin));
+  // 종이비행기 새로고침: 당기면 비행기가 고개를 들고 비행운이 길어지고,
+  // 새로고침 중엔 빙글빙글 원을 그리며 날다가, 끝나면 오른쪽 위로 휙 날아가요.
+  const TRAIL = '<svg viewBox="0 0 120 60" preserveAspectRatio="none"><path d="M4 54 C 34 56, 66 46, 96 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="1 7"/></svg>';
+  const ORBIT = '<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="1 7"/></svg>';
+  const plane = h('div', { class: 'ptr-plane' }, quickArt('plane'));
+  const orbitPlane = h('div', { class: 'ptr-orbit' }, h('div', { class: 'ptr-orbit-plane' }, quickArt('plane')));
+  const trail = h('div', { class: 'ptr-trail', html: TRAIL });
+  const ring = h('div', { class: 'ptr-ring', html: ORBIT });
+  const label = h('div', { class: 'ptr-label' }, '당겨서 새로고침');
+  const stage = h('div', { class: 'ptr-stage' }, trail, plane, ring, orbitPlane, label);
+  const spin = stage; // (예전 이름 유지)
+  scrollEl.before(h('div', { class: 'ptr' }, stage));
   const TRIGGER = 64;
   let startY = null;
   let pull = 0;
   let busy = false;
+  let ready = false;
   const set = (y, animate) => {
-    scrollEl.style.transition = animate ? 'transform .25s ease' : 'none';
+    scrollEl.style.transition = animate ? 'transform .3s cubic-bezier(.2,.8,.3,1)' : 'none';
     scrollEl.style.transform = y ? `translateY(${y}px)` : '';
-    spin.style.opacity = String(Math.min(1, y / TRIGGER));
-    if (!busy) spin.style.transform = `rotate(${y * 4}deg)`;
+    const p = Math.min(1, y / TRIGGER);
+    stage.style.transition = animate ? 'opacity .25s' : 'none';
+    stage.style.opacity = String(Math.min(1, p * 1.4));
+    stage.style.setProperty('--gap', `${y}px`);
+    if (!busy) {
+      // 고개 들기: 아래를 보던 비행기가 점점 오른쪽 위를 향함 + 커짐
+      plane.style.transform = `translate(-50%, -50%) rotate(${(1 - p) * 70 - 8}deg) scale(${0.55 + p * 0.45})`;
+      trail.style.clipPath = `inset(0 ${Math.round((1 - p) * 100)}% 0 0)`;
+      label.style.opacity = String(Math.max(0, (p - 0.65) / 0.35)); // 충분히 당겼을 때만 글씨
+      const nowReady = p >= 1;
+      if (nowReady !== ready) {
+        ready = nowReady;
+        stage.classList.toggle('ready', ready);
+        label.textContent = ready ? '놓으면 날아가요!' : '당겨서 새로고침';
+        if (ready && navigator.vibrate) navigator.vibrate(8);
+      }
+    }
   };
   scrollEl.addEventListener('touchstart', (e) => {
     if (busy || e.touches.length !== 1 || scrollEl.scrollTop > 0 || e.target.closest?.('.peekable')) { startY = null; return; }
@@ -1233,13 +1381,21 @@ function enablePullToRefresh(scrollEl, onRefresh = softRefresh) {
     if (pull < TRIGGER) { pull = 0; set(0, true); return; }
     busy = true;
     if (navigator.vibrate) navigator.vibrate(10);
-    set(56, true);
-    spin.classList.add('spinning');
-    await new Promise((r) => setTimeout(r, 650));
-    try { await onRefresh(); } catch (e) { console.error(e); }
-    busy = false; pull = 0;
-    spin.classList.remove('spinning');
+    set(88, true);
+    stage.classList.add('spinning');
+    label.style.opacity = '1';
+    label.textContent = '새로고침 중';
+    await new Promise((r) => setTimeout(r, 900));
+    // 끝: 오른쪽 위로 휙 날아간 다음 새 내용으로 다시 그림 (다시 그리면 이 화면이 바뀌어서 순서를 이렇게)
+    stage.classList.remove('spinning');
+    stage.classList.add('launch');
+    label.textContent = '완료!';
+    await new Promise((r) => setTimeout(r, 380));
+    busy = false; pull = 0; ready = false;
+    stage.classList.remove('launch', 'ready');
+    label.textContent = '당겨서 새로고침';
     if (scrollEl.isConnected) set(0, true);
+    try { await onRefresh(); } catch (e) { console.error(e); }
   };
   scrollEl.addEventListener('touchend', end);
   scrollEl.addEventListener('touchcancel', end);
@@ -1290,10 +1446,24 @@ function convRow(c) {
     ? h('div', { class: 'l2 typing-text' }, '입력 중...')
     : h('div', { class: 'l2' }, previewText(c.lastMessage) + (c.lastMessage ? ` · ${timeAgo(c.lastMessage.at)}` : ''));
   row.append(avSlot, h('div', { class: 'main' }, l1, l2));
-  if (isUnread(c)) row.append(h('div', { class: 'dot' }));
+  if (isMuted(c)) row.append(h('span', { class: 'muted-ic', title: '알림 꺼짐', html: BELL_OFF }));
+  if (isUnread(c)) row.append(h('div', { class: 'dot' + (isMuted(c) ? ' muted' : '') }));
+  // 꾹 누르면 메뉴 (알림 끄기·삭제·읽음으로 표시)
+  {
+    let t = null, sx = 0, sy = 0, fired = false;
+    const stop = () => { clearTimeout(t); t = null; row.classList.remove('pressing'); };
+    row.addEventListener('pointerdown', (e) => {
+      if (e.button > 0) return;
+      fired = false; sx = e.clientX; sy = e.clientY; row.classList.add('pressing');
+      t = setTimeout(() => { t = null; fired = true; row.classList.remove('pressing'); if (navigator.vibrate) navigator.vibrate(10); openConvSheet(c); }, 450);
+    });
+    row.addEventListener('pointermove', (e) => { if (t && Math.hypot(e.clientX - sx, e.clientY - sy) > 8) stop(); });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => row.addEventListener(ev, stop));
+    row.addEventListener('click', (e) => { if (fired) { e.preventDefault(); e.stopImmediatePropagation(); fired = false; } }, true);
+  }
   convDisplay(c).then(({ title, users }) => {
     l1.textContent = title;
-    avSlot.replaceChildren(convAvatar(c, users, 56));
+    avSlot.replaceChildren(c.isGroup ? convAvatar(c, users, 56) : avatarWithDot(users[0], 56));
   });
   return row;
 }
@@ -1354,7 +1524,7 @@ function viewInbox() {
       listBody.append(tip);
     }
     const reqs = convs.filter(isRequestForMe);
-    const normal = convs.filter((c) => !isRequestForMe(c) && c.lastMessage);
+    const normal = convs.filter((c) => !isRequestForMe(c) && c.lastMessage && !isDeletedForMe(c));
     listBody.append(h('div', { class: 'req-link' },
       h('span', { style: 'color:var(--fg)' }, '메시지'),
       h('a', { href: '#/requests' }, reqs.length ? `요청 ${reqs.length}개` : '요청'),
@@ -1441,7 +1611,13 @@ function viewInbox() {
   const typingTick = setInterval(() => {
     if (!q.trim() && !searchFocused && convs.some((c) => Object.keys(c.typing || {}).some((u) => u !== me.uid))) render();
   }, 4000);
-  return () => { unwatch(); clearTimeout(timer); clearInterval(typingTick); clearInterval(focusTimer); };
+  // 활동 중 초록 점: 1분마다 1:1 상대 정보를 새로 받아서 다시 그림
+  const presenceTick = setInterval(() => {
+    if (!activityShownToMe() || q.trim() || searchFocused) return;
+    convs.filter((c) => !c.isGroup).forEach((c) => { const o = c.members.find((u) => u !== me.uid); if (o) userCache.delete(o); });
+    render();
+  }, 60000);
+  return () => { unwatch(); clearTimeout(timer); clearInterval(typingTick); clearInterval(focusTimer); clearInterval(presenceTick); };
 }
 
 function viewRequests() {
@@ -1620,11 +1796,17 @@ function viewChat(cid) {
   let dmBlockedMe = false;
   // 1:1 상대의 집중모드 (실시간으로 따라감)
   let otherFocusUntil = 0;
+  let otherLive = null; // 상대의 최신 정보 (활동 상태용)
   if (dmOtherUid) {
     unsubs.push(onSnapshot(doc(db, 'users', dmOtherUid), (s2) => {
-      const v = ms(s2.data()?.focusUntil);
-      if (v !== otherFocusUntil) { otherFocusUntil = v; try { renderHeader(); } catch { /* 아직 화면 준비 전 */ } }
+      const d = s2.data() || {};
+      const v = ms(d.focusUntil);
+      const changedAct = ms(d.activeAt) !== ms(otherLive?.activeAt) || d.showActivity !== otherLive?.showActivity;
+      otherLive = { activeAt: d.activeAt || null, showActivity: d.showActivity };
+      if (v !== otherFocusUntil || changedAct) { otherFocusUntil = v; try { renderHeader(); } catch { /* 아직 화면 준비 전 */ } }
     }, () => {}));
+    const at = setInterval(() => { try { renderHeader(); } catch { /* 무시 */ } }, 60000); // 'N분 전' 숫자 갱신
+    unsubs.push(() => clearInterval(at));
     const ft = setInterval(() => { if (otherFocusUntil && otherFocusUntil <= Date.now()) { otherFocusUntil = 0; try { renderHeader(); } catch { /* 무시 */ } } }, 5000);
     unsubs.push(() => clearInterval(ft));
   }
@@ -1824,9 +2006,11 @@ function viewChat(cid) {
     let sx = 0, sy = 0, horiz = null, pid = null, startRow = null;
     msgBox.addEventListener('pointerdown', (e) => {
       if (e.button > 0 || sw.on) return;
+      // 말풍선 위에서 시작하면 답장 스와이프가 맡아요 → 시간 보기는 반응하지 않음
+      if (e.target.closest?.('.bubble, .reply-quote, .story-quote, .reactions, .av-link')) { pid = null; return; }
       sx = e.clientX; sy = e.clientY; horiz = null; pid = e.pointerId;
-      startRow = e.target.closest?.('.msg.me');
-      sw.mine = startRow && e.target.closest('.bubble.msg-actions') ? startRow : null;
+      startRow = null;
+      sw.mine = null; // (예전 '길게 밀면 답장' 기능은 말풍선 스와이프로 옮겨서 쓰지 않음)
     });
     msgBox.addEventListener('pointermove', (e) => {
       if (e.pointerId !== pid) return;
@@ -1886,7 +2070,9 @@ function viewChat(cid) {
     };
     msgBox.addEventListener('pointerup', finish);
     msgBox.addEventListener('pointercancel', finish);
-    msgBox.addEventListener('lostpointercapture', finish);
+    // 말풍선이 잡고 있던 손가락을 목록이 넘겨받을 때도 'lostpointercapture'가 (말풍선에서) 올라와요.
+    // 그건 손을 뗀 게 아니니, 목록 자신이 놓쳤을 때만 끝내요.
+    msgBox.addEventListener('lostpointercapture', (e) => { if (e.target === msgBox) finish(); });
   }
 
   // 방금 받은 종이비행기 → 그 메시지가 제자리에서 날아올라 오른쪽 가장자리에 꽂힘
@@ -2156,7 +2342,7 @@ function viewChat(cid) {
       }, 450);
     });
     // 스와이프 답장: 상대 말풍선은 오른쪽으로, 내 말풍선은 왼쪽으로 (화면 가장자리 반대 방향)
-    const dir = mine ? 0 : 1; // 내 말풍선(왼쪽 방향)은 시간 보기 스와이프가 함께 처리 → 길게 밀면 답장
+    const dir = mine ? -1 : 1; // 말풍선 위 스와이프 = 답장 전용 (내 것은 왼쪽, 상대 것은 오른쪽). 시간 보기와 분리
     let swipe = null; // null: 아직 모름, true: 답장 스와이프 중, false: 아님
     let sdx = 0;
     const row = () => bubble.closest('.msg');
@@ -2234,17 +2420,35 @@ function viewChat(cid) {
     const rect = { left: r0.left + (r0.width - bw) / 2, top: r0.top + (r0.height - bh) / 2, width: bw, height: bh };
     rect.right = rect.left + bw; rect.bottom = rect.top + bh;
     const overlay = h('div', { class: 'ctx-overlay' });
+    // 꾹 눌렀을 때 뜨는 말풍선 복사본도 이 채팅방의 테마 색을 그대로 쓰게
+    {
+      const cs = getComputedStyle(bubbleEl);
+      ['--bubble-me', '--bubble-other', '--accent'].forEach((k) => { const v = cs.getPropertyValue(k).trim(); if (v) overlay.style.setProperty(k, v); });
+    }
     const close = () => {
       overlay.classList.remove('show');
       overlay.classList.add('hide');
       setTimeout(() => overlay.remove(), 180);
     };
-    overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+    // 꾹 누르던 손가락을 뗄 때의 '탭'은 무시하고, 메뉴가 뜬 뒤 새로 누른 것만 인정
+    let armed = false;
+    overlay.addEventListener('pointerdown', () => { armed = true; }, true);
+    overlay.addEventListener('click', (e) => {
+      if (!armed) { e.stopPropagation(); e.preventDefault(); return; }
+      if (e.target === overlay) close();
+    }, true);
 
     const clone = bubbleEl.cloneNode(true);
     clone.classList.remove('pressing');
     clone.classList.add('ctx-bubble');
     if (mine) clone.classList.add('ctx-mine');
+    // 원래 말풍선과 똑같은 색 (테마·다크 모드 그대로)
+    {
+      const bcs = getComputedStyle(bubbleEl);
+      clone.style.backgroundColor = bcs.backgroundColor;
+      clone.style.backgroundImage = bcs.backgroundImage;
+      clone.style.color = bcs.color;
+    }
 
     // 공감 막대
     const myReaction = (m.reactions || {})[me.uid];
@@ -2547,15 +2751,16 @@ function viewChat(cid) {
     else title = nickOf(conv, others[0]);
     const sub = isGroup ? `${conv.members.length}명` : (others[0]?.username || '');
     const otherFocus = !isGroup && otherFocusUntil > Date.now();
+    const act = !isGroup ? activityOf(otherLive ? { ...others[0], ...otherLive } : others[0]) : null;
     // 이름·아이디·사진을 누르면 채팅방 설정으로
     const clickable = h('button', {
       class: 'header-user', style: 'text-align:left',
       onclick: () => { if (conv) go(`#/c/${cid}/info`); else if (others[0]) go(`#/u/${others[0].uid}`); },
     },
-    convAvatar(conv || { isGroup }, isGroup ? others.slice(0, 2) : others, 34),
+    isGroup ? convAvatar(conv || { isGroup }, others.slice(0, 2), 34) : avatarWithDot(otherLive ? { ...others[0], ...otherLive } : others[0], 34),
     h('div', { class: 'names' }, h('div', { class: 'n1 with-chev' }, h('span', { class: 'n1-text' }, title),
       h('span', { class: 'n1-chev', 'aria-hidden': 'true', html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5.5l6.5 6.5L9 18.5"/></svg>' })),
-      h('div', { class: 'n2' }, sub, otherFocus ? h('span', { class: 'focus-badge', title: '지금은 집중하는 중이에요' }, h('span', { html: FOCUS_ICON }), '집중모드 사용중') : null)));
+      h('div', { class: 'n2' }, act ? h('span', { class: 'act-text' + (act.now ? ' now' : '') }, act.text) : sub, otherFocus ? h('span', { class: 'focus-badge', title: '지금은 집중하는 중이에요' }, h('span', { html: FOCUS_ICON }), '집중모드 사용중') : null)));
     headerSlot.replaceChildren(header({
       back: '#/', titleEl: clickable,
       right: isGroup
@@ -2608,7 +2813,8 @@ function viewChat(cid) {
   function renderMessages(forceBottom = false) {
     const nearBottom = distFromBottom < 120;
     const prevTop = msgBox.scrollTop;
-    const all = [...msgs.filter((m) => !(m.hiddenFor || []).includes(me.uid)), ...pending]; // 나에게서 삭제한 건 숨김
+    const delAt = deletedAtForMe(conv); // 채팅을 나에게서 삭제했다면 그 뒤 메시지만
+    const all = [...msgs.filter((m) => !(m.hiddenFor || []).includes(me.uid) && (!delAt || ms(m.createdAt) > delAt)), ...pending]; // 나에게서 삭제한 건 숨김
     const frag = document.createDocumentFragment();
     const others = [...members.values()].filter((u) => u.uid !== me.uid);
     const isGroup = !!conv?.isGroup;
@@ -2809,6 +3015,21 @@ function viewChatInfo(cid) {
       h('span', { class: 'nm' }, t.name)))));
   }
 
+  // ----- 이 채팅 알림 끄기 (나에게만 적용) -----
+  function muteSection() {
+    const sw = h('input', { type: 'checkbox', class: 'switch-input', checked: isMuted(conv) });
+    sw.addEventListener('change', async () => {
+      sw.disabled = true;
+      try { await setConvMuted(conv, sw.checked); } catch (e) { sw.checked = !sw.checked; toast(authErrorText(e)); }
+      finally { sw.disabled = false; }
+    });
+    return h('div', {},
+      h('div', { class: 'section-title' }, '알림'),
+      h('label', { class: 'toggle-row', style: 'margin:0 16px' },
+        h('div', {}, h('div', { class: 't' }, '메시지 알림 끄기'), h('div', { class: 'd' }, '이 채팅에 새 메시지가 와도 알림이 오지 않아요. 종이비행기·노크 알림은 와요. 나에게만 적용돼요.')),
+        sw));
+  }
+
   // ----- 빠른 버튼 (입력창이 비었을 때 보내기 자리에 나오는 버튼) -----
   function quickSection() {
     const cur = quickOf(conv);
@@ -2870,7 +3091,7 @@ function viewChatInfo(cid) {
   // ----- 그룹 이름 / 멤버 / 사람 추가 / 나가기 -----
   function groupSection(users) {
     const nameIn = h('input', { class: 'field', value: conv.name || '', placeholder: '그룹 이름', maxlength: '40' });
-    const saveBtn = h('button', { class: 'btn sm primary', onclick: () => {
+    const saveBtn = h('button', { class: 'btn sm primary nowrap', onclick: () => {
       const name = nameIn.value.trim().slice(0, 40);
       if (name === (conv.name || '')) return;
       change({ name }, name ? `${displayName(me)}님이 그룹 이름을 "${name}"(으)로 바꿨어요` : `${displayName(me)}님이 그룹 이름을 지웠어요`)
@@ -2929,6 +3150,7 @@ function viewChatInfo(cid) {
     const y = body.scrollTop;
     body.replaceChildren(...[
       top,
+      muteSection(),
       themeSection(),
       quickSection(),
       nicknameSection(sorted),
@@ -3234,6 +3456,36 @@ function viewFollowList(param, kind) {
 // ---------------------------------------------------------------------
 //  ⑧ 프로필 편집 / 설정
 // ---------------------------------------------------------------------
+function liquidGlassSettingsRow() {
+  const v = iosMajor();
+  const support = v >= 26 ? '이 기기는 리퀴드 글래스를 지원해요' : v === -1 ? '이 기기의 iOS 버전을 확인할 수 없어요. 필요하면 "켜기"를 골라 주세요' : '이 기기는 리퀴드 글래스를 지원하지 않아요 (켜기를 고르면 비슷한 모습으로 볼 수 있어요)';
+  const seg = h('div', { class: 'seg' });
+  const paint = () => seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === liquidGlassPref()));
+  [['auto', '자동'], ['on', '켜기'], ['off', '끄기']].forEach(([val, label]) => seg.append(h('button', { type: 'button', 'data-v': val, onclick: () => {
+    lsSet(LG_KEY, val); applyLiquidGlass(); paint();
+  } }, label)));
+  paint();
+  return h('div', { class: 'toggle-row', style: 'flex-wrap:wrap;gap:10px' },
+    h('div', { style: 'flex:1;min-width:180px' }, h('div', { class: 't' }, '리퀴드 글래스 효과'),
+      h('div', { class: 'd' }, `자동: iOS 26 이상 아이폰에서 켜져요. ${support}.`)),
+    seg);
+}
+
+function activitySettingsRow() {
+  const sw = h('input', { type: 'checkbox', class: 'switch-input', checked: me.showActivity !== false });
+  sw.addEventListener('change', async () => {
+    const on = sw.checked;
+    sw.disabled = true;
+    try { await setShowActivity(on); toast(on ? '활동 상태를 보여 줘요' : '활동 상태를 숨겼어요'); }
+    catch (e) { sw.checked = !on; toast(authErrorText(e)); }
+    finally { sw.disabled = false; }
+  });
+  return h('label', { class: 'toggle-row' },
+    h('div', {}, h('div', { class: 't' }, '활동 상태 표시'),
+      h('div', { class: 'd' }, '켜 두면 다른 사람이 내가 언제 활동했는지 볼 수 있어요. 끄면 나도 다른 사람의 활동 상태를 볼 수 없어요.')),
+    sw);
+}
+
 function viewEdit() {
   setTabs(null);
   let photo = me.photo || '';
@@ -3338,6 +3590,8 @@ function viewEdit() {
         h('div', {}, h('div', { class: 't' }, '비공개 계정'),
           h('div', { class: 'd' }, '팔로우를 내가 승인해야 하고, 나를 팔로우하지 않는 사람의 메시지는 요청함으로 가요.')),
         priv),
+      activitySettingsRow(),
+      liquidGlassSettingsRow(),
       pushSettingsRow(),
       passwordSettingsRow(),
       h('a', { class: 'toggle-row', href: '#/blocked' },
@@ -4089,7 +4343,7 @@ async function deleteAccount(password, onProgress = () => {}) {
   await deleteUser(user);
   removeAccount(ACTIVE_APP);
   const rest = loadAccounts();
-  if (rest.length) switchAccount(rest[0].app);
+  if (rest.length) switchAccount(rest[0].app, { force: true });
 }
 
 // Firestore 한 번에 최대 500개 작업이라 나눠서 처리
@@ -4944,15 +5198,27 @@ function saveAccount(acc) {
 function removeAccount(app) {
   lsSet(ACCOUNTS_KEY, JSON.stringify(loadAccounts().filter((a) => a.app !== app)));
 }
-function switchAccount(app) {
-  // 집중모드 중에는 다른 계정으로 빠져나갈 수 없어요
-  if (inFocus()) { toast(`집중모드 중에는 계정을 바꿀 수 없어요 (남은 시간 ${fmtLeft(focusLeft())})`); return; }
+const FOCUS_SWITCH_MSG = () => `집중모드일 때는 계정을 전환할 수 없어요! (남은 시간 ${fmtLeft(focusLeft())})`;
+// 다른 기기에서 집중모드를 켰을 수도 있으니, 전환 직전에 서버에서 한 번 더 확인 (최대 1.5초)
+async function refreshMyFocus() {
+  try {
+    const s2 = await Promise.race([getDoc(doc(db, 'users', me.uid)), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 1500))]);
+    if (s2.exists()) me.focusUntil = s2.data().focusUntil || null;
+  } catch { /* 확인 못 하면 지금 아는 값으로 */ }
+}
+async function switchAccount(app, { force = false } = {}) {
+  // 집중모드 중에는 다른 계정으로 빠져나갈 수 없어요 (로그아웃·탈퇴 뒤 남은 계정으로 넘어가는 건 예외)
+  if (!force) {
+    if (inFocus()) { toast(FOCUS_SWITCH_MSG()); return; }
+    await refreshMyFocus();
+    if (inFocus()) { toast(FOCUS_SWITCH_MSG()); return; }
+  }
   lsSet(ACTIVE_KEY, app);
   history.replaceState(null, '', HOME);
   location.reload();
 }
 function addAccount() {
-  if (inFocus()) { toast(`집중모드 중에는 계정을 추가할 수 없어요 (남은 시간 ${fmtLeft(focusLeft())})`); return; }
+  if (inFocus()) { toast(`집중모드일 때는 계정을 추가할 수 없어요! (남은 시간 ${fmtLeft(focusLeft())})`); return; }
   if (loadAccounts().length >= 5) { toast('계정은 최대 5개까지 추가할 수 있어요'); return; }
   lsSet(PREV_KEY, ACTIVE_APP);
   switchAccount(`acct_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`);
@@ -4962,7 +5228,7 @@ async function logoutCurrent() {
   removeAccount(ACTIVE_APP);
   await signOut(auth).catch(() => {});
   const rest = loadAccounts();
-  if (rest.length) switchAccount(rest[0].app);
+  if (rest.length) switchAccount(rest[0].app, { force: true });
   else { history.replaceState(null, '', HOME); renderAuth('login'); }
 }
 
