@@ -174,6 +174,27 @@ function knockSvg() {
 const QUICK_PLANE_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" aria-hidden="true"><path d="M22 2.5L2 10.6l8.5 3.1-1 4.7 3.7 3.1z"/><path d="M22 2.5L10.5 13.7" fill="none" style="stroke:var(--plane-cut, #fff)" stroke-width="1.6" stroke-linecap="round"/></svg>';
 const VM_PLAY = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 001.5.86l10.5-6.5a1 1 0 000-1.72L9.5 4.64A1 1 0 008 5.5z"/></svg>';
 const VM_PAUSE = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="5" width="4" height="14" rx="1.2"/><rect x="13.5" y="5" width="4" height="14" rx="1.2"/></svg>';
+// 이모지만 보낸 메시지인지: 맞으면 이모지 개수(1~8), 아니면 0 → 말풍선 없이 크게 보여 줘요
+const EMOJI_PART = /[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\u200D\uFE0F\uFE0E\u20E3]/gu;
+// 보낸 지 15분 안의 내 글자 메시지만 수정 가능 (사진·음성·노크·종이비행기는 X)
+const EDIT_WINDOW_MS = 15 * 60 * 1000;
+function canEditMessage(m) {
+  return !!m && !m.system && !m.pending && !m.image && !m.audio && !m.quick && !!m.text
+    && Date.now() - ms(m.createdAt) < EDIT_WINDOW_MS;
+}
+function emojiOnlyCount(text) {
+  const t = String(text || '').replace(/\s+/g, '');
+  if (!t || t.length > 64) return 0;
+  // 키캡(1️⃣ #️⃣)은 숫자·기호가 섞여 있으니 먼저 지움
+  const rest = t.replace(/[#*0-9]\uFE0F?\u20E3/gu, '').replace(EMOJI_PART, '');
+  if (rest) return 0;                                   // 글자가 하나라도 섞이면 보통 말풍선
+  if (!/[\p{Extended_Pictographic}\p{Regional_Indicator}\u20E3]/u.test(t)) return 0;
+  let n;
+  try { n = [...new Intl.Segmenter('ko', { granularity: 'grapheme' }).segment(t)].length; }
+  catch { n = [...t.replace(/[\u200D\uFE0F\uFE0E\p{Emoji_Modifier}]/gu, '')].length; }
+  return n <= 8 ? n : 0;
+}
+
 // 빠른 버튼 종류 (채팅방 설정에서 바꿀 수 있어요)
 const QUICK_KINDS = {
   knock: { name: '노크', svg: knockSvg, labels: ['똑똑', '쾅쾅', '쾅쾅쾅!'], preview: '노크했어요 🚪' },
@@ -934,6 +955,7 @@ function renderShell() {
     ),
   );
   enableTabSwipe();
+  enableTabPill();
 }
 
 // 프로필 탭 두 번 탭 → 가장 최근에 쓰던 다른 계정으로 전환 (인스타그램처럼)
@@ -976,6 +998,95 @@ function setTabs(active) {
       slot.innerHTML = ICON[icons[name][on ? 1 : 0]];
     }
   });
+  placeTabPill(active);
+}
+
+// =====================================================================
+//  리퀴드 글래스 탭 바: 고른 탭 뒤의 유리 알약이 탭 사이를 미끄러져 다니고,
+//  탭 바를 누른 채 옆으로 밀면 알약이 손가락을 따라오다가 놓은 곳의 탭으로 (iOS 26 인스타그램처럼)
+// =====================================================================
+let tabPillDragging = false;
+function placeTabPill(active, animate = true) {
+  const tabs = document.getElementById('tabs');
+  const pill = tabs?.querySelector('.tab-pill');
+  if (!pill || tabPillDragging) return;
+  const t = active && tabs.querySelector(`.tab[data-tab="${active}"]`);
+  if (!t || tabs.classList.contains('hidden')) { pill.style.opacity = '0'; return; }
+  const run = () => {
+    pill.style.transition = animate && pill.dataset.placed ? '' : 'none';
+    pill.style.width = `${t.offsetWidth}px`;
+    pill.style.transform = `translate3d(${t.offsetLeft}px,0,0)`;
+    pill.style.opacity = '1';
+    pill.dataset.placed = '1';
+  };
+  if (!t.offsetWidth) requestAnimationFrame(run); else run();
+}
+function enableTabPill() {
+  const tabs = document.getElementById('tabs');
+  if (!tabs || tabs.querySelector('.tab-pill')) return;
+  const pill = h('div', { class: 'tab-pill', 'aria-hidden': 'true' });
+  tabs.prepend(pill);
+  window.addEventListener('resize', () => placeTabPill(currentTab, false));
+  const list = () => [...tabs.querySelectorAll('.tab')];
+  let sx = 0, pid = null, dragging = false, suppressClick = false, startLeft = 0;
+  const nearest = (x) => {
+    const r = tabs.getBoundingClientRect();
+    let best = null, bd = Infinity;
+    list().forEach((t) => { const c = r.left + t.offsetLeft + t.offsetWidth / 2; const d = Math.abs(c - x); if (d < bd) { bd = d; best = t; } });
+    return best;
+  };
+  tabs.addEventListener('pointerdown', (e) => {
+    if (!document.documentElement.classList.contains('liquid-glass') || e.button > 0) return;
+    pid = e.pointerId; sx = e.clientX; dragging = false;
+    const cur = currentTab && tabs.querySelector(`.tab[data-tab="${currentTab}"]`);
+    startLeft = cur ? cur.offsetLeft : 0;
+  });
+  tabs.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== pid) return;
+    const dx = e.clientX - sx;
+    if (!dragging) {
+      if (Math.abs(dx) < 8) return;
+      dragging = true; tabPillDragging = true;
+      try { tabs.setPointerCapture(e.pointerId); } catch { /* 무시 */ }
+      pill.classList.add('dragging');
+      pill.style.transition = 'width .2s, opacity .2s';
+      pill.style.opacity = '1';
+    }
+    // 알약 가운데가 손가락을 따라감 (탭 바 안에서만)
+    const r = tabs.getBoundingClientRect();
+    const w = pill.offsetWidth || list()[0].offsetWidth;
+    const pad = 5;
+    const x = Math.min(r.width - w - pad, Math.max(pad, e.clientX - r.left - w / 2));
+    pill.style.transform = `translate3d(${x}px,0,0) scale(1.14, 1.12)`; // 누르는 동안 살짝 커진 유리
+    const near = nearest(e.clientX);
+    list().forEach((t) => t.classList.toggle('pill-over', t === near));
+  });
+  const end = (e) => {
+    if (e.pointerId !== pid) return;
+    pid = null;
+    if (!dragging) return;
+    dragging = false; tabPillDragging = false;
+    suppressClick = true; setTimeout(() => { suppressClick = false; }, 50);
+    pill.classList.remove('dragging');
+    list().forEach((t) => t.classList.remove('pill-over'));
+    const near = nearest(e.clientX);
+    const name = near?.dataset.tab;
+    if (name && name !== currentTab) {
+      const from = TAB_ORDER.indexOf(currentTab), to = TAB_ORDER.indexOf(name);
+      tabEnterDir = to > from ? 1 : -1;
+      lastTabSwipeAt = Date.now();
+      if (navigator.vibrate) navigator.vibrate(8);
+      placeTabPillTo(near);
+      near.click();
+    } else {
+      placeTabPill(currentTab);
+    }
+  };
+  const placeTabPillTo = (t) => { pill.style.transition = ''; pill.style.width = `${t.offsetWidth}px`; pill.style.transform = `translate3d(${t.offsetLeft}px,0,0)`; };
+  tabs.addEventListener('pointerup', end);
+  tabs.addEventListener('pointercancel', end);
+  // 밀어서 고른 경우엔 손을 뗄 때 생기는 '탭'을 무시
+  tabs.addEventListener('click', (e) => { if (suppressClick && e.isTrusted) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
 }
 
 function updateBadges() {
@@ -1198,6 +1309,9 @@ function route() {
   if (viewCleanup) { try { viewCleanup(); } catch { /* 무시 */ } viewCleanup = null; }
   const view = document.getElementById('view');
   if (!view) return;
+  // 메시지함에서 누른 대화로 들어가는 중이면, 메시지함 화면을 잠깐 남겨 둠 (빨려 들어가는 효과용)
+  zoomOld = zoomFrom && Date.now() - zoomFrom.at < 1500 && location.hash === zoomFrom.href ? view.firstElementChild : null;
+  if (zoomOld) zoomVR = view.getBoundingClientRect();
   view.replaceChildren();
   const hash = location.hash || '#/';
   if (isHome(hash)) navStack.length = 0;
@@ -1210,8 +1324,45 @@ function route() {
   go('#/');
 }
 
+// 메시지함에서 대화를 누르면 그 칸으로 쏙 빨려 들어가듯 열림 (누른 칸의 위치를 기억)
+let zoomFrom = null, zoomOld = null, zoomVR = null;
+function zoomIntoChat(view, old, el) {
+  const z = zoomFrom; zoomFrom = null; zoomOld = null;
+  const vr = zoomVR || view.getBoundingClientRect();
+  // 원래 화면(메시지함)은 잠깐 뒤에 남겨 두고 같이 움직임
+  const scrolls = [...old.querySelectorAll('.scroll')].map((e) => [e, e.scrollTop]);
+  const ghost = h('div', { class: 'zoom-ghost', style: `left:${vr.left}px;top:${vr.top}px;width:${vr.width}px;height:${vr.height}px` });
+  document.body.append(ghost);
+  view.replaceChildren(el);
+  ghost.append(old);
+  scrolls.forEach(([e, t]) => { e.scrollTop = t; });
+  const r = z.r;
+  const er = el.getBoundingClientRect();
+  const ins = (k) => `inset(${(r.top - er.top) * k}px ${(er.right - r.right) * k}px ${(er.bottom - r.bottom) * k}px ${(r.left - er.left) * k}px round ${14 * k}px)`;
+  el.classList.add('zooming-in');
+  const ease = 'cubic-bezier(.32,.72,0,1)', D = 440;
+  const a1 = el.animate([
+    { clipPath: ins(1), opacity: 0, transform: 'scale(.97)' },
+    { opacity: 1, offset: 0.4 },
+    { clipPath: ins(0), opacity: 1, transform: 'scale(1)' },
+  ], { duration: D, easing: ease });
+  const ox = r.left + r.width / 2 - vr.left, oy = r.top + r.height / 2 - vr.top;
+  ghost.style.transformOrigin = `${ox}px ${oy}px`;
+  ghost.animate([
+    { transform: 'scale(1)', opacity: 1, filter: 'blur(0)' },
+    { transform: 'scale(1.07)', opacity: 0, filter: 'blur(3px)' },
+  ], { duration: D * 0.9, easing: ease, fill: 'forwards' });
+  const done = () => { ghost.remove(); el.classList.remove('zooming-in'); };
+  a1.onfinish = done; a1.oncancel = done;
+  setTimeout(done, D + 200);
+}
 function mount(el) {
-  document.getElementById('view').replaceChildren(el);
+  const view = document.getElementById('view');
+  const old = zoomOld;
+  if (zoomFrom && Date.now() - zoomFrom.at < 1500 && location.hash === zoomFrom.href && old
+      && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) { zoomIntoChat(view, old, el); return; }
+  zoomFrom = null; zoomOld = null;
+  view.replaceChildren(el);
   // 옆 탭으로 넘어온 경우: 새 화면이 옆에서 미끄러져 들어옴
   if (tabEnterDir) {
     const dir = tabEnterDir; tabEnterDir = 0;
@@ -1322,6 +1473,24 @@ const isEditable = (t) => !!t?.closest?.('input, textarea, [contenteditable="tru
 document.addEventListener('selectstart', (e) => { if (!isEditable(e.target)) e.preventDefault(); });
 document.addEventListener('contextmenu', (e) => { if (!isEditable(e.target)) e.preventDefault(); });
 
+// 짧고 작은 진동 한 번: 안드로이드는 vibrate, 아이폰(iOS 18 이상)은 숨긴 스위치를 눌러 '톡' 햅틱
+let hapticEl = null;
+function haptic() {
+  try {
+    if (navigator.vibrate) { navigator.vibrate(8); return; }
+    if (!/iP(hone|ad|od)/.test(navigator.userAgent)) return;
+    if (!hapticEl) {
+      hapticEl = document.createElement('label');
+      hapticEl.setAttribute('aria-hidden', 'true');
+      hapticEl.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none';
+      const sw = document.createElement('input');
+      sw.type = 'checkbox'; sw.setAttribute('switch', ''); sw.tabIndex = -1;
+      hapticEl.append(sw);
+      document.body.append(hapticEl);
+    }
+    hapticEl.click();
+  } catch { /* 진동이 안 되는 기기는 그냥 넘어감 */ }
+}
 function enablePullToRefresh(scrollEl, onRefresh = softRefresh) {
   // 종이비행기 새로고침: 당기면 비행기가 고개를 들고 비행운이 길어지고,
   // 새로고침 중엔 빙글빙글 원을 그리며 날다가, 끝나면 오른쪽 위로 휙 날아가요.
@@ -1357,7 +1526,6 @@ function enablePullToRefresh(scrollEl, onRefresh = softRefresh) {
         ready = nowReady;
         stage.classList.toggle('ready', ready);
         label.textContent = ready ? '놓으면 날아가요!' : '당겨서 새로고침';
-        if (ready && navigator.vibrate) navigator.vibrate(8);
       }
     }
   };
@@ -1380,7 +1548,7 @@ function enablePullToRefresh(scrollEl, onRefresh = softRefresh) {
     startY = null;
     if (pull < TRIGGER) { pull = 0; set(0, true); return; }
     busy = true;
-    if (navigator.vibrate) navigator.vibrate(10);
+    haptic(); // 짧고 작게 한 번
     set(88, true);
     stage.classList.add('spinning');
     label.style.opacity = '1';
@@ -1460,6 +1628,8 @@ function convRow(c) {
     row.addEventListener('pointermove', (e) => { if (t && Math.hypot(e.clientX - sx, e.clientY - sy) > 8) stop(); });
     ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => row.addEventListener(ev, stop));
     row.addEventListener('click', (e) => { if (fired) { e.preventDefault(); e.stopImmediatePropagation(); fired = false; } }, true);
+    // 눌러서 들어갈 때: 이 칸에서부터 대화방이 커지며 열림
+    row.addEventListener('click', (e) => { if (!e.defaultPrevented) zoomFrom = { r: row.getBoundingClientRect(), at: Date.now(), href: row.getAttribute('href') }; });
   }
   convDisplay(c).then(({ title, users }) => {
     l1.textContent = title;
@@ -1918,20 +2088,62 @@ function viewChat(cid) {
   let replyingTo = null;
   const quickText = (m) => (m.quick && QUICK_KINDS[m.quick] ? (m.quick === 'knock' ? `🚪 ${QUICK_KINDS.knock.labels[(m.level || 1) - 1]}` : '✈️ 종이비행기') : '');
   function replySnippet(m) { return m.image ? '📷 사진' : m.audio ? '🎤 음성 메시지' : (quickText(m) || String(m.text || '').slice(0, 100)); } // (스토리 답장도 글자만)
-  function startReply(m) {
+  function startReply(m, { buzz = false } = {}) {
+    if (editing) cancelEdit();
     replyingTo = { id: m.id, senderId: m.senderId, text: m.image ? '' : (m.audio ? '🎤 음성 메시지' : (quickText(m) || String(m.text || '').slice(0, 100))), image: !!m.image };
     const who = m.senderId === me.uid ? '나' : nickOf(conv, members.get(m.senderId));
     replyBar.replaceChildren(
       h('div', { class: 'rb-main' }, h('div', { class: 'rb-label' }, `${who}에게 답장`), h('div', { class: 'rb-text' }, replySnippet(m))),
       h('button', { class: 'rb-x', 'aria-label': '답장 취소', onclick: cancelReply }, '✕'));
     replyBar.style.display = '';
-    if (navigator.vibrate) navigator.vibrate(8);
+    if (buzz) haptic(); // 스와이프 답장: 짧고 작게 한 번
     ta.focus();
   }
-  function cancelReply() { replyingTo = null; replyBar.style.display = 'none'; replyBar.replaceChildren(); }
+  function cancelReply() { replyingTo = null; if (!editing) { replyBar.style.display = 'none'; replyBar.replaceChildren(); } }
+
+  // ----- 내 메시지 수정 (인스타그램처럼: 보낸 뒤 15분 안, 글자 메시지만) -----
+  let editing = null;
+  function startEdit(m) {
+    if (!canEditMessage(m)) { toast('보낸 지 15분이 지난 메시지는 수정할 수 없어요'); return; }
+    replyingTo = null;
+    editing = m;
+    replyBar.replaceChildren(
+      h('div', { class: 'rb-main' }, h('div', { class: 'rb-label' }, '메시지 수정'), h('div', { class: 'rb-text' }, String(m.text || '').slice(0, 100))),
+      h('button', { class: 'rb-x', 'aria-label': '수정 취소', onclick: cancelEdit }, '✕'));
+    replyBar.style.display = '';
+    composer.classList.add('editing');
+    sendBtn.textContent = '수정';
+    ta.value = m.text || ''; autoGrow();
+    if (navigator.vibrate) navigator.vibrate(8);
+    ta.focus();
+    try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch { /* 무시 */ }
+  }
+  function cancelEdit() {
+    editing = null;
+    composer.classList.remove('editing');
+    sendBtn.textContent = '보내기';
+    replyBar.style.display = 'none'; replyBar.replaceChildren();
+    ta.value = ''; autoGrow();
+  }
+  async function saveEdit(m, text) {
+    cancelEdit();
+    if (text === m.text) return;
+    if (!canEditMessage(m)) { toast('보낸 지 15분이 지난 메시지는 수정할 수 없어요'); return; }
+    try {
+      const b = writeBatch(db);
+      b.update(doc(convRef, 'messages', m.id), { text: text.slice(0, MAX_TEXT), editedAt: serverTimestamp() });
+      const cu = {};
+      // 마지막 메시지면 메시지함 미리보기도 고친 글로
+      if (conv && msgs.length && msgs[msgs.length - 1].id === m.id && conv.lastMessage) cu.lastMessage = { ...conv.lastMessage, text: text.slice(0, 200) };
+      // 고정된 메시지면 고정 막대 글도
+      if ((conv?.pins || []).some((p2) => p2.id === m.id)) cu.pins = conv.pins.map((p2) => (p2.id === m.id ? { ...p2, text: text.slice(0, 100) } : p2));
+      if (Object.keys(cu).length) b.update(convRef, cu);
+      await b.commit();
+    } catch (e) { console.error(e); toast(authErrorText(e)); }
+  }
   const autoGrow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 120) + 'px'; sendBtn.disabled = !ta.value.trim(); updateQuickBtn(); };
   ta.addEventListener('input', autoGrow);
-  ta.addEventListener('input', () => { if (ta.value.trim()) sendTyping(true); else sendTyping(false); });
+  ta.addEventListener('input', () => { if (editing) return; if (ta.value.trim()) sendTyping(true); else sendTyping(false); });
   ta.addEventListener('blur', () => sendTyping(false));
   // 입력란을 누르면(키보드가 올라오면) 맨 아래 메시지가 보이게
   ta.addEventListener('focus', () => {
@@ -1961,6 +2173,7 @@ function viewChat(cid) {
   function doSendText() {
     const text = ta.value.trim();
     if (!text) return;
+    if (editing) { saveEdit(editing, text); return; }
     ta.value = ''; autoGrow();
     sendTyping(false);
     send({ text }).catch((e) => { console.error(e); toast('메시지를 보내지 못했어요'); ta.value = text; autoGrow(); });
@@ -2041,7 +2254,7 @@ function viewChat(cid) {
         sw.arrow = h('div', { class: 'reply-arrow me', html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 016 6v4"/></svg>' });
         sw.mine.append(sw.arrow);
       }
-      if (sw.mine && pull >= REPLY_AT && !sw.replyBuzz) { sw.replyBuzz = true; if (navigator.vibrate) navigator.vibrate(10); }
+      if (sw.mine && pull >= REPLY_AT && !sw.replyBuzz) sw.replyBuzz = true;
       if (pull < REPLY_AT) sw.replyBuzz = false;
       sw.pull = pull;
       schedulePaint();
@@ -2065,7 +2278,7 @@ function viewChat(cid) {
       Object.assign(sw, { on: false, x: 0, rows: [], mine: null, mineCol: null, arrow: null, extra: 0, pull: 0, replyBuzz: false });
       if (doReply && replyRow) {
         const m = [...msgs, ...pending].find((x) => x.id === replyRow.dataset.id);
-        if (m) startReply(m);
+        if (m) startReply(m, { buzz: true });
       }
     };
     msgBox.addEventListener('pointerup', finish);
@@ -2115,7 +2328,8 @@ function viewChat(cid) {
       chatScreen.style.setProperty('--knock-n', 1);
       chatScreen.classList.remove('knocking'); void chatScreen.offsetWidth; chatScreen.classList.add('knocking');
       setTimeout(() => chatScreen.classList.remove('knocking'), 220);
-      if (navigator.vibrate) navigator.vibrate(25 + level * 15);
+      // 꽂히는 순간 진동: 안드로이드는 세기만큼 '퍽', 아이폰은 되는 경우에만 '톡'
+      if (navigator.vibrate) navigator.vibrate(25 + level * 15); else haptic();
       impactBanner(`${who}님의 ${level === 3 ? '커다란 ' : ''}종이비행기가 나에게 꽂혔어요!`);
     }, 690);
   }
@@ -2129,7 +2343,8 @@ function viewChat(cid) {
       chatScreen.style.setProperty('--knock-n', n);
       chatScreen.classList.add('knocking');
       setTimeout(() => chatScreen.classList.remove('knocking'), n * 170 + 50);
-      if (!mine && navigator.vibrate) navigator.vibrate(Array.from({ length: n * 2 - 1 }, (_, i) => (i % 2 ? 90 : 40 + level * 15)));
+      // 받은 노크: 진동 크게 두 번 (쿵, 쿵)
+      if (!mine) { if (navigator.vibrate) navigator.vibrate([200, 130, 200]); else haptic(); }
     } else if (kind === 'plane') {
       if (mine) {
         // 내가 보낼 때: 화면을 가로질러 날아감
@@ -2264,6 +2479,7 @@ function viewChat(cid) {
   unsubs.push(() => { if (rec.on) stopRecording(false); stopVoice(); });
 
   function sendQuick(kind, level) {
+    haptic(); // 보낼 때 약하게 한 번 (손가락을 뗀 순간이라 아이폰도 '톡')
     playQuickEffect(kind, level, true);
     send({ quick: kind, level }).catch((e) => { console.error(e); toast('보내지 못했어요'); });
   }
@@ -2370,7 +2586,7 @@ function viewChat(cid) {
       e?.stopPropagation?.();
       const col = bubble.closest('.col');
       if (col) { col.style.transition = 'transform .25s cubic-bezier(.2,.8,.3,1)'; col.style.transform = ''; }
-      if (Math.abs(sdx) >= 56) startReply(m);
+      if (Math.abs(sdx) >= 56) startReply(m, { buzz: true });
       arrow?.remove(); arrow = null;
       swipe = null; sdx = 0;
     };
@@ -2383,11 +2599,11 @@ function viewChat(cid) {
       cancel();
       if (!wasTap || longPressed) return;
       const now = Date.now();
-      if (now - lastTap < 300) { // 두 번 톡톡 → ❤️
+      if (now - lastTap < 300) { // 두 번 톡톡 → ❤️ / 이미 공감했으면 공감 취소
         lastTap = 0;
-        if (m.image && !(m.reactions || {})[me.uid]) { /* 사진은 한 번 탭이 크게 보기라 두 번 탭도 하트 */ }
-        setReaction(m, '❤️', true);
-        popHeart(bubble);
+        const cur = (m.reactions || {})[me.uid];
+        if (cur) setReaction(m, cur); // 같은 공감을 한 번 더 → 지움 (하트 말고 다른 공감이어도)
+        else { setReaction(m, '❤️', true); popHeart(bubble); }
       } else lastTap = now;
     });
     ['pointercancel', 'pointerleave'].forEach((t) => bubble.addEventListener(t, cancel));
@@ -2463,6 +2679,7 @@ function viewChat(cid) {
       pin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 6 3 3v2H7v-2l3-3z"/><path d="M12 15v5"/></svg>',
       copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 00-2-2H6a2 2 0 00-2 2v8a2 2 0 002 2h2"/></svg>',
       hide: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0112 6c5 0 9 6 9 6a16 16 0 01-3 3.6M6.4 6.5C4 8.1 3 12 3 12s4 6 9 6c1.6 0 3-.4 4.3-1.1"/></svg>',
+      edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>',
       unsend: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/></svg>',
     };
     const item = (label, iconKey, cls, fn) => h('button', { class: 'ctx-item ' + cls, onclick: async () => { close(); await fn(); } },
@@ -2474,6 +2691,7 @@ function viewChat(cid) {
     if (m.text) items.push(item('복사', 'copy', '', async () => {
       try { await navigator.clipboard.writeText(m.text); toast('복사했어요'); } catch { toast('복사하지 못했어요'); }
     }));
+    if (mine && canEditMessage(m)) items.push(item('수정', 'edit', '', () => startEdit(m)));
     if (mine) {
       items.push(item('나에게서만 삭제', 'hide', '', () => hideMessageForMe(m)));
       items.push(item('모두에게서 삭제', 'unsend', 'danger', () => unsendMessage(m)));
@@ -2871,7 +3089,7 @@ function viewChat(cid) {
         : (m.quick && QUICK_KINDS[m.quick])
           ? h('div', { class: `bubble quick-msg q-${m.quick} lv${Math.min(3, Math.max(1, m.level || 1))}`, 'aria-label': QUICK_KINDS[m.quick].preview },
             quickArt(m.quick))
-          : h('div', { class: 'bubble' }, m.text);
+          : (() => { const n = emojiOnlyCount(m.text); return n ? h('div', { class: `bubble emoji-only e${Math.min(n, 4)}` }, m.text) : h('div', { class: 'bubble' }, m.text); })();
       if (!m.pending && !m.system) enableBubbleActions(bubble, m, mine);
       const stuckPlane = !mine && m.quick === 'plane';
       if (stuckPlane && planeToFly.has(m.id)) {
@@ -2892,6 +3110,7 @@ function viewChat(cid) {
         !mine && isGroup && firstOfRun ? h('div', { class: 'sender' }, sender ? nickOf(conv, sender) : '') : null,
         m.replyTo ? replyQuote(m, mine) : null,
         m.story ? storyQuote(m, mine) : null,
+        m.editedAt ? h('div', { class: 'edited-tag' }, '수정됨') : null,
         bubble,
         reactionPill(m));
       const row = h('div', { class: 'msg' + (mine ? ' me' : '') + (stuckPlane ? ' plane-stuck' : '') + (firstOfRun || m.replyTo || m.story ? ' gap-top' : '') + (m.pending ? ' sending' : '') });
@@ -4488,7 +4707,8 @@ function renderStoryTray(tray) {
       : mine.some((st) => !seen.has(st.id)) ? 'green' : 'seen';
   const myAv = h('div', { class: 'story-av-wrap' },
     storyRing(avatar(me, 58), myKind),
-    h('button', { class: 'story-add', 'aria-label': '스토리 추가', onclick: (e) => { e.stopPropagation(); openStoryComposer(); } }, '+'));
+    h('button', { class: 'story-add', 'aria-label': '스토리 추가', onclick: (e) => { e.stopPropagation(); openStoryComposer(); },
+      html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 6.5v11M6.5 12h11"/></svg>' }));
   items.push(h('button', {
     class: 'story-item', onclick: () => (mine.length ? openStoryViewer([{ uid: me.uid, stories: mine }], 0) : openStoryComposer()),
   }, myAv, h('div', { class: 'story-name' }, '내 스토리')));
@@ -4900,19 +5120,65 @@ function openStoryViewer(groups, startGroup = 0) {
     } catch (e) { console.error(e); list.replaceChildren(h('div', { class: 'empty' }, '목록을 불러오지 못했어요.')); }
   }
 
-  // ---- 제스처: 탭(왼쪽=이전, 오른쪽=다음), 꾹 누르기=멈춤, 아래로 쓸기=닫기 ----
+  // ---- 제스처: 탭(왼쪽=이전, 오른쪽=다음), 꾹 누르기=멈춤, 아래로 쓸기=닫기, 두 손가락=확대 ----
   let downAt = 0, downX = 0, downY = 0, dragging = false, holdTimer = null, held = false;
+  // 두 손가락으로 벌리면 확대 (인스타처럼): 손을 떼면 원래 자리로 부드럽게 돌아와요
+  const ptrs = new Map();
+  const pz = { on: false, used: false, d0: 0, mx0: 0, my0: 0 };
+  const pinchInfo = () => {
+    const [a, b2] = [...ptrs.values()];
+    return { d: Math.hypot(a.x - b2.x, a.y - b2.y) || 1, mx: (a.x + b2.x) / 2, my: (a.y + b2.y) / 2 };
+  };
+  const startPinch = () => {
+    const { d, mx, my } = pinchInfo();
+    const r = stage.getBoundingClientRect();
+    Object.assign(pz, { on: true, used: true, d0: d, mx0: mx, my0: my });
+    clearTimeout(holdTimer); dragging = false; held = false;
+    root.classList.remove('holding'); root.style.transform = '';
+    paused = true;
+    stage.style.transition = 'none';
+    stage.style.transformOrigin = `${mx - r.left}px ${my - r.top}px`;
+    root.classList.add('zooming');
+  };
+  const movePinch = () => {
+    const { d, mx, my } = pinchInfo();
+    let sc = d / pz.d0;
+    if (sc < 1) sc = 1 - (1 - sc) * 0.3; // 작게는 조금만
+    sc = Math.min(sc, 4);
+    stage.style.transform = `translate3d(${mx - pz.mx0}px, ${my - pz.my0}px, 0) scale(${sc.toFixed(3)})`;
+  };
+  const endPinch = () => {
+    pz.on = false;
+    stage.style.transition = 'transform .32s cubic-bezier(.2,.8,.3,1)';
+    stage.style.transform = '';
+    root.classList.remove('zooming');
+    setTimeout(() => { if (!pz.on) { stage.style.transition = ''; stage.style.transformOrigin = ''; } }, 340);
+  };
+  // 아이폰 사파리의 화면 전체 확대는 막고, 스토리만 확대
+  ['gesturestart', 'gesturechange'].forEach((t) => stage.addEventListener(t, (e) => e.preventDefault()));
   stage.addEventListener('pointerdown', (e) => {
+    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    try { stage.setPointerCapture(e.pointerId); } catch { /* 무시 */ }
+    if (ptrs.size === 2) { startPinch(); return; }
+    if (ptrs.size > 2 || pz.on) return;
+    pz.used = false;
     downAt = performance.now(); downX = e.clientX; downY = e.clientY; dragging = true; held = false;
     holdTimer = setTimeout(() => { held = true; paused = true; root.classList.add('holding'); }, 220);
-    try { stage.setPointerCapture(e.pointerId); } catch { /* 무시 */ }
   });
   stage.addEventListener('pointermove', (e) => {
+    if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pz.on) { if (ptrs.size >= 2) movePinch(); return; }
     if (!dragging) return;
     const dy = e.clientY - downY;
     if (dy > 0) root.style.transform = `translateY(${dy * 0.6}px) scale(${1 - Math.min(dy, 400) / 2000})`;
   });
   const end = (e) => {
+    ptrs.delete(e.pointerId);
+    if (pz.on && ptrs.size < 2) endPinch();
+    if (pz.used) { // 확대했던 손가락들: 탭·닫기로 보지 않음, 다 떼면 다시 재생
+      if (!ptrs.size) { pz.used = false; paused = false; lastTick = performance.now(); }
+      return;
+    }
     if (!dragging) return;
     dragging = false;
     clearTimeout(holdTimer);

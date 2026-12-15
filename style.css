@@ -1306,3 +1306,59 @@ img { -webkit-user-drag: none; }
   border: 1px solid rgba(255,255,255,.18); border-radius: 22px; box-shadow: inset 0 1px 0.5px rgba(255,255,255,.3), 0 8px 24px rgba(0,0,0,.25);
   bottom: calc(var(--tabs-h) + var(--safe-bottom) + 24px);
 }
+
+/* 리퀴드 글래스 탭 바: 미끄러지는 유리 알약 */
+.tab-pill { display: none; }
+.liquid-glass .tabs { touch-action: none; }
+.liquid-glass .tab-pill {
+  display: block; position: absolute; left: 0; top: 5px; height: calc(100% - 10px); border-radius: 28px; pointer-events: none; z-index: 0;
+  background: color-mix(in srgb, var(--fg) 9%, transparent);
+  box-shadow: inset 0 1px 0.5px rgba(255,255,255,.45), inset 0 -1px 0.5px rgba(255,255,255,.12);
+  transition: transform .42s cubic-bezier(.3,1.35,.45,1), width .3s ease, opacity .2s;
+  will-change: transform;
+}
+/* 누르고 미는 동안: 알약이 살짝 커지고 더 맑은 유리처럼 */
+.liquid-glass .tab-pill.dragging {
+  transform-origin: center;
+  background: color-mix(in srgb, var(--bg) 35%, transparent);
+  -webkit-backdrop-filter: blur(6px) saturate(200%) brightness(1.08); backdrop-filter: blur(6px) saturate(200%) brightness(1.08);
+  box-shadow: inset 0 1px 1px rgba(255,255,255,.8), inset 0 -1px 1px rgba(255,255,255,.3), 0 6px 18px rgba(0,0,0,.16);
+  border: 1px solid var(--glass-edge);
+  transition: scale .2s cubic-bezier(.3,1.5,.5,1), opacity .2s;
+}
+.liquid-glass .tab { position: relative; z-index: 1; }
+.liquid-glass .tab.active { background: none; box-shadow: none; }
+.liquid-glass .tab.pill-over { color: var(--fg); }
+.liquid-glass .tab .ic { transition: transform .2s cubic-bezier(.3,1.5,.5,1); }
+.liquid-glass .tab.pill-over .ic { transform: scale(1.12); }
+
+/* 이모지만 보낸 메시지: 말풍선 없이 크게 (1개 가장 크게, 개수가 많을수록 조금씩 작게) */
+.bubble.emoji-only, .msg.me .bubble.emoji-only, .msg:not(.me) .bubble.emoji-only, .chat-themed .msg:not(.me) .bubble.emoji-only {
+  background: none !important; background-image: none !important; box-shadow: none; border: 0;
+  padding: 0 2px; line-height: 1.15; letter-spacing: 1px; color: var(--fg); text-shadow: none;
+}
+.bubble.emoji-only.e1 { font-size: 54px; }
+.bubble.emoji-only.e2 { font-size: 44px; }
+.bubble.emoji-only.e3 { font-size: 38px; }
+.bubble.emoji-only.e4 { font-size: 32px; }
+
+/* 스토리 추가 + : 가는 선 */
+.story-add { font-weight: 400; padding: 0; }
+.story-add svg { width: 18px; height: 18px; display: block; }
+
+/* 메시지 수정 */
+.edited-tag { font-size: 11px; color: var(--fg2); margin: 2px 12px 3px; }
+.msg.me .edited-tag { text-align: right; }
+.chat-themed .edited-tag, [style*="--t-me"] .edited-tag { opacity: .85; }
+
+/* 스토리 두 손가락 확대 */
+.sv-stage { touch-action: none; will-change: transform; }
+.story-viewer.zooming { background: #000; }
+.story-viewer .sv-top, .story-viewer .sv-bottom { transition: opacity .2s; }
+.story-viewer.zooming .sv-top, .story-viewer.zooming .sv-bottom { opacity: 0; pointer-events: none; }
+.story-viewer.zooming .sv-stage { z-index: 5; }
+
+/* 메시지함 → 대화방: 누른 칸으로 빨려 들어가듯 */
+.zoom-ghost { position: fixed; z-index: 1; overflow: hidden; pointer-events: none; display: flex; flex-direction: column; background: var(--bg); }
+.zoom-ghost > * { flex: 1; min-height: 0; }
+.screen.zooming-in { position: relative; z-index: 2; will-change: clip-path, transform; background: var(--bg); }
