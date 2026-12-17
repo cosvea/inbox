@@ -182,6 +182,72 @@ function canEditMessage(m) {
   return !!m && !m.system && !m.pending && !m.image && !m.audio && !m.quick && !!m.text
     && Date.now() - ms(m.createdAt) < EDIT_WINDOW_MS;
 }
+// ---------------------------------------------------------------------
+//  기기별 화면 맞춤: 컴퓨터(마우스, 넓은 창)에서는 가운데 '앱 카드'로 보여 줘요.
+//  카드 안에서 뜨는 창·메뉴가 카드 밖으로 나가지 않게, 좌표는 카드 기준으로 바꿔 씀.
+// ---------------------------------------------------------------------
+const FRAME_MQ = window.matchMedia('(min-width: 760px) and (min-height: 560px) and (hover: hover) and (pointer: fine)');
+// 태블릿·노트북·컴퓨터를 가로로 쓸 때: 왼쪽 1/3 메시지 목록 + 오른쪽 2/3 대화방 (인스타그램처럼)
+const SPLIT_MQ = window.matchMedia('(min-width: 900px) and (min-height: 500px) and (min-aspect-ratio: 1/1)');
+function isSplit() { return SPLIT_MQ.matches; }
+function applyFrame() {
+  document.documentElement.classList.toggle('split', SPLIT_MQ.matches);
+  document.documentElement.classList.toggle('framed', FRAME_MQ.matches && !SPLIT_MQ.matches);
+}
+applyFrame();
+const onLayoutChange = () => { applyFrame(); try { fitViewport(); } catch { /* 무시 */ } if (me && document.getElementById('view')) route(); };
+FRAME_MQ.addEventListener?.('change', onLayoutChange);
+SPLIT_MQ.addEventListener?.('change', onLayoutChange);
+
+// 왼쪽 칸(메시지 목록): 두 칸일 때 한 번 그려 두고 계속 둠
+let sideRendering = false, sideCleanup = null;
+function syncSide() {
+  const side = document.getElementById('side');
+  if (!side) return;
+  if (isSplit()) {
+    if (!sideCleanup) {
+      sideRendering = true;
+      try { sideCleanup = viewInbox() || (() => {}); } finally { sideRendering = false; }
+    }
+    // 지금 열린 대화에 표시
+    side.querySelectorAll('a.conv-row').forEach((a) => a.classList.toggle('current', location.hash.startsWith(a.getAttribute('href'))));
+  } else if (sideCleanup) {
+    try { sideCleanup(); } catch { /* 무시 */ }
+    sideCleanup = null; side.replaceChildren();
+  }
+}
+// 두 칸에서 아무 대화도 안 골랐을 때 오른쪽 화면
+function viewSplitEmpty() {
+  setTabs('inbox');
+  mount(h('div', { class: 'screen split-empty' },
+    h('div', { class: 'se-box' },
+      h('div', { class: 'se-ic', html: '<svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="46" fill="none" stroke="currentColor" stroke-width="3"/><g transform="translate(4,2)"><polygon points="70,30 40,58 47,76" fill="currentColor" opacity=".55"/><polygon points="70,30 22,50 40,58" fill="currentColor"/></g></svg>' }),
+      h('div', { class: 'se-title' }, '내 메시지'),
+      h('div', { class: 'se-sub' }, '왼쪽에서 대화를 고르거나 새 메시지를 보내 보세요.'),
+      h('button', { class: 'btn primary', onclick: () => go('#/new') }, '메시지 보내기'))));
+}
+
+// 폰은 세로로만: 홈 화면에 설치한 앱은 manifest의 portrait로 잠기고, 여기서도 한 번 더 잠가 봄
+const PHONE_MQ = window.matchMedia('(pointer: coarse) and (max-height: 500px) and (orientation: landscape), (pointer: coarse) and (max-width: 500px)');
+function lockPortrait() {
+  if (!PHONE_MQ.matches && !window.matchMedia('(pointer: coarse) and (max-width: 500px)').matches) return;
+  try { screen.orientation?.lock?.('portrait').catch(() => {}); } catch { /* 지원 안 함 */ }
+}
+lockPortrait();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) lockPortrait(); });
+function frameBox() {
+  if (document.documentElement.classList.contains('framed')) {
+    const b = document.body.getBoundingClientRect();
+    return { left: b.left, top: b.top, width: b.width, height: b.height };
+  }
+  return { left: 0, top: 0, width: window.innerWidth, height: window.visualViewport ? window.visualViewport.height : window.innerHeight };
+}
+// 화면 기준 위치 → 앱(카드) 기준 위치
+function toFrame(r) {
+  const f = frameBox();
+  return { left: r.left - f.left, top: r.top - f.top, width: r.width, height: r.height, right: r.right - f.left, bottom: r.bottom - f.top };
+}
+
 // 화면 위·아래 안전 영역(다이나믹 아일랜드·홈 막대) 높이(px)
 const safeProbe = {};
 function safeInset(side) {
@@ -956,6 +1022,7 @@ function renderShell() {
   hideLaunch();
   const app = document.getElementById('app');
   app.replaceChildren(
+    h('div', { id: 'side' }), // 가로 넓은 화면: 왼쪽 1/3 메시지 목록
     h('div', { id: 'view' }),
     h('nav', { class: 'tabs', id: 'tabs' },
       h('a', { class: 'tab', href: '#/', 'data-tab': 'inbox', 'aria-label': '메시지' }, h('span', { class: 'ic' }), h('span', { class: 'badge count', id: 'badge-inbox' })),
@@ -991,6 +1058,8 @@ function onProfileTabTap(e) {
 
 let currentTab = null;
 function setTabs(active) {
+  if (sideRendering) return; // 왼쪽 메시지 목록을 그릴 때는 탭 상태를 건드리지 않음
+  if (isSplit() && !active && /^#\/(c\/|requests|new)/.test(location.hash)) active = 'inbox';
   currentTab = active || null;
   document.getElementById('view')?.classList.toggle('tab-view', !!active);
   const tabs = document.getElementById('tabs');
@@ -1119,7 +1188,7 @@ function updateBadges() {
 //  화면 이동
 // ---------------------------------------------------------------------
 const ROUTES = [
-  [/^$|^#?\/?$/, () => viewInbox()],
+  [/^$|^#?\/?$/, () => (isSplit() ? viewSplitEmpty() : viewInbox())],
   [/^#\/requests$/, () => viewRequests()],
   [/^#\/new$/, () => viewNew()],
   [/^#\/c\/([\w-]+)$/, (m) => viewChat(m[1])],
@@ -1317,6 +1386,7 @@ function openFocusSheet() {
 
 function route() {
   if (!me) return;
+  syncSide();
   if (viewCleanup) { try { viewCleanup(); } catch { /* 무시 */ } viewCleanup = null; }
   const view = document.getElementById('view');
   if (!view) return;
@@ -1342,7 +1412,8 @@ function zoomIntoChat(view, old, el) {
   const vr = zoomVR || view.getBoundingClientRect();
   // 원래 화면(메시지함)은 잠깐 뒤에 남겨 두고 같이 움직임
   const scrolls = [...old.querySelectorAll('.scroll')].map((e) => [e, e.scrollTop]);
-  const ghost = h('div', { class: 'zoom-ghost', style: `left:${vr.left}px;top:${vr.top}px;width:${vr.width}px;height:${vr.height}px` });
+  const fo = frameBox();
+  const ghost = h('div', { class: 'zoom-ghost', style: `left:${vr.left - fo.left}px;top:${vr.top - fo.top}px;width:${vr.width}px;height:${vr.height}px` });
   document.body.append(ghost);
   view.replaceChildren(el);
   ghost.append(old);
@@ -1368,6 +1439,7 @@ function zoomIntoChat(view, old, el) {
   setTimeout(done, D + 200);
 }
 function mount(el) {
+  if (sideRendering) { document.getElementById('side').replaceChildren(el); return; }
   const view = document.getElementById('view');
   const old = zoomOld;
   if (zoomFrom && Date.now() - zoomFrom.at < 1500 && location.hash === zoomFrom.href && old
@@ -1400,12 +1472,13 @@ function enableTabSwipe() {
   let sx = 0, sy = 0, st = 0, mode = null, dx = 0, el = null, idx = -1;
   const reset = () => { mode = null; tabSwipeActive = false; };
   view.addEventListener('touchstart', (e) => {
+    if (isSplit()) { mode = 'off'; return; }
     reset();
     if (!currentTab || e.touches.length !== 1) { mode = 'off'; return; }
     const t = e.touches[0];
-    const w = window.innerWidth;
+    const vb = view.getBoundingClientRect(), w = vb.width;
     const target = e.target;
-    if (t.clientX < EDGE || t.clientX > w - EDGE  // 가장자리는 제외
+    if (t.clientX - vb.left < EDGE || t.clientX - vb.left > w - EDGE  // 가장자리는 제외
       || target.closest?.('input, textarea, select, [contenteditable], .story-tray, .no-tab-swipe')) { mode = 'off'; return; }
     sx = t.clientX; sy = t.clientY; st = performance.now(); dx = 0;
     idx = TAB_ORDER.indexOf(currentTab);
@@ -1431,7 +1504,7 @@ function enableTabSwipe() {
   }, { passive: false });
   const end = () => {
     if (mode !== 'h' || !el) { reset(); return; }
-    const w = window.innerWidth;
+    const w = view.getBoundingClientRect().width;
     const v = Math.abs(dx) / Math.max(1, performance.now() - st);
     const dir = dx < 0 ? 1 : -1; // 1: 오른쪽 탭으로
     const nextIdx = idx + dir;
@@ -1617,7 +1690,7 @@ function watchConvs(fn) {
 //  ① 메시지함
 // ---------------------------------------------------------------------
 function convRow(c) {
-  const row = h('a', { class: 'row' + (isUnread(c) ? ' unread' : ''), href: `#/c/${c.id}` });
+  const row = h('a', { class: 'row conv-row' + (isUnread(c) ? ' unread' : '') + (isSplit() && location.hash.startsWith(`#/c/${c.id}`) ? ' current' : ''), href: `#/c/${c.id}` });
   const avSlot = h('div', { style: 'width:56px;height:56px;flex-shrink:0' });
   const l1 = h('div', { class: 'l1' }, ' ');
   const typing = Object.entries(c.typing || {}).some(([u, v]) => u !== me.uid && v && Date.now() - ms(v) < 6000);
@@ -1640,7 +1713,7 @@ function convRow(c) {
     ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => row.addEventListener(ev, stop));
     row.addEventListener('click', (e) => { if (fired) { e.preventDefault(); e.stopImmediatePropagation(); fired = false; } }, true);
     // 눌러서 들어갈 때: 이 칸에서부터 대화방이 커지며 열림
-    row.addEventListener('click', (e) => { if (!e.defaultPrevented) zoomFrom = { r: row.getBoundingClientRect(), at: Date.now(), href: row.getAttribute('href') }; });
+    row.addEventListener('click', (e) => { if (!e.defaultPrevented && !isSplit()) zoomFrom = { r: row.getBoundingClientRect(), at: Date.now(), href: row.getAttribute('href') }; });
   }
   convDisplay(c).then(({ title, users }) => {
     l1.textContent = title;
@@ -2622,7 +2695,7 @@ function viewChat(cid) {
   }
 
   function popHeart(bubble) {
-    const r = bubble.getBoundingClientRect();
+    const r = toFrame(bubble.getBoundingClientRect());
     const heart = h('div', { class: 'pop-heart', style: `left:${r.left + r.width / 2}px;top:${r.top + r.height / 2}px` }, '❤️');
     document.body.append(heart);
     setTimeout(() => heart.remove(), 700);
@@ -2644,7 +2717,8 @@ function viewChat(cid) {
     // 누르는 동안 살짝 작아진(scale) 상태라, 실제 크기로 다시 계산
     const r0 = bubbleEl.getBoundingClientRect();
     const bw = bubbleEl.offsetWidth, bh = bubbleEl.offsetHeight;
-    const rect = { left: r0.left + (r0.width - bw) / 2, top: r0.top + (r0.height - bh) / 2, width: bw, height: bh };
+    const fb = frameBox();
+    const rect = { left: r0.left - fb.left + (r0.width - bw) / 2, top: r0.top - fb.top + (r0.height - bh) / 2, width: bw, height: bh };
     rect.right = rect.left + bw; rect.bottom = rect.top + bh;
     const overlay = h('div', { class: 'ctx-overlay' });
     // 꾹 눌렀을 때 뜨는 말풍선 복사본도 이 채팅방의 테마 색을 그대로 쓰게
@@ -2715,8 +2789,8 @@ function viewChat(cid) {
 
     // 위치 계산: [공감 막대] - [말풍선] - [메뉴] 묶음이 화면 안에 들어오도록 위아래로 살짝 옮김
     const GAP = 8;
-    const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
-    const vw = window.innerWidth;
+    const vh = fb.height;
+    const vw = fb.width;
     const barH = bar.offsetHeight || 50;
     const barW = bar.offsetWidth || 300;
     const MENU_W = 230;
@@ -4599,7 +4673,7 @@ function enableAvatarPeek(el, user) {
     timer = null;
     el.dataset.peeked = '1';
     if (navigator.vibrate) navigator.vibrate(10);
-    const size = Math.round(Math.min(window.innerWidth * 0.74, 340));
+    const size = Math.round(Math.min(frameBox().width * 0.74, 340));
     const big = avatar(user, size);
     big.classList.add('peek-avatar');
     overlay = h('div', { class: 'peek' }, big);
@@ -5200,7 +5274,8 @@ function openStoryViewer(groups, startGroup = 0) {
     if (dy > 110) { close(); return; }
     if (held) { paused = false; lastTick = performance.now(); return; }
     if (Math.abs(dx) < 15 && Math.abs(dy) < 15 && performance.now() - downAt < 400) {
-      if (e.clientX < window.innerWidth * 0.3) prev(); else next();
+      const sb = stage.getBoundingClientRect();
+      if (e.clientX - sb.left < sb.width * 0.3) prev(); else next();
     }
     paused = false; lastTick = performance.now();
   };

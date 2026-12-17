@@ -1367,3 +1367,97 @@ img { -webkit-user-drag: none; }
 .sheet-back { z-index: 70; }
 .sheet-back.fixed { z-index: 240; }
 .sheet { padding-bottom: max(12px, var(--safe-bottom)); }
+
+/* =====================================================================
+   기기별 화면 맞춤
+   - 폰·태블릿(터치): 세로·가로 모두 화면 전체를 앱으로
+   - 넓은 화면: 말풍선·글·창이 너무 길게 늘어나지 않게
+   - 컴퓨터(마우스): 가운데 폰 비율 '앱 카드' + 은은한 배경
+   ===================================================================== */
+@media (pointer: coarse) {
+  #app { max-width: none; border-left: 0 !important; border-right: 0 !important; }
+}
+@media (min-width: 700px) {
+  .msg .col { max-width: min(72%, 520px); }
+  .bubble.img img { max-width: 300px; max-height: 400px; }
+  .sheet-back { justify-content: center; }
+  .sheet { max-width: 560px; }
+  .toast { max-width: 480px; }
+}
+/* 스토리는 어느 화면에서든 세로 9:16 비율로 가운데 */
+@media (min-aspect-ratio: 10/16) {
+  .story-viewer .sv-stage, .story-composer .sc-stage {
+    left: max(0px, calc(50% - var(--app-h, 100dvh) * 9 / 32));
+    right: max(0px, calc(50% - var(--app-h, 100dvh) * 9 / 32));
+  }
+  .story-viewer > :not(.sv-stage), .story-composer > :not(.sc-stage) {
+    width: 100%; max-width: calc(var(--app-h, 100dvh) * 9 / 16); margin-left: auto; margin-right: auto; box-sizing: border-box;
+  }
+}
+/* 가로로 눕힌 폰: 위아래가 좁으니 큰 제목·스토리 줄을 살짝 줄임 */
+@media (orientation: landscape) and (max-height: 500px) {
+  .story-tray { padding-top: 4px; padding-bottom: 4px; }
+  .story-tray .avatar, .story-tray .story-ring { transform: scale(.86); }
+  .header-inner { min-height: 44px; }
+}
+
+/* 컴퓨터: 가운데 앱 카드 */
+html.framed {
+  background:
+    radial-gradient(1200px 700px at 15% 10%, color-mix(in srgb, #16a34a 14%, transparent), transparent 60%),
+    radial-gradient(900px 600px at 90% 90%, color-mix(in srgb, #a855f7 10%, transparent), transparent 60%),
+    #eef1ee;
+}
+@media (prefers-color-scheme: dark) {
+  html.framed {
+    background:
+      radial-gradient(1200px 700px at 15% 10%, color-mix(in srgb, #16a34a 18%, transparent), transparent 60%),
+      radial-gradient(900px 600px at 90% 90%, color-mix(in srgb, #a855f7 14%, transparent), transparent 60%),
+      #0b0c0b;
+  }
+}
+html.framed body {
+  inset: auto; left: 50%; top: 50%;
+  width: min(440px, calc(100vw - 48px));
+  height: min(940px, calc(100dvh - 48px));
+  transform: translate(-50%, -50%);    /* 카드 안에서 뜨는 창들(position: fixed)도 카드 안에 머무름 */
+  border-radius: 34px; overflow: hidden;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--fg) 10%, transparent), 0 30px 80px rgba(0,0,0,.22), 0 8px 24px rgba(0,0,0,.08);
+  --safe-top: 0px; --safe-bottom: 0px;
+}
+html.framed #app { height: 100% !important; max-width: none; border: 0 !important; }
+html.framed .messages::-webkit-scrollbar, html.framed .scroll::-webkit-scrollbar { width: 0; }
+/* 스토리 답장 줄: 좁은 화면에서도 '보내기'가 한 줄로 */
+.sv-reply { min-width: 0; flex: 1; }
+.sv-send { white-space: nowrap; flex-shrink: 0; }
+
+/* =====================================================================
+   가로로 넓은 화면(태블릿·노트북·컴퓨터): 왼쪽 1/3 메시지 목록 + 오른쪽 2/3 화면
+   ===================================================================== */
+#side { display: none; }
+html.split #app {
+  max-width: none; border: 0 !important;
+  display: grid; grid-template-columns: minmax(320px, 1fr) 2fr; grid-template-rows: minmax(0, 1fr) auto;
+}
+html.split #side {
+  grid-column: 1; grid-row: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0;
+  border-right: 1px solid var(--line); position: relative; overflow: hidden;
+}
+html.split #side > .screen { flex: 1; min-height: 0; }
+html.split #view { grid-column: 2; grid-row: 1 / span 2; min-height: 0; min-width: 0; }
+html.split #tabs, html.split #tabs.hidden { grid-column: 1; grid-row: 2; display: flex; border-right: 1px solid var(--line); }
+/* 지금 열린 대화 줄 */
+html.split #side .row.current { background: var(--bg2); }
+html.split #side .row.current .l1 { font-weight: 700; }
+/* 리퀴드 글래스: 탭 바는 왼쪽 칸 아래에 둥글게 */
+html.split.liquid-glass #tabs { position: relative; left: auto; right: auto; bottom: auto; margin: 6px 12px calc(10px + var(--safe-bottom)); }
+html.split.liquid-glass #view.tab-view .scroll { padding-bottom: calc(24px + var(--safe-bottom)); }
+/* 아무 대화도 안 골랐을 때 */
+.split-empty { display: grid; place-items: center; }
+.se-box { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; padding: 24px; }
+.se-ic { width: 96px; height: 96px; color: var(--fg); margin-bottom: 6px; }
+.se-ic svg { width: 100%; height: 100%; }
+.se-title { font-size: 20px; font-weight: 700; }
+.se-sub { color: var(--fg2); font-size: 14px; margin-bottom: 8px; }
+/* 오른쪽 칸 안의 창들이 화면 전체로 퍼지지 않게 너비 조절 */
+html.split .sheet { max-width: 520px; }
