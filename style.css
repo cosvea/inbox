@@ -1362,3 +1362,8 @@ img { -webkit-user-drag: none; }
 .zoom-ghost { position: fixed; z-index: 1; overflow: hidden; pointer-events: none; display: flex; flex-direction: column; background: var(--bg); }
 .zoom-ghost > * { flex: 1; min-height: 0; }
 .screen.zooming-in { position: relative; z-index: 2; will-change: clip-path, transform; background: var(--bg); }
+
+/* 아래에서 올라오는 창(집중모드 시간 고르기, 대화 꾹 누르기 메뉴 등)은 떠 있는 유리 탭 바보다 위에 */
+.sheet-back { z-index: 70; }
+.sheet-back.fixed { z-index: 240; }
+.sheet { padding-bottom: max(12px, var(--safe-bottom)); }
