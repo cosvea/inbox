@@ -182,6 +182,17 @@ function canEditMessage(m) {
   return !!m && !m.system && !m.pending && !m.image && !m.audio && !m.quick && !!m.text
     && Date.now() - ms(m.createdAt) < EDIT_WINDOW_MS;
 }
+// 화면 위·아래 안전 영역(다이나믹 아일랜드·홈 막대) 높이(px)
+const safeProbe = {};
+function safeInset(side) {
+  if (!safeProbe.el) {
+    safeProbe.el = document.createElement('div');
+    safeProbe.el.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)';
+    document.body.append(safeProbe.el);
+  }
+  const cs = getComputedStyle(safeProbe.el);
+  return parseFloat(side === 'top' ? cs.paddingTop : cs.paddingBottom) || 0;
+}
 function emojiOnlyCount(text) {
   const t = String(text || '').replace(/\s+/g, '');
   if (!t || t.length > 64) return 0;
@@ -2713,7 +2724,7 @@ function viewChat(cid) {
     const bubbleH = Math.min(rect.height, vh * 0.45);
     const total = barH + GAP + bubbleH + (menu ? GAP + menuH : 0);
     let top = rect.top - barH - GAP;
-    top = Math.max(12, Math.min(vh - 16 - total, top));
+    top = Math.max(12 + safeInset('top'), Math.min(vh - 16 - safeInset('bottom') - total, top));
     const bubbleTop = top + barH + GAP;
     const alignLeft = (w) => (mine
       ? Math.max(12, Math.min(vw - w - 12, rect.right - w))
