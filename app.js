@@ -317,6 +317,7 @@ function viewSplitEmpty() {
 // 폰은 세로로만: 홈 화면에 설치한 앱은 manifest의 portrait로 잠기고, 여기서도 한 번 더 잠가 봄
 const PHONE_MQ = window.matchMedia('(pointer: coarse) and (max-height: 500px) and (orientation: landscape), (pointer: coarse) and (max-width: 500px)');
 function lockPortrait() {
+  if (Math.min(screen.width, screen.height) >= 600) return; // 태블릿은 가로도 허용
   if (!PHONE_MQ.matches && !window.matchMedia('(pointer: coarse) and (max-width: 500px)').matches) return;
   try { screen.orientation?.lock?.('portrait').catch(() => {}); } catch { /* 지원 안 함 */ }
 }
@@ -339,7 +340,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = 'v138';
+const APP_VERSION = 'v141';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -1345,7 +1346,7 @@ function onProfileTabTap(e) {
 
 let currentTab = null;
 function setTabs(active) {
-  if (sideRendering) return; // 왼쪽 메시지 목록을 그릴 때는 탭 상태를 건드리지 않음
+  if (sideRendering || offTarget) return; // 왼쪽 메시지 목록·미리 그리기 중에는 탭 상태를 건드리지 않음
   if (isSplit() && !active && /^#\/(c\/|requests|new)/.test(location.hash)) active = 'inbox';
   currentTab = active || null;
   document.getElementById('view')?.classList.toggle('tab-view', !!active);
@@ -1680,6 +1681,8 @@ function route() {
   // 메시지함에서 누른 대화로 들어가는 중이면, 메시지함 화면을 잠깐 남겨 둠 (빨려 들어가는 효과용)
   zoomOld = zoomFrom && Date.now() - zoomFrom.at < 1500 && location.hash === zoomFrom.href ? view.firstElementChild : null;
   if (zoomOld) zoomVR = view.getBoundingClientRect();
+  if (shownTab && view.firstElementChild && !view.firstElementChild.classList.contains('tab-snap')) snapTab(shownTab, view.firstElementChild);
+  shownTab = null;
   view.replaceChildren();
   const hash = location.hash || '#/';
   if (isHome(hash)) navStack.length = 0;
@@ -1687,7 +1690,12 @@ function route() {
   if (inFocus() && !FOCUS_OK.some((re) => re.test(hash))) { viewCleanup = viewFocusLock(hash); return; }
   for (const [re, fn] of ROUTES) {
     const m = hash.match(re);
-    if (m) { viewCleanup = fn(m) || null; return; }
+    if (m) {
+      viewCleanup = fn(m) || null;
+      shownTab = isSplit() ? null : tabOfHash(hash);
+      if (shownTab) prerenderTabs();
+      return;
+    }
   }
   go('#/');
 }
@@ -1726,6 +1734,16 @@ function zoomIntoChat(view, old, el) {
   setTimeout(done, D + 200);
 }
 function mount(el) {
+  if (offTarget) { offTarget.replaceChildren(el); return; }
+  if (swipeCover) {
+    // 밀어서 넘어온 경우: 미리 보여 주던 그림을 진짜 화면 위에 잠깐 덮어 뒀다가 살짝 사라지게 (깜빡임 없음)
+    const cover = swipeCover; swipeCover = null; tabEnterDir = 0; zoomFrom = null; zoomOld = null;
+    const view = document.getElementById('view');
+    view.replaceChildren(el, cover);
+    cover.style.transition = ''; cover.style.transform = 'none'; cover.style.zIndex = '20';
+    setTimeout(() => { cover.style.transition = 'opacity .18s ease'; cover.style.opacity = '0'; setTimeout(() => cover.remove(), 220); }, 260);
+    return;
+  }
   if (sideRendering) { document.getElementById('side').replaceChildren(el); return; }
   const view = document.getElementById('view');
   const old = zoomOld;
@@ -1753,23 +1771,86 @@ const TAB_ORDER = ['inbox', 'search', 'activity', 'records', 'me'];
 let tabEnterDir = 0;
 let lastTabSwipeAt = 0;
 let tabSwipeActive = false;
+
+// ---- 옆 탭을 미리 그려 두기 (인스타처럼 밀 때 옆 화면이 바로 따라 들어옴) ----
+const TAB_HASH = { inbox: '#/', search: '#/search', activity: '#/activity', records: '#/records', me: '#/u/me' };
+const tabSnaps = new Map(); // 탭 이름 → { node, at, pre }
+let offTarget = null;       // 화면 밖에 그리는 중이면 그릴 곳
+let shownTab = null;        // 지금 #view에 떠 있는 탭
+let swipeCover = null;      // 밀어서 넘어온 직후 진짜 화면 위에 잠깐 덮어 둘 그림
+function tabOfHash(hash) {
+  hash = hash || '#/';
+  if (/^#?\/?$/.test(hash)) return 'inbox';
+  const k = Object.keys(TAB_HASH).find((n) => TAB_HASH[n] === hash);
+  if (k) return k;
+  return me && hash === `#/u/${me.uid}` ? 'me' : null;
+}
+function snapTab(name, el, pre = false) {
+  if (!name || !el) return;
+  const c = el.cloneNode(true);
+  c.style.transform = ''; c.style.transition = ''; c.style.opacity = '';
+  c.classList.remove('zooming-in');
+  tabSnaps.set(name, { node: c, at: Date.now(), pre });
+}
+function snapClone(name) {
+  const s = tabSnaps.get(name);
+  const c = s ? s.node.cloneNode(true) : h('div', { class: 'screen' }); // 아직 못 그린 탭이면 빈 화면
+  c.classList.add('tab-snap');
+  c.setAttribute('aria-hidden', 'true');
+  c.inert = true;
+  return c;
+}
+function prerenderTab(name) {
+  if (!me || isSplit() || name === shownTab) return;
+  const hash = TAB_HASH[name];
+  const r = ROUTES.find(([re]) => re.test(hash));
+  if (!r) return;
+  const box = document.createElement('div'); // 문서에 붙이지 않음 (키보드·포커스 안 뺏음)
+  let cleanup = null;
+  offTarget = box;
+  try { cleanup = r[1](hash.match(r[0])) || null; } catch (e) { console.warn('미리 그리기 실패', name, e); } finally { offTarget = null; }
+  // 사진·목록이 채워질 시간을 조금 준 뒤 찍어 두고 정리
+  setTimeout(() => {
+    const cur = tabSnaps.get(name);
+    if (box.firstElementChild && (!cur || cur.pre || Date.now() - cur.at > 1600)) snapTab(name, box.firstElementChild, true);
+    try { cleanup?.(); } catch { /* 무시 */ }
+    box.replaceChildren();
+  }, 1500);
+}
+let prerenderTimer = null;
+function prerenderTabs() {
+  clearTimeout(prerenderTimer);
+  if (inFocus()) return;
+  // 지금 탭의 양옆을 먼저, 그다음 나머지. 오래된(2분) 그림은 새로 그림
+  prerenderTimer = setTimeout(() => {
+    const i = TAB_ORDER.indexOf(shownTab);
+    if (i < 0) return;
+    const order = [i - 1, i + 1, i - 2, i + 2, i - 3, i + 3, i - 4, i + 4].filter((k) => k >= 0 && k < TAB_ORDER.length).map((k) => TAB_ORDER[k]);
+    const need = order.filter((n) => { const s = tabSnaps.get(n); return !s || Date.now() - s.at > 120_000; });
+    need.forEach((n, k) => setTimeout(() => { if (shownTab && !tabSwipeActive) prerenderTab(n); }, k * 450));
+  }, 700);
+}
+
 function enableTabSwipe() {
   const view = document.getElementById('view');
   const EDGE = 24;
   let sx = 0, sy = 0, st = 0, mode = null, dx = 0, el = null, idx = -1;
+  let snap = null, snapDir = 0, w = 0;
   const reset = () => { mode = null; tabSwipeActive = false; };
+  const dropSnap = () => { snap?.remove(); snap = null; snapDir = 0; };
   view.addEventListener('touchstart', (e) => {
     if (isSplit()) { mode = 'off'; return; }
     reset();
     if (!currentTab || e.touches.length !== 1) { mode = 'off'; return; }
     const t = e.touches[0];
-    const vb = view.getBoundingClientRect(), w = vb.width;
+    const vb = view.getBoundingClientRect(); w = vb.width;
     const target = e.target;
     if (t.clientX - vb.left < EDGE || t.clientX - vb.left > w - EDGE  // 가장자리는 제외
       || target.closest?.('input, textarea, select, [contenteditable], .story-tray, .no-tab-swipe')) { mode = 'off'; return; }
     sx = t.clientX; sy = t.clientY; st = performance.now(); dx = 0;
     idx = TAB_ORDER.indexOf(currentTab);
     el = view.firstElementChild;
+    if (el?.classList.contains('tab-snap')) { mode = 'off'; el = null; }
   }, { passive: true });
   view.addEventListener('touchmove', (e) => {
     if (mode === 'off' || !el) return;
@@ -1785,33 +1866,53 @@ function enableTabSwipe() {
     }
     if (e.cancelable) e.preventDefault();
     dx = t.clientX - sx;
-    const hasNext = dx < 0 ? idx < TAB_ORDER.length - 1 : idx > 0;
+    const dir = dx < 0 ? 1 : -1;
+    const nIdx = idx + dir;
+    const hasNext = nIdx >= 0 && nIdx < TAB_ORDER.length;
+    // 미는 방향의 옆 탭 그림을 붙여서 같이 움직임
+    if (hasNext && snapDir !== dir) {
+      dropSnap();
+      snap = snapClone(TAB_ORDER[nIdx]);
+      snap.style.transition = 'none';
+      view.append(snap);
+      snapDir = dir;
+    } else if (!hasNext && snap) dropSnap();
     const shown = hasNext ? dx : dx * 0.25; // 더 갈 탭이 없으면 고무줄처럼
     el.style.transform = `translate3d(${shown}px,0,0)`;
+    if (snap) snap.style.transform = `translate3d(${dir * w + shown}px,0,0)`;
   }, { passive: false });
   const end = () => {
     if (mode !== 'h' || !el) { reset(); return; }
-    const w = view.getBoundingClientRect().width;
     const v = Math.abs(dx) / Math.max(1, performance.now() - st);
     const dir = dx < 0 ? 1 : -1; // 1: 오른쪽 탭으로
     const nextIdx = idx + dir;
     const go2 = nextIdx >= 0 && nextIdx < TAB_ORDER.length && (Math.abs(dx) > w * 0.22 || (v > 0.45 && Math.abs(dx) > 30));
-    const cur = el;
+    const cur = el, sn = snap;
+    snap = null; snapDir = 0;
     reset();
     if (!go2) {
-      cur.style.transition = 'transform .22s cubic-bezier(.2,.8,.3,1)';
-      cur.style.transform = '';
-      setTimeout(() => { cur.style.transition = ''; }, 260);
+      const ease = 'transform .24s cubic-bezier(.2,.8,.3,1)';
+      cur.style.transition = ease; cur.style.transform = '';
+      if (sn) { sn.style.transition = ease; sn.style.transform = `translate3d(${dir * w}px,0,0)`; }
+      setTimeout(() => { cur.style.transition = ''; sn?.remove(); }, 270);
       return;
     }
-    cur.style.transition = 'transform .16s ease-in';
-    cur.style.transform = `translate3d(${-dir * w}px,0,0)`;
+    // 남은 거리에 맞춰 빠르기를 정함 (빨리 밀었으면 더 빨리)
+    const left = w - Math.abs(dx);
+    const dur = Math.round(Math.max(150, Math.min(300, v > 0.3 ? left / (v * 1.4) : left / 1.6)));
+    const ease = `transform ${dur}ms cubic-bezier(.2,.75,.25,1)`;
+    cur.style.transition = ease; cur.style.transform = `translate3d(${-dir * w}px,0,0)`;
+    if (sn) { sn.style.transition = ease; sn.style.transform = 'translate3d(0,0,0)'; }
+    lastTabSwipeAt = Date.now();
+    if (navigator.vibrate) navigator.vibrate(6);
     setTimeout(() => {
-      tabEnterDir = dir;
-      lastTabSwipeAt = Date.now();
       const link = document.querySelector(`#tabs .tab[data-tab="${TAB_ORDER[nextIdx]}"]`);
-      if (link) link.click(); else tabEnterDir = 0;
-    }, 140);
+      if (!link) { sn?.remove(); cur.style.transition = ''; cur.style.transform = ''; return; }
+      swipeCover = sn;
+      tabEnterDir = 0;
+      link.click();
+      setTimeout(() => { if (swipeCover === sn) { swipeCover = null; sn?.remove(); } }, 1200);
+    }, dur);
   };
   view.addEventListener('touchend', end);
   view.addEventListener('touchcancel', end);
@@ -3847,8 +3948,9 @@ function viewActivity() {
   mount(h('div', { class: 'screen' }, header({ title: '알림', big: true }), list));
   enablePullToRefresh(list);
   // 이 화면을 열기 전까지 안 본 알림은 강조 표시
+  const offscreen = !!offTarget; // 미리 그리기 중이면 '읽음' 처리 안 함
   const prevSeen = getActivitySeen();
-  setActivitySeen();
+  if (!offscreen) setActivitySeen();
   updateBadges();
 
   const userLink = (u, ...text) => h('a', { href: `#/u/${u.uid}`, style: 'display:flex;gap:12px;align-items:center;flex:1;min-width:0' },
@@ -3879,7 +3981,7 @@ function viewActivity() {
   let renderId = 0;
   return watchConvs(async () => {
     const myRender = ++renderId;
-    setActivitySeen(); // 이 화면을 보고 있는 동안 들어온 알림도 본 걸로 처리
+    if (!offscreen) setActivitySeen(); // 이 화면을 보고 있는 동안 들어온 알림도 본 걸로 처리
     updateBadges();
     // 알림은 최근 20개까지만 (팔로우 요청을 먼저, 나머지는 최근 활동)
     const ACT_MAX = 20;
@@ -5960,6 +6062,17 @@ function openStoryViewer(groups, startGroup = 0, opts = {}) {
 
   // ---- 제스처: 탭(왼쪽=이전, 오른쪽=다음), 꾹 누르기=멈춤, 아래로 쓸기=닫기, 두 손가락=확대 ----
   let downAt = 0, downX = 0, downY = 0, dragging = false, holdTimer = null, held = false;
+  // 아래로 끌어 닫기: 화면 한 번 그릴 때 한 번만 움직임
+  let pulling = false, pullY0 = 0, pullDy = 0, pullRaf = 0, pullT = 0, pullLastY = 0, pullV = 0, pullHist = [];
+  const paintPull = () => {
+    pullRaf = 0;
+    const now = performance.now();
+    if (pullT) pullV = pullV * 0.6 + ((pullDy - pullLastY) / Math.max(1, now - pullT)) * 0.4;
+    pullT = now; pullLastY = pullDy;
+    const sc = 1 - Math.min(pullDy, 500) / 1600;
+    root.style.transform = `translate3d(0, ${pullDy * 0.75}px, 0) scale(${sc.toFixed(4)})`;
+    root.style.setProperty('--pull-fade', String(Math.max(0, 1 - pullDy / 260)));
+  };
   // 두 손가락으로 벌리면 확대 (인스타처럼): 손을 떼면 원래 자리로 부드럽게 돌아와요
   const ptrs = new Map();
   const pz = { on: false, used: false, d0: 0, mx0: 0, my0: 0 };
@@ -6007,8 +6120,22 @@ function openStoryViewer(groups, startGroup = 0, opts = {}) {
     if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pz.on) { if (ptrs.size >= 2) movePinch(); return; }
     if (!dragging) return;
-    const dy = e.clientY - downY;
-    if (dy > 0) root.style.transform = `translateY(${dy * 0.6}px) scale(${1 - Math.min(dy, 400) / 2000})`;
+    const dy = e.clientY - downY, dx = e.clientX - downX;
+    if (!pulling) {
+      // 아래로 확실히 끌기 시작했을 때만 (손가락 떨림·옆으로 밀기는 무시)
+      if (dy < 10 || Math.abs(dx) > dy) return;
+      pulling = true; pullY0 = e.clientY;
+      clearTimeout(holdTimer); held = false;
+      paused = true;
+      root.classList.remove('holding');
+      root.classList.add('pulling');
+      root.style.transition = 'none'; // 손가락을 그대로 따라오게 (애니메이션이 끼면 버벅임)
+    }
+    pullDy = Math.max(0, e.clientY - pullY0);
+    const now = performance.now();
+    pullHist.push([now, e.clientY]);
+    while (pullHist.length > 2 && now - pullHist[0][0] > 90) pullHist.shift();
+    if (!pullRaf) pullRaf = requestAnimationFrame(paintPull);
   });
   const end = (e) => {
     ptrs.delete(e.pointerId);
@@ -6023,6 +6150,32 @@ function openStoryViewer(groups, startGroup = 0, opts = {}) {
     root.classList.remove('holding');
     const dy = e.clientY - downY;
     const dx = e.clientX - downX;
+    if (pulling) {
+      pulling = false;
+      cancelAnimationFrame(pullRaf); pullRaf = 0;
+      // 마지막 0.09초 동안의 속도: 빠르게 튕기면 짧게 끌어도 닫힘
+      const h0 = pullHist[0], now = performance.now();
+      const v = h0 && now - h0[0] < 160 ? (e.clientY - h0[1]) / Math.max(16, now - h0[0]) : 0;
+      const fling = v > 0.45;
+      pullT = 0; pullV = 0; pullHist = [];
+      root.classList.remove('pulling');
+      if (dy > 110 || (fling && dy > 35)) {
+        // 지금 위치에서 그대로 아래로 내려가며 사라짐
+        root.style.transition = 'transform .22s cubic-bezier(.3,.6,.4,1), opacity .22s ease';
+        root.style.transform = `translate3d(0, ${Math.max(pullDy * 0.75 + 160, window.innerHeight * 0.45)}px, 0) scale(.82)`;
+        root.style.opacity = '0';
+        pullDy = 0;
+        close();
+        return;
+      }
+      root.style.transition = 'transform .28s cubic-bezier(.2,.8,.3,1)';
+      root.style.transform = '';
+      root.style.removeProperty('--pull-fade');
+      pullDy = 0;
+      setTimeout(() => { if (!pulling) root.style.transition = ''; }, 300);
+      paused = false; lastTick = performance.now();
+      return;
+    }
     root.style.transform = '';
     if (dy > 110) { close(); return; }
     if (held) { paused = false; lastTick = performance.now(); return; }

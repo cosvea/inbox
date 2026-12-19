@@ -1,6 +1,6 @@
 // 서비스 워커: 앱 화면 파일을 저장해 두어 빨리 열리게 하고, "홈 화면에 추가"를 가능하게 해요.
 // 파일을 고쳐서 다시 올릴 때는 아래 버전 숫자를 올려 주세요. (예: v2 → v3)
-const CACHE = 'dm-shell-v138';
+const CACHE = 'dm-shell-v141';
 const SHELL = [
   './',
   './index.html',
@@ -8,6 +8,7 @@ const SHELL = [
   './app.js',
   './firebase-config.js',
   './manifest.webmanifest',
+  './manifest-tablet.webmanifest',
   './icons/icon-192.png',
   './icons/apple-touch-icon.png',
   './icons/badge-96.png',

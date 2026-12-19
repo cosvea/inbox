@@ -12,7 +12,16 @@
   <!-- 아이폰 홈 화면 앱: 다이나믹 아일랜드 양옆(상태 표시줄)까지 앱 화면으로 꽉 채움 -->
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="inbox" />
-  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="manifest" id="app-manifest" href="manifest.webmanifest" />
+  <script>
+    // 태블릿(짧은 쪽이 600px 이상)은 가로로도 돌아가는 설정을, 폰은 세로 고정 설정을 씀
+    (function () {
+      try {
+        var short = Math.min(screen.width, screen.height);
+        if (short >= 600) document.getElementById('app-manifest').href = 'manifest-tablet.webmanifest';
+      } catch (e) {}
+    })();
+  </script>
   <link rel="icon" href="icons/icon-192.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <link rel="stylesheet" href="style.css" />
