@@ -48,14 +48,24 @@ document.addEventListener('touchmove', (e) => {
 }, { passive: false });
 // 키보드가 올라오면 보이는 영역 높이에 맞춰 앱 틀을 줄이고, 페이지가 위로 밀리지 않게 되돌려요.
 let kbBaseH = 0; // 글자 입력 중이 아닐 때의 화면 높이 (키보드가 없을 때)
+// 아이폰 홈 화면 앱 + 전체화면(상태 표시줄 뒤까지)일 때, iOS가 화면 높이를
+// 상태 표시줄만큼 짧게 알려 주는 버그가 있어요 → 아래쪽이 비어 보임. 그만큼 보충.
+const IOS_APP = /iP(hone|od)/.test(navigator.userAgent) && (window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches);
+let iosGap = 0;
 function fitViewport() {
   const vv = window.visualViewport;
   const height = vv ? vv.height : window.innerHeight;
-  document.documentElement.style.setProperty('--app-h', `${Math.round(height)}px`);
   // 키보드가 올라와 있는지: 글자 칸에 커서가 있고, 화면이 평소보다 많이 줄었으면
   //  (아이폰·삼성 둘 다 되게 '평소 높이'와 비교 / 키보드가 내려가면 바로 풀림)
   const ae = document.activeElement;
   const typing = !!ae && (ae.tagName === 'TEXTAREA' || (ae.tagName === 'INPUT' && !/^(checkbox|radio|file|button|range)$/.test(ae.type)));
+  if (IOS_APP && !typing) {
+    const land = Math.abs(window.orientation || 0) === 90 || (screen.orientation?.type || '').startsWith('landscape');
+    const full = land ? Math.min(screen.width, screen.height) : Math.max(screen.width, screen.height);
+    const gap = full - height;
+    iosGap = gap > 0 && gap < 80 ? gap : 0; // 상태 표시줄 정도의 차이만 (이상한 값은 무시)
+  }
+  document.documentElement.style.setProperty('--app-h', `${Math.round(height + (IOS_APP ? iosGap : 0))}px`);
   if (!typing || height > kbBaseH) kbBaseH = Math.max(height, typing ? kbBaseH : 0);
   const kb = typing && (kbBaseH - height > 120 || window.innerHeight - height > 120);
   document.documentElement.classList.toggle('kb-open', kb);
@@ -252,7 +262,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = 'v122';
+const APP_VERSION = 'v123';
 // 아이폰 홈 화면 앱이 상태 표시줄(시계·배터리 줄) 뒤까지 꽉 차 있는지: 꽉 차면 위쪽 안전 영역이 생김
 function fullscreenStatus() {
   const standalone = window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
