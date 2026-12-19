@@ -341,7 +341,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = 'v130';
+const APP_VERSION = 'v131';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode';
@@ -357,7 +357,16 @@ function openFsDiag() {
   const info = h('div', {});
   const fill = () => {
     const vv = window.visualViewport;
-    info.textContent = `지금 방법: ${cur().toUpperCase()}  ·  화면 ${screen.width}×${screen.height}  ·  창 높이 ${innerHeight}  ·  보이는 높이 ${vv ? Math.round(vv.height) : '-'}  ·  앱 높이 ${getComputedStyle(document.documentElement).getPropertyValue('--app-h')}  ·  위 안전영역 ${safeInset('top')}  ·  아래 안전영역 ${safeInset('bottom')}  ·  홈화면앱 ${IOS_APP ? '예' : '아니오'}`;
+    // 여러 방식으로 잰 '화면 높이'를 모두 보여 줘요 (어느 값이 진짜 화면 끝인지 비교용)
+    const probe = (css) => { const d = document.createElement('div'); d.style.cssText = `position:absolute;visibility:hidden;top:0;${css}`; document.body.append(d); const v = Math.round(d.getBoundingClientRect().height); d.remove(); return v; };
+    const r = (el) => { const b = el?.getBoundingClientRect(); return b ? `${Math.round(b.top)}~${Math.round(b.bottom)}` : '-'; };
+    info.textContent = [
+      `방법 ${cur().toUpperCase()} · 홈화면앱 ${IOS_APP ? '예' : '아니오'} · ${navigator.userAgent.match(/OS [\d_]+/)?.[0] || ''}`,
+      `화면 ${screen.width}×${screen.height} · 창 ${innerWidth}×${innerHeight} · 보이는 높이 ${vv ? Math.round(vv.height) : '-'}`,
+      `100lvh ${probe('height:100lvh')} · 100svh ${probe('height:100svh')} · 100dvh ${probe('height:100dvh')} · 100vh ${probe('height:100vh')}`,
+      `앱높이 ${getComputedStyle(document.documentElement).getPropertyValue('--app-h')} · 위안전 ${safeInset('top')} · 아래안전 ${safeInset('bottom')}`,
+      `html ${r(document.documentElement)} · body ${r(document.body)} · 앱 ${r(document.getElementById('app'))} · 탭바 ${r(document.getElementById('tabs'))}`,
+    ].join('\n');
   };
   const btns = h('div', { class: 'fd-btns' }, ...['a', 'b', 'c', 'd'].map((m) => h('button', {
     class: cur() === m ? 'on' : '',
@@ -418,6 +427,76 @@ function safeInset(side) {
   }
   const cs = getComputedStyle(safeProbe.el);
   return parseFloat(side === 'top' ? cs.paddingTop : cs.paddingBottom) || 0;
+}
+// ---------------------------------------------------------------------
+//  메시지 속 링크를 누를 수 있게: http(s)://… · www.… · naver.com 같은 주소
+//  (글자는 그대로 글자로 넣고, 링크만 <a>로 감싸요. 웹 주소(http/https)만 허용)
+// ---------------------------------------------------------------------
+const LINK_RE = /\b((?:https?:\/\/|www\.)[^\s<>"]+|(?:[a-z0-9-]+\.)+(?:com|net|org|kr|co\.kr|io|me|app|dev|gg|tv|ly|so|ai|xyz|site|link|page|info|blog)(?:\/[^\s<>"]*)?)/gi;
+function linkify(text) {
+  const str = String(text || '');
+  const out = [];
+  let last = 0;
+  for (const mt of str.matchAll(LINK_RE)) {
+    let raw = mt[0];
+    // 문장 끝 문장부호·닫는 괄호는 링크에서 빼기
+    while (/[.,!?;:)\]}'"’”…~>。、！？）」』】]$/.test(raw)) raw = raw.slice(0, -1);
+    if (!raw) continue;
+    const start = mt.index;
+    // 이메일 주소(abc@naver.com)는 링크로 만들지 않음
+    if (start > 0 && str[start - 1] === '@') continue;
+    let url;
+    try {
+      url = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') continue;
+    } catch { continue; }
+    if (start > last) out.push(str.slice(last, start));
+    let px = 0, py = 0;
+    out.push(h('a', {
+      class: 'msg-link', href: url.href, target: '_blank', rel: 'noopener noreferrer',
+      onpointerdown: (e) => { px = e.clientX; py = e.clientY; },
+      onclick: (e) => {
+        e.stopPropagation();
+        // 끌거나(답장 스와이프) 꾹 눌러서 메뉴가 뜬 경우엔 열지 않음
+        if (Math.hypot(e.clientX - px, e.clientY - py) > 8 || document.querySelector('.ctx-overlay')) e.preventDefault();
+      },
+    }, raw));
+    last = start + raw.length;
+  }
+  if (last < str.length) out.push(str.slice(last));
+  // 링크가 아닌 글자 부분에서 @아이디도 누를 수 있게
+  return (out.length ? out : [str]).flatMap((part) => (typeof part === 'string' ? mentionify(part) : [part]));
+}
+// @아이디 → 누르면 그 사람 프로필로 (이메일 abc@naver.com 은 제외)
+const MENTION_RE = /(^|[^a-zA-Z0-9._@])@([a-zA-Z0-9._]{3,20})/g;
+function mentionify(str) {
+  const out = [];
+  let last = 0;
+  for (const mt of str.matchAll(MENTION_RE)) {
+    let name = mt[2];
+    while (name.endsWith('.')) name = name.slice(0, -1); // 문장 끝 마침표는 빼기
+    if (name.length < 3) continue;
+    const start = mt.index + mt[1].length; // '@' 위치
+    if (start > last) out.push(str.slice(last, start));
+    const uname = name.toLowerCase();
+    let px = 0, py = 0;
+    out.push(h('a', {
+      class: 'msg-mention', href: '#', role: 'link',
+      onpointerdown: (e) => { px = e.clientX; py = e.clientY; },
+      onclick: async (e) => {
+        e.preventDefault(); e.stopPropagation();
+        if (Math.hypot(e.clientX - px, e.clientY - py) > 8 || document.querySelector('.ctx-overlay')) return;
+        try {
+          const snap = await getDoc(doc(db, 'usernames', uname));
+          if (snap.exists() && snap.data().uid) go(`#/u/${snap.data().uid}`);
+          else toast(`@${uname} 계정을 찾을 수 없어요`);
+        } catch (err) { console.error(err); toast('계정을 불러오지 못했어요'); }
+      },
+    }, `@${name}`));
+    last = start + 1 + name.length;
+  }
+  if (last < str.length) out.push(str.slice(last));
+  return out.length ? out : [str];
 }
 function emojiOnlyCount(text) {
   const t = String(text || '').replace(/\s+/g, '');
@@ -827,9 +906,54 @@ function pickImage() {
   });
 }
 
-function showLightbox(src) {
-  const lb = h('div', { class: 'lightbox', onclick: () => lb.remove() }, h('img', { src, alt: '' }));
+const SAVE_IC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="M7 10.5l5 5 5-5"/><path d="M5 19.5h14"/></svg>';
+function showLightbox(src, at) {
+  const lb = h('div', { class: 'lightbox', onclick: () => lb.remove() },
+    h('img', { src, alt: '' }),
+    h('button', { class: 'lb-save', 'aria-label': '저장', html: SAVE_IC, onclick: (e) => { e.stopPropagation(); saveMedia(src, 'photo', at); } }));
   document.body.append(lb);
+}
+
+// ---------------------------------------------------------------------
+//  사진·음성 메시지 저장
+//  - 폰: 공유 창(아이폰 '이미지 저장'·'파일에 저장' / 삼성 '저장')으로 → 앨범·파일에 바로
+//  - 컴퓨터: 바로 다운로드
+// ---------------------------------------------------------------------
+const MIME_EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'image/heic': 'heic',
+  'audio/webm': 'webm', 'audio/mp4': 'm4a', 'audio/aac': 'aac', 'audio/mpeg': 'mp3', 'audio/ogg': 'ogg', 'audio/wav': 'wav' };
+function dataUrlToBlob(src) {
+  const [head, b64] = src.split(',');
+  const mime = (head.match(/data:([^;,]+)/) || [])[1] || 'application/octet-stream';
+  const bin = head.includes(';base64') ? atob(b64) : decodeURIComponent(b64);
+  const arr = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  return new Blob([arr], { type: mime });
+}
+async function saveMedia(src, kind, at) {
+  if (!src) return;
+  try {
+    // data: 주소는 바로(누른 순간 안에) 파일로 바꿔야 아이폰 공유 창이 열려요
+    const blob = /^data:/i.test(src) ? dataUrlToBlob(src) : await (await fetch(src)).blob();
+    const type = (blob.type || '').split(';')[0];
+    const ext = MIME_EXT[type] || (kind === 'photo' ? 'jpg' : 'm4a');
+    const d = at ? new Date(ms(at)) : new Date();
+    const p2 = (n) => String(n).padStart(2, '0');
+    const name = `inbox_${kind === 'photo' ? '사진' : '음성'}_${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}_${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}.${ext}`;
+    const file = new File([blob], name, { type: type || blob.type });
+    const touch = window.matchMedia('(pointer: coarse)').matches;
+    if (touch && navigator.canShare?.({ files: [file] })) {
+      try { await navigator.share({ files: [file] }); return; }
+      catch (e) { if (e?.name === 'AbortError') return; /* 공유가 안 되면 아래 다운로드로 */ }
+    }
+    const url = URL.createObjectURL(blob);
+    const a = h('a', { href: url, download: name, style: 'display:none' });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    toast(kind === 'photo' ? '사진을 저장했어요' : '음성 메시지를 저장했어요');
+  } catch (e) {
+    console.error(e);
+    toast('저장하지 못했어요');
+  }
 }
 
 // ---------------------------------------------------------------------
@@ -1466,11 +1590,11 @@ function viewRecords() {
     // 어제 기록 + 비교
     const y = yesterdayFocusMs(sessions, now);
     const diff = Math.floor(total / 60000) - Math.floor(y / 60000);
-    yEl.replaceChildren(
+    yEl.replaceChildren(...[
       h('span', { class: 'ry-label' }, '어제 집중한 시간'),
       h('b', {}, y ? fmtDur(y) : '0분'),
       y || total ? h('span', { class: 'ry-diff' + (diff > 0 ? ' up' : diff < 0 ? ' down' : '') },
-        diff > 0 ? `어제보다 ${fmtDur(diff * 60000)} 더` : diff < 0 ? `어제보다 ${fmtDur(-diff * 60000)} 덜` : '어제와 같아요') : null);
+        diff > 0 ? `어제보다 ${fmtDur(diff * 60000)} 더` : diff < 0 ? `어제보다 ${fmtDur(-diff * 60000)} 덜` : '어제와 같아요') : null].filter(Boolean)); // 빈 값이 'null' 글자로 나오지 않게
     if (active) liveEl.textContent = `지금 집중하는 중 · 남은 시간 ${fmtLeft(focusLeft())}`;
     listEl.replaceChildren(...(today.length ? today.map((x) => {
       const running = x.e > now;
@@ -2789,9 +2913,11 @@ function viewChat(cid) {
   function enableBubbleActions(bubble, m, mine) {
     bubble.classList.add('msg-actions');
     let timer = null, sx = 0, sy = 0, longPressed = false, lastTap = 0;
+    let down = false; // 누르고 있는 동안만 (컴퓨터에서 마우스를 그냥 움직일 때는 반응 X)
     const cancel = () => { clearTimeout(timer); timer = null; bubble.classList.remove('pressing'); };
     bubble.addEventListener('pointerdown', (e) => {
       if (e.button > 0) return;
+      down = true;
       sx = e.clientX; sy = e.clientY; longPressed = false;
       bubble.classList.add('pressing');
       timer = setTimeout(() => {
@@ -2808,6 +2934,7 @@ function viewChat(cid) {
     const row = () => bubble.closest('.msg');
     let arrow = null;
     bubble.addEventListener('pointermove', (e) => {
+      if (!down || (e.pointerType === 'mouse' && !(e.buttons & 1))) return; // 누르지 않고 지나가는 마우스는 무시
       const mx = e.clientX - sx, my = e.clientY - sy;
       if (timer && Math.hypot(mx, my) > 8) cancel();
       if (swipe === null && Math.hypot(mx, my) > 8) {
@@ -2826,7 +2953,8 @@ function viewChat(cid) {
       if (arrow) { const p2 = Math.min(1, Math.abs(sdx) / 56); arrow.style.opacity = String(p2); arrow.style.transform = `translateY(-50%) scale(${0.5 + p2 * 0.5})`; }
     });
     const endSwipe = (e) => {
-      if (!swipe) { swipe = null; return; }
+      down = false;
+      if (!swipe) { swipe = null; arrow?.remove(); arrow = null; return; }
       e?.stopPropagation?.();
       const col = bubble.closest('.col');
       if (col) { col.style.transition = 'transform .25s cubic-bezier(.2,.8,.3,1)'; col.style.transform = ''; }
@@ -2925,6 +3053,7 @@ function viewChat(cid) {
       copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 00-2-2H6a2 2 0 00-2 2v8a2 2 0 002 2h2"/></svg>',
       hide: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0112 6c5 0 9 6 9 6a16 16 0 01-3 3.6M6.4 6.5C4 8.1 3 12 3 12s4 6 9 6c1.6 0 3-.4 4.3-1.1"/></svg>',
       edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>',
+      save: SAVE_IC,
       unsend: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/></svg>',
     };
     const item = (label, iconKey, cls, fn) => h('button', { class: 'ctx-item ' + cls, onclick: async () => { close(); await fn(); } },
@@ -2936,6 +3065,8 @@ function viewChat(cid) {
     if (m.text) items.push(item('복사', 'copy', '', async () => {
       try { await navigator.clipboard.writeText(m.text); toast('복사했어요'); } catch { toast('복사하지 못했어요'); }
     }));
+    if (m.image) items.push(item('저장', 'save', '', () => saveMedia(m.image, 'photo', m.createdAt)));
+    if (m.audio) items.push(item('저장', 'save', '', () => saveMedia(m.audio, 'voice', m.createdAt)));
     if (mine && canEditMessage(m)) items.push(item('수정', 'edit', '', () => startEdit(m)));
     if (mine) {
       items.push(item('나에게서만 삭제', 'hide', '', () => hideMessageForMe(m)));
@@ -3328,13 +3459,13 @@ function viewChat(cid) {
         ? h('div', { class: 'bubble img' }, h('img', {
           src: m.image, alt: '사진', loading: 'lazy',
           style: m.w ? `aspect-ratio:${m.w}/${m.h}` : null,
-          onclick: () => showLightbox(m.image),
+          onclick: () => showLightbox(m.image, m.createdAt),
         }))
         : m.audio ? voiceBubble(m)
         : (m.quick && QUICK_KINDS[m.quick])
           ? h('div', { class: `bubble quick-msg q-${m.quick} lv${Math.min(3, Math.max(1, m.level || 1))}`, 'aria-label': QUICK_KINDS[m.quick].preview },
             quickArt(m.quick))
-          : (() => { const n = emojiOnlyCount(m.text); return n ? h('div', { class: `bubble emoji-only e${Math.min(n, 4)}` }, m.text) : h('div', { class: 'bubble' }, m.text); })();
+          : (() => { const n = emojiOnlyCount(m.text); return n ? h('div', { class: `bubble emoji-only e${Math.min(n, 4)}` }, m.text) : h('div', { class: 'bubble' }, linkify(m.text)); })();
       if (!m.pending && !m.system) enableBubbleActions(bubble, m, mine);
       const stuckPlane = !mine && m.quick === 'plane';
       if (stuckPlane && planeToFly.has(m.id)) {

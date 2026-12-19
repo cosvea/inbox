@@ -1487,7 +1487,7 @@ html.ios-app[data-fs="d"] body { position: absolute; top: 0; left: 0; right: 0; 
 .fs-diag .fd-btns { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
 .fs-diag .fd-btns button { background: #fff; color: #111; border-radius: 10px; padding: 8px 12px; font-weight: 700; }
 .fs-diag .fd-btns button.on { background: #111; color: #fff; outline: 2px solid #fff; }
-.fs-diag .fd-mid { flex: 1; display: grid; place-items: center; font-size: 13px; text-align: center; padding: 10px; }
+.fs-diag .fd-mid { flex: 1; display: grid; place-items: center; font-size: 13px; text-align: center; padding: 10px; white-space: pre-line; line-height: 1.9; }
 .fs-diag .fd-bottom { height: 44px; background: #ef4444; display: grid; place-items: center; font-size: 15px; font-weight: 800; border-top: 3px dashed #fff; }
 
 
@@ -1760,3 +1760,21 @@ html[data-ui="y2k"] .bubble.quick-msg, html[data-ui="y2k"] .bubble.emoji-only, h
 html[data-ui="glass"] .msg:not(.me) .bubble.quick-msg, html[data-ui="glass"] .msg:not(.me) .bubble.emoji-only, html[data-ui="glass"] .msg:not(.me) .bubble.img {
   border: 0 !important; box-shadow: none !important; background: none !important;
 }
+
+/* 메시지 속 링크 */
+.bubble .msg-link { color: inherit; text-decoration: underline; text-underline-offset: 2px; word-break: break-all; -webkit-touch-callout: none; }
+.msg:not(.me) .bubble .msg-link { color: var(--accent); }
+
+/* 메시지 속 @아이디 */
+.bubble .msg-mention { color: inherit; font-weight: 700; text-decoration: none; -webkit-touch-callout: none; }
+.msg:not(.me) .bubble .msg-mention { color: var(--accent); }
+.msg.me .bubble .msg-mention { text-decoration: underline; text-underline-offset: 2px; }
+
+/* 사진 크게 보기: 오른쪽 위 저장 버튼 */
+.lightbox .lb-save { position: absolute; top: calc(var(--safe-top) + 14px); right: 14px; width: 44px; height: 44px; border-radius: 50%;
+  display: grid; place-items: center; color: #fff; background: rgba(0,0,0,.45); border: 1px solid rgba(255,255,255,.25);
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.lightbox .lb-save svg { width: 22px; height: 22px; }
+.lightbox .lb-save:active { transform: scale(.92); }
+/* DM창: 흐림이 없으니 메시지가 위쪽 바 밑으로 비쳐 글자끼리 겹침 → 메시지는 바 아래에서 끝나게 (바는 50% 투명 그대로) */
+.chat-screen .messages { margin-top: 0 !important; padding-top: 12px !important; scroll-padding-top: 8px !important; }
