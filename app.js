@@ -339,7 +339,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = 'v136';
+const APP_VERSION = 'v138';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -2387,7 +2387,35 @@ function viewChat(cid) {
   const scrollToBottom = () => { msgBox.scrollTop = msgBox.scrollHeight; distFromBottom = 0; };
   const footer = h('div', { style: 'display:contents' });
   const pinBar = h('div', { class: 'pin-bar', style: 'display:none' });
-  const chatScreen = h('div', { class: 'screen chat-screen' }, headerSlot, pinBar, msgBox, footer);
+  // ↓ 맨 아래로 버튼: 위로 한 화면쯤 올라가면 나타나요. 올라가 있는 동안 온 상대 메시지 수도 표시
+  const jumpCount = h('span', { class: 'jb-count' });
+  const jumpBtn = h('button', { class: 'jump-bottom', type: 'button', 'aria-label': '맨 아래로',
+    html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v13"/><path d="M6 12.5l6 6 6-6"/></svg>' }, jumpCount);
+  let awaySince = 0;   // 맨 아래에서 벗어난 시각 (그 뒤에 온 상대 메시지를 셈)
+  let jumpNew = 0;
+  function updateJump() {
+    const far = distFromBottom > Math.max(260, msgBox.clientHeight * 0.8);
+    if (distFromBottom < 40) { awaySince = 0; jumpNew = 0; }
+    else if (!awaySince) awaySince = Date.now();
+    const show = far || (jumpNew > 0 && distFromBottom > 120);
+    jumpBtn.classList.toggle('show', show);
+    jumpBtn.classList.toggle('has-new', jumpNew > 0);
+    jumpCount.textContent = jumpNew > 0 ? `새 메시지 ${jumpNew > 99 ? '99+' : jumpNew}` : '';
+    if (show) {
+      const comp = footer.querySelector('.composer');
+      jumpBtn.style.bottom = `${(comp ? comp.offsetHeight : 64) + 12}px`;
+    }
+  }
+  jumpBtn.addEventListener('click', () => {
+    // 아주 멀리 올라가 있어도 빠르게: 맨 아래 바로 위까지 한 번에 옮긴 뒤 부드럽게 마무리
+    const end = msgBox.scrollHeight - msgBox.clientHeight;
+    if (end - msgBox.scrollTop > msgBox.clientHeight * 1.5) msgBox.scrollTop = end - msgBox.clientHeight * 1.2;
+    msgBox.scrollTo({ top: msgBox.scrollHeight, behavior: 'smooth' });
+    jumpNew = 0; awaySince = 0;
+    jumpBtn.classList.remove('show', 'has-new');
+  });
+  msgBox.addEventListener('scroll', updateJump, { passive: true });
+  const chatScreen = h('div', { class: 'screen chat-screen' }, headerSlot, pinBar, msgBox, footer, jumpBtn);
   mount(chatScreen);
   // 위쪽 바(반투명) 밑으로 메시지가 비쳐 보이게: 위쪽 바 + 고정 메시지 줄 높이만큼 목록을 위로 겹침
   const updChatTop = () => {
@@ -3537,6 +3565,10 @@ function viewChat(cid) {
     // 다시 그려도 스크롤이 맨 위로 튀지 않게: 아래에 있었으면 맨 아래로, 아니면 보던 자리로
     if (forceBottom || nearBottom) scrollToBottom();
     else msgBox.scrollTop = prevTop;
+    // 올라가 있는 동안 상대가 보낸 새 메시지 수
+    jumpNew = (forceBottom || nearBottom || !awaySince) ? 0
+      : all.filter((m) => m.senderId !== me.uid && !m.pending && ms(m.createdAt) > awaySince).length;
+    updateJump();
   }
 
   // 대화 정보 실시간 구독
@@ -3986,6 +4018,7 @@ function viewProfile(param, initialTab = 'wall') {
           !isMe && canSee ? h('button', { class: 'ask-btn', onclick: () => openAskSheet(user, () => tabs?.show('qna')) }, '질문하기') : null),
         user.bio ? h('div', { class: 'bio' }, user.bio) : null),
       h('div', { class: 'profile-actions' }, actions),
+      canSee ? highlightsRow(uid, isMe) : null,
       !canSee ? h('div', { class: 'locked' }, h('span', { html: ICON.lock, style: 'display:block' }),
         h('div', { style: 'font-weight:700;color:var(--fg)' }, '비공개 계정이에요'),
         h('div', {}, '팔로우하면 팔로워와 팔로잉 목록을 볼 수 있어요.')) : null,
@@ -5034,7 +5067,8 @@ function startStories() {
     (s2) => {
       const all = s2.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) }));
       // 기한이 지난 내 스토리는 정리 (서버가 없어서 올린 사람이 직접 지워요)
-      all.filter((st) => st.expiresAt && !storyAlive(st)).forEach((st) => deleteStory(st.id).catch(() => {}));
+      // → 지우기 전에 '보관함'(나만 보는 곳)에 옮겨 두어 나중에 하이라이트로 만들 수 있게 (옮기기에 실패하면 다음에 다시)
+      all.filter((st) => st.expiresAt && !storyAlive(st)).forEach((st) => archiveStory(st).then(() => deleteStory(st.id)).catch(() => {}));
       myStories = all.filter((st) => !st.expiresAt || storyAlive(st)).sort((a, b) => ms(a.createdAt) - ms(b.createdAt));
       convWatchers.forEach((f) => f());
     },
@@ -5119,114 +5153,503 @@ function renderStoryTray(tray) {
 // ---------------------------------------------------------------------
 //  스토리 올리기
 // ---------------------------------------------------------------------
+// =====================================================================
+//  스토리 편집기 (인스타그램·스냅챗처럼)
+//  - 필터 9가지: 사진을 옆으로 밀거나 아래 줄에서 골라요
+//  - 사진: 두 손가락으로 옮기기·확대 (빈 곳은 흐린 배경)
+//  - 글자(Aa) 여러 개: 색 10가지 · 모양 4가지(기본/박스/네온/타자기) · 크기 · 정렬
+//  - 그리기(펜·형광펜·네온·지우개, 되돌리기) · 스티커(이모지·시간·날짜)
+//  - 글자·스티커: 한 손가락 이동, 두 손가락 크기·회전, 아래 휴지통으로 끌면 삭제
+//  ※ 필터는 픽셀을 직접 계산해요 (아이폰 사파리는 캔버스 필터를 지원하지 않아서)
+// =====================================================================
+const SE_W = 1080, SE_H = 1920; // 결과 사진 크기 (9:16)
+const SE_FILTERS = [
+  { id: 'none', name: '원본', p: {} },
+  { id: 'vivid', name: '선명', p: { c: 1.18, s: 1.35, b: 1.02 } },
+  { id: 'warm', name: '따뜻하게', p: { warm: 0.10, s: 1.12, b: 1.03 } },
+  { id: 'cool', name: '차갑게', p: { warm: -0.10, s: 0.92, c: 1.05 } },
+  { id: 'mono', name: '흑백', p: { gray: 1, c: 1.15 } },
+  { id: 'vintage', name: '빈티지', p: { sepia: 0.45, fade: 0.10, c: 0.95, vig: 0.35 } },
+  { id: 'film', name: '필름', p: { fade: 0.07, s: 0.88, warm: 0.04, grain: 0.07, vig: 0.15 } },
+  { id: 'dreamy', name: '몽환', p: { b: 1.08, c: 0.86, s: 1.08, tint: 0.06, fade: 0.05 } },
+  { id: 'cinema', name: '시네마', p: { c: 1.15, split: 0.12, s: 0.95, vig: 0.28 } },
+];
+function seFilterPixels(ctx, w, h, p) {
+  if (!p || !Object.keys(p).length) return;
+  const im = ctx.getImageData(0, 0, w, h);
+  const d = im.data;
+  const b = p.b || 1, c = p.c || 1, sat = p.s == null ? 1 : p.s, warm = p.warm || 0, tint = p.tint || 0;
+  const fade = p.fade || 0, sepia = p.sepia || 0, gray = p.gray || 0, vig = p.vig || 0, grain = p.grain || 0, split = p.split || 0;
+  const cx = w / 2, cy = h / 2, maxR = Math.hypot(cx, cy);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      let r = d[i] / 255, g = d[i + 1] / 255, bl = d[i + 2] / 255;
+      r *= b; g *= b; bl *= b;
+      r = (r - 0.5) * c + 0.5; g = (g - 0.5) * c + 0.5; bl = (bl - 0.5) * c + 0.5;
+      const L = 0.299 * r + 0.587 * g + 0.114 * bl;
+      r = L + (r - L) * sat; g = L + (g - L) * sat; bl = L + (bl - L) * sat;
+      if (gray) { r = r + (L - r) * gray; g = g + (L - g) * gray; bl = bl + (L - bl) * gray; }
+      if (sepia) {
+        const sr = 0.393 * r + 0.769 * g + 0.189 * bl, sg = 0.349 * r + 0.686 * g + 0.168 * bl, sb = 0.272 * r + 0.534 * g + 0.131 * bl;
+        r += (sr - r) * sepia; g += (sg - g) * sepia; bl += (sb - bl) * sepia;
+      }
+      if (warm) { r += warm; bl -= warm; }
+      if (tint) { r += tint; bl += tint * 0.6; g -= tint * 0.3; }
+      if (split) { const t = L; r += split * (t - 0.5); bl -= split * (t - 0.5); g += split * 0.25 * (0.5 - t); }
+      if (fade) { r = r * (1 - fade) + fade; g = g * (1 - fade) + fade; bl = bl * (1 - fade) + fade * 1.05; }
+      if (vig) { const k = 1 - vig * Math.pow(Math.hypot(x - cx, y - cy) / maxR, 2); r *= k; g *= k; bl *= k; }
+      if (grain) { const n = (Math.random() - 0.5) * grain; r += n; g += n; bl += n; }
+      d[i] = r * 255; d[i + 1] = g * 255; d[i + 2] = bl * 255;
+    }
+  }
+  ctx.putImageData(im, 0, 0);
+}
+// 사진을 원하는 크기로 그리고 필터 적용 → 캔버스 (필터별로 기억)
+function seFiltered(src, maxSide, filter) {
+  const sc = Math.min(1, maxSide / Math.max(src.naturalWidth || src.width, src.naturalHeight || src.height));
+  const w = Math.max(1, Math.round((src.naturalWidth || src.width) * sc)), hh = Math.max(1, Math.round((src.naturalHeight || src.height) * sc));
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = hh;
+  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(src, 0, 0, w, hh);
+  seFilterPixels(ctx, w, hh, filter.p);
+  return cv;
+}
+// 빈 곳을 채우는 흐린 배경 (작게 그렸다가 크게 늘리면 흐려짐)
+function seBlurBg(src, W, H) {
+  const small = document.createElement('canvas'); small.width = 18; small.height = 32;
+  const sx = small.getContext('2d');
+  const s = Math.max(18 / src.width, 32 / src.height);
+  sx.drawImage(src, (18 - src.width * s) / 2, (32 - src.height * s) / 2, src.width * s, src.height * s);
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const cx = cv.getContext('2d');
+  cx.imageSmoothingEnabled = true; cx.imageSmoothingQuality = 'high';
+  cx.drawImage(small, 0, 0, W, H);
+  cx.fillStyle = 'rgba(0,0,0,.18)'; cx.fillRect(0, 0, W, H);
+  return cv;
+}
+const SE_COLORS = ['#ffffff', '#111111', '#ff3b5c', '#ff8a00', '#ffd400', '#2ed573', '#1e90ff', '#8e44ff', '#ff6bd6', '#00e5ff'];
+const SE_STYLES = ['classic', 'box', 'neon', 'type'];
+const SE_STYLE_NAME = { classic: '기본', box: '박스', neon: '네온', type: '타자기' };
+const SE_FONT = { classic: '700 {s}px -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif',
+  box: '700 {s}px -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif',
+  neon: '800 {s}px -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif',
+  type: '500 {s}px ui-monospace, "SF Mono", Menlo, "Courier New", monospace' };
+const SE_EMOJIS = ['😂', '🥹', '😍', '🔥', '✨', '💖', '👍', '🙏', '🎉', '😎', '🥲', '😭', '💯', '🎬', '📸', '🌙', '☀️', '🌈', '🍕', '☕', '🎧', '⚽', '🐶', '🐱', '🌸', '💤', '😴', '🤔', '👀', '💥'];
+// 글자·스티커 하나를 캔버스에 그리기 (편집 화면과 결과 사진이 같은 모양이 되도록 같은 함수 사용)
+function seDrawItem(ctx, it, W) {
+  const size = it.size * W;
+  ctx.save();
+  ctx.translate(it.x * W, it.y * (W * 16 / 9));
+  ctx.rotate(it.rot || 0);
+  if (it.kind === 'emoji') {
+    ctx.font = `${size}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(it.text, 0, 0);
+    ctx.restore(); return;
+  }
+  const style = it.style || 'classic';
+  const lines = String(it.text).split('\n');
+  const lh = size * 1.25;
+  ctx.font = SE_FONT[style].replace('{s}', size);
+  ctx.textBaseline = 'middle';
+  const widths = lines.map((l) => ctx.measureText(l).width);
+  const maxW = Math.max(...widths, 1);
+  const totalH = lh * lines.length;
+  const align = it.align || 'center';
+  const lineX = (wd) => (align === 'left' ? -maxW / 2 : align === 'right' ? maxW / 2 - wd : -wd / 2);
+  if (style === 'box' || it.kind === 'chip') {
+    const pad = size * 0.32;
+    const bg = it.kind === 'chip' ? 'rgba(255,255,255,.92)' : (it.color === '#ffffff' ? '#111111' : '#ffffff');
+    ctx.fillStyle = bg;
+    lines.forEach((l, i) => {
+      const wd = widths[i]; const lx = lineX(wd); const ly = -totalH / 2 + i * lh;
+      const r = size * 0.28;
+      const x0 = lx - pad, y0 = ly + (lh - size * 1.2) / 2 - pad * 0.3, w0 = wd + pad * 2, h0 = size * 1.2 + pad * 0.6;
+      ctx.beginPath(); ctx.moveTo(x0 + r, y0); ctx.arcTo(x0 + w0, y0, x0 + w0, y0 + h0, r); ctx.arcTo(x0 + w0, y0 + h0, x0, y0 + h0, r);
+      ctx.arcTo(x0, y0 + h0, x0, y0, r); ctx.arcTo(x0, y0, x0 + w0, y0, r); ctx.closePath(); ctx.fill();
+    });
+  }
+  lines.forEach((l, i) => {
+    const wd = widths[i]; const lx = lineX(wd); const ly = -totalH / 2 + i * lh + lh / 2;
+    if (style === 'neon') {
+      ctx.shadowColor = it.color; ctx.shadowBlur = size * 0.6;
+      ctx.fillStyle = it.color; ctx.fillText(l, lx, ly);
+      ctx.shadowBlur = size * 0.2; ctx.fillStyle = '#ffffff'; ctx.fillText(l, lx, ly);
+      ctx.shadowBlur = 0;
+    } else {
+      if (style === 'classic' || style === 'type') { ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = size * 0.12; ctx.shadowOffsetY = size * 0.03; }
+      ctx.fillStyle = it.kind === 'chip' ? '#111111' : (style === 'box' && it.color === '#ffffff' ? '#ffffff' : it.color);
+      ctx.fillText(l, lx, ly);
+      ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+    }
+  });
+  ctx.restore();
+}
+function seItemBox(ctx, it, W) {
+  // 대략적인 크기(손가락으로 잡을 영역)
+  const size = it.size * W;
+  if (it.kind === 'emoji') return { w: size * 1.1, h: size * 1.1 };
+  ctx.font = SE_FONT[it.style || 'classic'].replace('{s}', size);
+  const lines = String(it.text).split('\n');
+  return { w: Math.max(...lines.map((l) => ctx.measureText(l).width), size) + size * 0.8, h: lines.length * size * 1.25 + size * 0.5 };
+}
+function seDrawStroke(ctx, st, W, H) {
+  if (st.pts.length < 1) return;
+  ctx.save();
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.lineWidth = st.size * W;
+  if (st.mode === 'erase') ctx.globalCompositeOperation = 'destination-out';
+  if (st.mode === 'marker') ctx.globalAlpha = 0.45;
+  if (st.mode === 'neon') { ctx.shadowColor = st.color; ctx.shadowBlur = st.size * W * 1.6; }
+  ctx.strokeStyle = st.mode === 'neon' ? '#ffffff' : st.color;
+  ctx.beginPath();
+  st.pts.forEach(([x, y], i) => (i ? ctx.lineTo(x * W, y * H) : ctx.moveTo(x * W, y * H)));
+  if (st.pts.length === 1) ctx.lineTo(st.pts[0][0] * W + 0.1, st.pts[0][1] * H);
+  ctx.stroke();
+  if (st.mode === 'neon') { ctx.shadowBlur = st.size * W * 0.6; ctx.strokeStyle = st.color; ctx.lineWidth = st.size * W * 0.55; ctx.globalCompositeOperation = 'lighter'; ctx.stroke(); }
+  ctx.restore();
+}
 async function openStoryComposer() {
   const file = await openCamera({ confirmLabel: '다음', story: true });
   if (!file) return;
-  let img;
-  try { img = await compressImage(file, 1440, IMAGE_LIMIT + 150_000); }
-  catch (e) { toast(e.message || '사진을 열 수 없어요'); return; }
+  let src;
+  try { src = await loadImage(file); } catch { toast('사진을 열 수 없어요'); return; }
+  // 원본은 긴 쪽 1440까지만 (휴대폰에서도 빠르게)
+  const base = (() => {
+    const sc = Math.min(1, 1440 / Math.max(src.naturalWidth, src.naturalHeight));
+    const cv = document.createElement('canvas');
+    cv.width = Math.round(src.naturalWidth * sc); cv.height = Math.round(src.naturalHeight * sc);
+    cv.getContext('2d').drawImage(src, 0, 0, cv.width, cv.height);
+    return cv;
+  })();
 
-  const caption = h('textarea', { class: 'sc-caption', rows: '1', maxlength: '200', placeholder: '글자 입력...' });
-  const grow = () => { caption.style.height = 'auto'; caption.style.height = Math.min(caption.scrollHeight, 160) + 'px'; };
-  caption.addEventListener('input', grow);
-  const root = h('div', { class: 'story-composer' });
+  // ---------------- 상태 ----------------
+  let fi = 0;                                  // 필터 번호
+  const tf = { s: 1, x: 0, y: 0 };              // 사진 위치 (s: 확대, x·y: 화면 너비 기준 이동)
+  const items = [];                            // 글자·스티커
+  const strokes = [];                          // 그린 선
+  let mode = 'idle';                           // idle | text | draw
+  let edited = false;
+  const pen = { color: SE_COLORS[0], size: 0.012, mode: 'pen' };
 
-  // 글자 위치 (사진 기준 0~1, 가운데가 0.5) — 손가락으로 끌어서 옮겨요. 탭하면 글자 고치기.
-  const pos = { x: 0.5, y: 0.5 };
-  const photo = h('img', { src: img.url, alt: '' });
-  const editWrap = h('div', { class: 'sc-caption-wrap', style: 'display:none' }, caption);
-  const capEl = h('div', { class: 'sc-cap empty' }, '글자 입력...');
-  const guideV = h('div', { class: 'sc-guide v' });
-  const guideH = h('div', { class: 'sc-guide h' });
-  const stage = h('div', { class: 'sc-stage' }, photo, guideV, guideH, capEl, editWrap);
-  function imgBox() {
-    const sr = stage.getBoundingClientRect(), r = photo.getBoundingClientRect();
-    return { left: r.left - sr.left, top: r.top - sr.top, w: r.width || sr.width, h: r.height || sr.height };
+  // ---------------- 화면 ----------------
+  const photoCv = h('canvas', { class: 'se-cv' });
+  const topCv = h('canvas', { class: 'se-cv' });
+  const flash = h('div', { class: 'se-flash' });
+  const trash = h('div', { class: 'se-trash', html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>' });
+  const frame = h('div', { class: 'se-frame' }, photoCv, topCv, flash, trash);
+  const root = h('div', { class: 'story-composer se-root' });
+  let FW = 0, FH = 0, DPR = Math.min(2, window.devicePixelRatio || 1);
+  const cache = new Map(); // 필터별 미리보기 사진
+  let bg = null;
+  const prevPhoto = () => {
+    const f = SE_FILTERS[fi];
+    if (!cache.has(f.id)) cache.set(f.id, seFiltered(base, Math.min(1400, Math.max(FW, FH) * DPR), f));
+    return cache.get(f.id);
+  };
+  function layout() {
+    const r = frame.getBoundingClientRect();
+    if (!r.width) return;
+    FW = r.width; FH = r.height;
+    [photoCv, topCv].forEach((c) => { c.width = Math.round(FW * DPR); c.height = Math.round(FH * DPR); });
+    cache.clear(); bg = null;
+    renderPhoto(); renderTop();
   }
-  function placeCap() {
-    const b = imgBox();
-    capEl.style.left = `${b.left + pos.x * b.w}px`;
-    capEl.style.top = `${b.top + pos.y * b.h}px`;
-    capEl.style.maxWidth = `${Math.max(120, b.w - 32)}px`;
+  function photoRect(W, H, pw, ph) {
+    const fit = Math.min(W / pw, H / ph) * tf.s;
+    const w = pw * fit, hh = ph * fit;
+    return { x: W / 2 + tf.x * W - w / 2, y: H / 2 + tf.y * W - hh / 2, w, h: hh };
   }
-  function showCap() {
-    const t = caption.value.trim();
-    capEl.textContent = t || '글자 입력...';
-    capEl.classList.toggle('empty', !t);
-    capEl.style.display = '';
-    editWrap.style.display = 'none';
-    placeCap();
+  function paintPhoto(ctx, W, H, pic, back) {
+    ctx.clearRect(0, 0, W, H);
+    ctx.drawImage(back, 0, 0, W, H);
+    const r = photoRect(W, H, pic.width, pic.height);
+    ctx.drawImage(pic, r.x, r.y, r.w, r.h);
   }
-  function editCap() {
-    capEl.style.display = 'none';
-    editWrap.style.display = '';
-    grow();
-    caption.focus();
+  function renderPhoto() {
+    if (!FW) return;
+    const pic = prevPhoto();
+    if (!bg || bg.fid !== fi) { bg = seBlurBg(pic, photoCv.width, photoCv.height); bg.fid = fi; }
+    paintPhoto(photoCv.getContext('2d'), photoCv.width, photoCv.height, pic, bg);
   }
-  caption.addEventListener('blur', showCap);
-  photo.addEventListener('load', placeCap);
-  window.addEventListener('resize', placeCap);
-  {
-    let sx = 0, sy = 0, ox = 0, oy = 0, dragging = false, down = false;
-    capEl.addEventListener('pointerdown', (e) => {
-      down = true; dragging = false; sx = e.clientX; sy = e.clientY; ox = pos.x; oy = pos.y;
-      try { capEl.setPointerCapture(e.pointerId); } catch { /* 무시 */ }
-    });
-    capEl.addEventListener('pointermove', (e) => {
-      if (!down) return;
-      const dx = e.clientX - sx, dy = e.clientY - sy;
-      if (!dragging && Math.hypot(dx, dy) < 6) return;
-      if (!dragging) { dragging = true; capEl.classList.add('dragging'); }
-      const b = imgBox();
-      let x = Math.min(0.95, Math.max(0.05, ox + dx / b.w));
-      let y = Math.min(0.95, Math.max(0.05, oy + dy / b.h));
-      // 가운데 근처면 딱 맞춰 주기 (안내선 표시)
-      const snapX = Math.abs(x - 0.5) * b.w < 10, snapY = Math.abs(y - 0.5) * b.h < 10;
-      if (snapX) x = 0.5;
-      if (snapY) y = 0.5;
-      guideV.classList.toggle('show', snapX);
-      guideH.classList.toggle('show', snapY);
-      if ((snapX && pos.x !== 0.5) || (snapY && pos.y !== 0.5)) { if (navigator.vibrate) navigator.vibrate(6); }
-      pos.x = x; pos.y = y;
-      placeCap();
-    });
-    const up = () => {
-      if (!down) return;
-      down = false;
-      guideV.classList.remove('show'); guideH.classList.remove('show');
-      capEl.classList.remove('dragging');
-      if (!dragging) editCap(); // 끌지 않고 톡 → 글자 고치기
+  let hideItem = null;
+  function renderTop() {
+    if (!FW) return;
+    const ctx = topCv.getContext('2d');
+    const W = topCv.width, H = topCv.height;
+    ctx.clearRect(0, 0, W, H);
+    // 그림은 따로 한 장에 그려서 지우개가 사진은 지우지 않게
+    const layer = document.createElement('canvas'); layer.width = W; layer.height = H;
+    const lc = layer.getContext('2d');
+    strokes.forEach((st) => seDrawStroke(lc, st, W, H));
+    ctx.drawImage(layer, 0, 0);
+    items.forEach((it) => { if (it !== hideItem) seDrawItem(ctx, it, W); });
+  }
+  function showFlash(text) {
+    flash.textContent = text; flash.classList.remove('show'); void flash.offsetWidth; flash.classList.add('show');
+  }
+  function setFilter(i) {
+    fi = (i + SE_FILTERS.length) % SE_FILTERS.length;
+    renderPhoto(); showFlash(SE_FILTERS[fi].name); edited = true;
+    strip.querySelectorAll('.se-fchip').forEach((c, k) => c.classList.toggle('on', k === fi));
+    strip.children[fi]?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+  }
+
+  // ---------------- 필터 줄 ----------------
+  const strip = h('div', { class: 'se-strip' }, ...SE_FILTERS.map((f, k) => {
+    const th = seFiltered(base, 110, f);
+    const im = h('img', { alt: '' });
+    try { im.src = th.toDataURL('image/jpeg', 0.7); } catch { /* 무시 */ }
+    return h('button', { class: 'se-fchip' + (k === 0 ? ' on' : ''), onclick: () => setFilter(k) }, im, h('span', {}, f.name));
+  }));
+
+  // ---------------- 글자·스티커 찾기 ----------------
+  const toLocal = (e) => { const r = frame.getBoundingClientRect(); return { x: (e.clientX - r.left) / FW, y: (e.clientY - r.top) / FH, px: e.clientX - r.left, py: e.clientY - r.top }; };
+  function hitItem(px, py) {
+    const ctx = topCv.getContext('2d');
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      const b = seItemBox(ctx, it, FW);
+      const dx = px - it.x * FW, dy = py - it.y * FH;
+      const c = Math.cos(-(it.rot || 0)), s2 = Math.sin(-(it.rot || 0));
+      const lx = dx * c - dy * s2, ly = dx * s2 + dy * c;
+      if (Math.abs(lx) <= b.w / 2 + 10 && Math.abs(ly) <= b.h / 2 + 10) return it;
+    }
+    return null;
+  }
+
+  // ---------------- 손가락 동작 (기본 모드) ----------------
+  const ptrs = new Map();
+  let g = null; // 지금 동작
+  const nearTrash = (e) => { const r = trash.getBoundingClientRect(); return Math.hypot(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2)) < 56; };
+  function pinchInfo() {
+    const [a, b] = [...ptrs.values()];
+    return { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, ang: Math.atan2(b.y - a.y, b.x - a.x), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+  }
+  frame.addEventListener('pointerdown', (e) => {
+    if (mode === 'draw') return drawDown(e);
+    if (mode !== 'idle') return;
+    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    try { frame.setPointerCapture(e.pointerId); } catch { /* 무시 */ }
+    const l = toLocal(e);
+    if (ptrs.size === 1) {
+      const it = hitItem(l.px, l.py);
+      g = { kind: it ? 'item' : 'photo1', it, sx: e.clientX, sy: e.clientY, ox: it ? it.x : 0, oy: it ? it.y : 0, moved: false, t: performance.now() };
+      if (it) { items.splice(items.indexOf(it), 1); items.push(it); } // 맨 위로
+    } else if (ptrs.size === 2) {
+      const p = pinchInfo();
+      if (g && g.it) g = { kind: 'itemPinch', it: g.it, d0: p.d, a0: p.ang, s0: g.it.size, r0: g.it.rot || 0 };
+      else g = { kind: 'photoPinch', d0: p.d, mx0: p.mx, my0: p.my, s0: tf.s, x0: tf.x, y0: tf.y };
+      trash.classList.remove('show', 'hot');
+    }
+  });
+  frame.addEventListener('pointermove', (e) => {
+    if (mode === 'draw') return drawMove(e);
+    if (!ptrs.has(e.pointerId) || !g) return;
+    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (g.kind === 'item') {
+      const dx = e.clientX - g.sx, dy = e.clientY - g.sy;
+      if (!g.moved && Math.hypot(dx, dy) < 6) return;
+      g.moved = true; edited = true;
+      g.it.x = g.ox + dx / FW; g.it.y = g.oy + dy / FH;
+      trash.classList.add('show');
+      const hot = nearTrash(e);
+      if (hot && !trash.classList.contains('hot') && navigator.vibrate) navigator.vibrate(8);
+      trash.classList.toggle('hot', hot);
+      renderTop();
+    } else if (g.kind === 'photo1') {
+      const dx = e.clientX - g.sx, dy = e.clientY - g.sy;
+      if (Math.hypot(dx, dy) > 6) g.moved = true;
+    } else if (g.kind === 'itemPinch' && ptrs.size >= 2) {
+      const p = pinchInfo();
+      g.it.size = Math.min(0.5, Math.max(0.02, g.s0 * p.d / g.d0));
+      g.it.rot = g.r0 + (p.ang - g.a0);
+      edited = true; renderTop();
+    } else if (g.kind === 'photoPinch' && ptrs.size >= 2) {
+      const p = pinchInfo();
+      tf.s = Math.min(5, Math.max(0.4, g.s0 * p.d / g.d0));
+      tf.x = g.x0 + (p.mx - g.mx0) / FW; tf.y = g.y0 + (p.my - g.my0) / FW;
+      edited = true; renderPhoto();
+    }
+  });
+  const end = (e) => {
+    if (mode === 'draw') return drawUp(e);
+    if (!ptrs.has(e.pointerId)) return;
+    ptrs.delete(e.pointerId);
+    if (!g) return;
+    if (g.kind === 'item') {
+      if (g.moved && nearTrash(e)) { items.splice(items.indexOf(g.it), 1); renderTop(); if (navigator.vibrate) navigator.vibrate(12); }
+      else if (!g.moved && g.it.kind === 'text') openTextEditor(g.it); // 글자를 톡 → 고치기
+      trash.classList.remove('show', 'hot');
+      g = null; return;
+    }
+    if (g.kind === 'photo1') {
+      const dx = e.clientX - g.sx, dy = e.clientY - g.sy;
+      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.3) setFilter(fi + (dx < 0 ? 1 : -1)); // 옆으로 밀면 필터
+      else if (!g.moved && performance.now() - g.t < 400) openTextEditor(null, toLocal(e).y); // 빈 곳 톡 → 그 높이에 새 글자
+      g = null; return;
+    }
+    if (!ptrs.size) g = null;
+  };
+  frame.addEventListener('pointerup', end);
+  frame.addEventListener('pointercancel', end);
+  ['gesturestart', 'gesturechange'].forEach((t) => frame.addEventListener(t, (e) => e.preventDefault()));
+
+  // ---------------- 그리기 ----------------
+  let curStroke = null;
+  function drawDown(e) {
+    try { frame.setPointerCapture(e.pointerId); } catch { /* 무시 */ }
+    const l = toLocal(e);
+    curStroke = { color: pen.color, size: pen.mode === 'marker' ? pen.size * 2.2 : pen.size, mode: pen.mode, pts: [[l.x, l.y]] };
+    strokes.push(curStroke); edited = true; renderTop(); syncDrawUi();
+  }
+  function drawMove(e) {
+    if (!curStroke) return;
+    const l = toLocal(e);
+    curStroke.pts.push([l.x, l.y]);
+    renderTop();
+  }
+  function drawUp() { curStroke = null; }
+  const undoBtn = h('button', { class: 'se-tbtn', onclick: () => { strokes.pop(); renderTop(); syncDrawUi(); } }, '되돌리기');
+  const penBtns = h('div', { class: 'se-pens' }, ...[['pen', '펜'], ['marker', '형광펜'], ['neon', '네온'], ['erase', '지우개']].map(([k, n]) =>
+    h('button', { class: 'se-pen' + (k === 'pen' ? ' on' : ''), 'data-k': k, onclick: () => { pen.mode = k; syncDrawUi(); } }, n)));
+  const sizeIn = h('input', { class: 'se-size', type: 'range', min: '4', max: '40', value: '12' });
+  sizeIn.addEventListener('input', () => { pen.size = Number(sizeIn.value) / 1000; });
+  const drawColors = h('div', { class: 'se-colors' }, ...SE_COLORS.map((c) => h('button', { class: 'se-color' + (c === pen.color ? ' on' : ''), style: `background:${c}`, onclick: () => { pen.color = c; if (pen.mode === 'erase') pen.mode = 'pen'; syncDrawUi(); } })));
+  function syncDrawUi() {
+    undoBtn.disabled = !strokes.length;
+    penBtns.querySelectorAll('.se-pen').forEach((b) => b.classList.toggle('on', b.dataset.k === pen.mode));
+    drawColors.querySelectorAll('.se-color').forEach((b) => b.classList.toggle('on', b.style.background === pen.color || rgbHex(b.style.background) === pen.color));
+  }
+  const rgbHex = (rgb) => { const m = String(rgb).match(/\d+/g); return m ? '#' + m.slice(0, 3).map((v) => Number(v).toString(16).padStart(2, '0')).join('') : rgb; };
+  const drawBar = h('div', { class: 'se-drawbar' },
+    h('div', { class: 'se-drawtop' }, undoBtn, h('button', { class: 'se-tbtn done', onclick: () => setMode('idle') }, '완료')),
+    h('div', { class: 'se-sizewrap' }, sizeIn),
+    h('div', { class: 'se-drawbottom' }, penBtns, drawColors));
+
+  // ---------------- 글자 편집 ----------------
+  function openTextEditor(it, atY) {
+    const isNew = !it;
+    const cur = it || { kind: 'text', text: '', x: 0.5, y: atY != null ? Math.min(0.85, Math.max(0.12, atY)) : 0.42, size: 0.075, rot: 0, color: SE_COLORS[0], style: 'classic', align: 'center' };
+    setMode('text');
+    hideItem = cur; renderTop();
+    const ta = h('textarea', { class: 'se-ta', rows: '1', maxlength: '200' });
+    ta.value = cur.text;
+    const applyLook = () => {
+      ta.style.color = cur.style === 'box' ? (cur.color === '#ffffff' ? '#ffffff' : cur.color) : (cur.style === 'neon' ? '#ffffff' : cur.color);
+      ta.style.background = cur.style === 'box' ? (cur.color === '#ffffff' ? '#111111' : '#ffffff') : 'transparent';
+      ta.style.textShadow = cur.style === 'neon' ? `0 0 12px ${cur.color}, 0 0 22px ${cur.color}` : '0 1px 4px rgba(0,0,0,.35)';
+      ta.style.font = SE_FONT[cur.style].replace('{s}', Math.round(cur.size * FW));
+      ta.style.textAlign = cur.align;
+      styleBtn.textContent = `Aa ${SE_STYLE_NAME[cur.style]}`;
+      alignBtn.innerHTML = cur.align === 'left' ? '≡⃪' : cur.align === 'right' ? '≡' : '☰';
+      alignBtn.textContent = cur.align === 'left' ? '왼쪽' : cur.align === 'right' ? '오른쪽' : '가운데';
+      ta.style.height = 'auto'; ta.style.height = `${Math.min(ta.scrollHeight, FH * 0.6)}px`;
+      colors.querySelectorAll('.se-color').forEach((b) => b.classList.toggle('on', rgbHex(b.style.background) === cur.color));
     };
-    capEl.addEventListener('pointerup', up);
-    capEl.addEventListener('pointercancel', () => { down = false; capEl.classList.remove('dragging'); guideV.classList.remove('show'); guideH.classList.remove('show'); });
+    const styleBtn = h('button', { class: 'se-tbtn', onclick: () => { cur.style = SE_STYLES[(SE_STYLES.indexOf(cur.style) + 1) % SE_STYLES.length]; applyLook(); ta.focus(); } });
+    const alignBtn = h('button', { class: 'se-tbtn', onclick: () => { cur.align = cur.align === 'center' ? 'left' : cur.align === 'left' ? 'right' : 'center'; applyLook(); ta.focus(); } });
+    const sz = h('input', { class: 'se-size', type: 'range', min: '30', max: '180', value: String(Math.round(cur.size * 1000)) });
+    sz.addEventListener('input', () => { cur.size = Number(sz.value) / 1000; applyLook(); });
+    const colors = h('div', { class: 'se-colors' }, ...SE_COLORS.map((c) => h('button', { class: 'se-color', style: `background:${c}`, onclick: (ev) => { ev.preventDefault(); cur.color = c; applyLook(); ta.focus(); } })));
+    const finish = () => {
+      cur.text = ta.value.replace(/\s+$/, '');
+      hideItem = null;
+      if (!cur.text.trim()) { const k = items.indexOf(cur); if (k >= 0) items.splice(k, 1); }
+      else { if (isNew) items.push(cur); edited = true; }
+      overlay.remove(); setMode('idle'); renderTop();
+    };
+    const overlay = h('div', { class: 'se-textedit' },
+      h('div', { class: 'se-tetop' }, styleBtn, alignBtn, h('button', { class: 'se-tbtn done', onclick: finish }, '완료')),
+      h('div', { class: 'se-sizewrap' }, sz),
+      h('div', { class: 'se-tamid', onclick: (ev) => { if (ev.target === ev.currentTarget && performance.now() - openedAt > 450) finish(); } }, ta),
+      h('div', { class: 'se-tebottom' }, colors));
+    const openedAt = performance.now();
+    ta.addEventListener('input', applyLook);
+    root.append(overlay);
+    applyLook();
+    setTimeout(() => ta.focus(), 30);
   }
-  const close = () => { root.classList.add('closing'); setTimeout(() => root.remove(), 200); };
+
+  // ---------------- 스티커 ----------------
+  function openStickers() {
+    const now = new Date();
+    const timeTxt = now.toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' });
+    const dateTxt = `${now.getMonth() + 1}월 ${now.getDate()}일 ${'일월화수목금토'[now.getDay()]}요일`;
+    const add = (it) => { items.push({ x: 0.5, y: 0.45, rot: 0, ...it }); edited = true; renderTop(); sheet.remove(); };
+    const stkAt = performance.now();
+    const sheet = h('div', { class: 'se-stickers', onclick: (e) => { if (e.target === sheet && performance.now() - stkAt > 450) sheet.remove(); } },
+      h('div', { class: 'se-stk-panel' },
+        h('div', { class: 'se-stk-chips' },
+          h('button', { class: 'se-chip', onclick: () => add({ kind: 'chip', text: `🕒 ${timeTxt}`, size: 0.06, color: '#111111', style: 'box' }) }, `🕒 ${timeTxt}`),
+          h('button', { class: 'se-chip', onclick: () => add({ kind: 'chip', text: `📅 ${dateTxt}`, size: 0.055, color: '#111111', style: 'box' }) }, `📅 ${dateTxt}`)),
+        h('div', { class: 'se-stk-grid' }, ...SE_EMOJIS.map((em) => h('button', { onclick: () => add({ kind: 'emoji', text: em, size: 0.22 }) }, em)))));
+    root.append(sheet);
+  }
+
+  // ---------------- 모드 ----------------
+  function setMode(m) {
+    mode = m;
+    root.classList.toggle('drawing', m === 'draw');
+    root.classList.toggle('texting', m === 'text');
+    if (m === 'draw') syncDrawUi();
+  }
+
+  // ---------------- 결과 사진 만들기 ----------------
+  async function exportImage() {
+    const cv = document.createElement('canvas'); cv.width = SE_W; cv.height = SE_H;
+    const ctx = cv.getContext('2d');
+    const pic = seFiltered(base, 1440, SE_FILTERS[fi]);
+    paintPhoto(ctx, SE_W, SE_H, pic, seBlurBg(pic, SE_W, SE_H));
+    const layer = document.createElement('canvas'); layer.width = SE_W; layer.height = SE_H;
+    const lc = layer.getContext('2d');
+    strokes.forEach((st) => seDrawStroke(lc, st, SE_W, SE_H));
+    ctx.drawImage(layer, 0, 0);
+    items.forEach((it) => seDrawItem(ctx, it, SE_W));
+    const blob = await new Promise((res) => cv.toBlob(res, 'image/jpeg', 0.9));
+    return new File([blob], 'story.jpg', { type: 'image/jpeg' });
+  }
+
+  // ---------------- 위·아래 버튼 ----------------
+  const close = () => { root.classList.add('closing'); setTimeout(() => root.remove(), 200); window.removeEventListener('resize', layout); };
+  const tryClose = () => { if (edited && !confirm('편집한 내용을 버릴까요?')) return; close(); };
   const post = async (closeFriends, btn) => {
     btn.disabled = true;
+    const old = btn.lastChild.textContent;
+    btn.lastChild.textContent = '올리는 중...';
     try {
-      await postStory(img, caption.value.trim(), closeFriends, pos);
+      const img = await compressImage(await exportImage(), 1920, IMAGE_LIMIT + 150_000);
+      await postStory(img, '', closeFriends, { x: 0.5, y: 0.5 });
       toast(closeFriends ? '친한 친구 스토리를 올렸어요' : '스토리를 올렸어요');
       close();
     } catch (e) {
       console.error(e);
       toast(e.message && !e.code ? e.message : authErrorText(e), 3500);
-      btn.disabled = false;
+      btn.disabled = false; btn.lastChild.textContent = old;
     }
   };
-  const btnAll = h('button', { class: 'sc-share' }, avatar(me, 26), '내 스토리');
-  const btnCF = h('button', { class: 'sc-share cf' }, h('span', { class: 'cf-dot' }, '★'), '친한 친구');
+  const btnAll = h('button', { class: 'sc-share' }, avatar(me, 26), h('span', {}, '내 스토리'));
+  const btnCF = h('button', { class: 'sc-share cf' }, h('span', { class: 'cf-dot' }, '★'), h('span', {}, '친한 친구'));
   btnAll.addEventListener('click', () => post(false, btnAll));
   btnCF.addEventListener('click', () => post(true, btnCF));
-
+  const tool = (label, ic, fn) => h('button', { class: 'se-tool', 'aria-label': label, onclick: fn }, h('span', { class: 'se-ic' }, ic), h('span', { class: 'se-tl' }, label));
+  const tools = h('div', { class: 'se-tools' },
+    tool('글자', 'Aa', () => openTextEditor(null)),
+    tool('그리기', '✏️', () => setMode('draw')),
+    tool('스티커', '😊', openStickers),
+    tool('필터', '✨', () => { strip.classList.toggle('open'); }),
+    tool('저장', '⤓', async () => { try { const f = await exportImage(); const r = new FileReader(); r.onload = () => saveMedia(r.result, 'photo'); r.readAsDataURL(f); } catch { toast('저장하지 못했어요'); } }));
   root.append(
-    stage,
-    h('div', { class: 'sc-top' },
-      h('button', { class: 'sc-close', 'aria-label': '닫기', onclick: close }, '✕'),
-      h('a', { class: 'sc-cf-link', href: '#/close-friends', onclick: close }, '친한 친구 목록 편집')),
-    h('div', { class: 'sc-bottom' }, btnAll, btnCF),
+    h('div', { class: 'se-stagewrap' }, frame),
+    h('div', { class: 'sc-top se-top' }, h('button', { class: 'sc-close', 'aria-label': '닫기', onclick: tryClose }, '✕'), tools),
+    drawBar,
+    h('div', { class: 'sc-bottom se-bottom' }, strip, h('div', { class: 'se-share' }, btnAll, btnCF),
+      h('a', { class: 'sc-cf-link se-cf', href: '#/close-friends', onclick: close }, '친한 친구 목록 편집')),
   );
   document.body.append(root);
-  requestAnimationFrame(placeCap);
+  window.addEventListener('resize', layout);
+  requestAnimationFrame(() => { layout(); showFlash('옆으로 밀어서 필터 · 화면을 톡 눌러 글자'); });
 }
 
 async function postStory(img, caption, closeFriends, pos = { x: 0.5, y: 0.5 }) {
@@ -5305,7 +5728,8 @@ function storyKindFor(list) {
 // ---------------------------------------------------------------------
 let storyViewerOpen = false;
 
-function openStoryViewer(groups, startGroup = 0) {
+function openStoryViewer(groups, startGroup = 0, opts = {}) {
+  const hlMode = opts.hl || null; // 하이라이트 보기
   if (inFocus()) { toast('집중모드 중에는 스토리를 볼 수 없어요'); return; }
   if (storyViewerOpen || !groups.length) return;
   storyViewerOpen = true;
@@ -5345,7 +5769,8 @@ function openStoryViewer(groups, startGroup = 0) {
 
   async function getMedia(st) {
     if (!mediaCache.has(st.id)) {
-      mediaCache.set(st.id, getDoc(doc(db, 'stories', st.id, 'media', 'main'))
+      const mref = st.hl ? doc(db, 'highlights', st.hl.owner, 'list', st.hl.hid, 'items', st.id, 'media', 'main') : doc(db, 'stories', st.id, 'media', 'main');
+      mediaCache.set(st.id, getDoc(mref)
         .then((d) => (d.exists() ? d.data().image : null)).catch(() => null));
     }
     return mediaCache.get(st.id);
@@ -5369,7 +5794,7 @@ function openStoryViewer(groups, startGroup = 0) {
     const u = await getUser(g.uid);
     if (closed) return;
     avSlot.replaceChildren(avatar(u, 32));
-    nameEl.textContent = g.uid === me.uid ? '내 스토리' : u.username;
+    nameEl.textContent = hlMode ? hlMode.title : (g.uid === me.uid ? '내 스토리' : u.username);
     timeEl.textContent = timeAgo(st.createdAt);
     cfBadge.style.display = st.closeFriends ? '' : 'none';
     captionEl.textContent = st.caption || '';
@@ -5390,8 +5815,8 @@ function openStoryViewer(groups, startGroup = 0) {
       placeViewerCaption(st);
       loaded = true;
       lastTick = performance.now();
-      markStorySeen(st.id);
-      if (g.uid !== me.uid) {
+      if (!st.hl) markStorySeen(st.id);
+      if (g.uid !== me.uid && !st.hl) {
         setDoc(doc(db, 'stories', st.id, 'views', me.uid), { at: serverTimestamp() }).catch(() => {});
       }
       tick();
@@ -5451,10 +5876,35 @@ function openStoryViewer(groups, startGroup = 0) {
 
   // 아래쪽: 남의 스토리 → 답장 / 내 스토리 → 본 사람·삭제
   function renderBottom(g, st, u) {
+    if (st.hl) {
+      // 하이라이트: 내 것이면 빼기 버튼, 남의 것이면 아무것도 없음
+      if (g.uid !== me.uid) { bottom.replaceChildren(); return; }
+      bottom.replaceChildren(h('button', { class: 'sv-delete', onclick: async () => {
+        paused = true;
+        if (!confirm('이 스토리를 하이라이트에서 뺄까요?')) { paused = false; lastTick = performance.now(); return; }
+        try {
+          const left = await removeFromHighlight(st.hl.hid, st.id, g.stories.length - 1);
+          g.stories.splice(si, 1);
+          paused = false;
+          if (!left || !g.stories.length) { close(); route(); return; }
+          if (si >= g.stories.length) si = g.stories.length - 1;
+          show();
+        } catch (e) { toast(authErrorText(e)); paused = false; }
+      } }, '하이라이트에서 빼기'));
+      return;
+    }
     if (g.uid === me.uid) {
       const viewersBtn = h('button', { class: 'sv-viewers' }, '👁 본 사람 보기');
       viewersBtn.addEventListener('click', () => openViewersSheet(st));
-      bottom.replaceChildren(viewersBtn,
+      const hlBtn = h('button', { class: 'sv-hl', onclick: async () => {
+        paused = true;
+        const getImage = () => getMedia(st);
+        let thumb = '';
+        try { thumb = await storyThumb(await getImage()); } catch { /* 무시 */ }
+        openAddToHighlightSheet([{ key: st.id, live: true, meta: storyMeta(st), at: st.createdAt, thumb, getImage }],
+          () => { paused = false; lastTick = performance.now(); });
+      } }, h('span', { class: 'sv-hl-ic' }, '♡'), '하이라이트');
+      bottom.replaceChildren(viewersBtn, hlBtn,
         h('button', { class: 'sv-delete', onclick: async () => {
           paused = true;
           if (!confirm('이 스토리를 삭제할까요?')) { paused = false; lastTick = performance.now(); return; }
@@ -5612,6 +6062,231 @@ function attachProfileStory(avEl, user) {
 //  DM 보내기 (채팅방 밖에서: 스토리 답장 등)
 // ---------------------------------------------------------------------
 // 스토리 답장에 넣을 작은 사진 (세로 160px 정도, 아주 작은 용량)
+// =====================================================================
+//  스토리 보관함 · 하이라이트 (인스타그램처럼)
+//  - storyArchive/{나}/items/{id}        : 기한이 지난 내 스토리 (나만)
+//  - highlights/{주인}/list/{hid}          : 하이라이트 (이름·표지·개수)
+//  - highlights/{주인}/list/{hid}/items/…  : 하이라이트에 담긴 스토리 (사진은 media/main에 따로)
+//  프로필을 볼 수 있는 사람(공개 계정이면 모두, 비공개면 팔로워)이 볼 수 있어요.
+// =====================================================================
+const HL_MAX_ITEMS = 100;
+const hlList = (owner) => collection(db, 'highlights', owner, 'list');
+const hlItems = (owner, hid) => collection(db, 'highlights', owner, 'list', hid, 'items');
+const storyMeta = (st) => ({
+  caption: String(st.caption || '').slice(0, 200),
+  capX: typeof st.capX === 'number' ? st.capX : 0.5, capY: typeof st.capY === 'number' ? st.capY : 0.5,
+  w: Number(st.w) || 0, h: Number(st.h) || 0,
+});
+async function archiveStory(st) {
+  const m = await getDoc(doc(db, 'stories', st.id, 'media', 'main'));
+  if (!m.exists()) return; // 사진이 없으면 보관할 것도 없음
+  const image = m.data().image;
+  let thumb = '';
+  try { thumb = await storyThumb(image); } catch { /* 표지 없이 */ }
+  const ref = doc(db, 'storyArchive', me.uid, 'items', st.id);
+  const b = writeBatch(db);
+  b.set(ref, { ...storyMeta(st), at: st.createdAt || new Date(), thumb });
+  b.set(doc(ref, 'media', 'main'), { image });
+  await b.commit();
+}
+// 하이라이트에 넣을 수 있는 내 스토리: 지금 올라가 있는 것 + 보관함 (최신 순)
+async function loadMyStoryPool() {
+  const live = await Promise.all(myStories.map(async (st) => {
+    const getImage = () => getDoc(doc(db, 'stories', st.id, 'media', 'main')).then((d) => (d.exists() ? d.data().image : null));
+    let thumb = '';
+    try { thumb = await storyThumb(await getImage()); } catch { /* 무시 */ }
+    return { key: `s_${st.id}`, live: true, meta: storyMeta(st), at: st.createdAt, thumb, getImage };
+  }));
+  let arch = [];
+  try {
+    const snap = await getDocs(query(collection(db, 'storyArchive', me.uid, 'items'), orderBy('at', 'desc'), limit(150)));
+    arch = snap.docs.map((d) => {
+      const x = d.data();
+      return { key: `a_${d.id}`, live: false, meta: storyMeta(x), at: x.at, thumb: x.thumb || '',
+        getImage: () => getDoc(doc(db, 'storyArchive', me.uid, 'items', d.id, 'media', 'main')).then((m) => (m.exists() ? m.data().image : null)) };
+    });
+  } catch (e) { console.error('보관함', e); }
+  return [...live.reverse(), ...arch];
+}
+async function addToHighlight(hid, picks, current = 0, cover = '') {
+  const room = Math.max(0, HL_MAX_ITEMS - current);
+  const list = picks.slice(0, room);
+  let added = 0;
+  for (const p of list) {
+    const image = await p.getImage();
+    if (!image) continue;
+    const ref = doc(hlItems(me.uid, hid));
+    const b = writeBatch(db);
+    b.set(ref, { ...p.meta, at: p.at || new Date(), addedAt: serverTimestamp() });
+    b.set(doc(ref, 'media', 'main'), { image });
+    await b.commit();
+    added++;
+  }
+  const upd = { count: current + added, updatedAt: serverTimestamp() };
+  if (!cover && list[0]?.thumb) upd.cover = list[0].thumb;
+  await updateDoc(doc(hlList(me.uid), hid), upd);
+  if (picks.length > list.length) toast(`하이라이트에는 ${HL_MAX_ITEMS}개까지 넣을 수 있어요`);
+  return added;
+}
+async function createHighlight(title, picks) {
+  const ref = doc(hlList(me.uid));
+  await setDoc(ref, { title: title.slice(0, 20), cover: picks[0]?.thumb || '', count: 0, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+  await addToHighlight(ref.id, picks, 0, picks[0]?.thumb || '');
+  return ref.id;
+}
+async function deleteHighlight(hid) {
+  const items = await getDocs(hlItems(me.uid, hid));
+  for (const d of items.docs) {
+    const b = writeBatch(db);
+    b.delete(doc(d.ref, 'media', 'main'));
+    b.delete(d.ref);
+    await b.commit();
+  }
+  await deleteDoc(doc(hlList(me.uid), hid));
+}
+async function removeFromHighlight(hid, iid, left) {
+  // left: 빼고 난 뒤 남는 개수 (보는 화면이 이미 알고 있음)
+  const b = writeBatch(db);
+  const ref = doc(hlItems(me.uid, hid), iid);
+  b.delete(doc(ref, 'media', 'main'));
+  b.delete(ref);
+  await b.commit();
+  if (left <= 0) { await deleteDoc(doc(hlList(me.uid), hid)); return 0; }
+  await updateDoc(doc(hlList(me.uid), hid), { count: left, updatedAt: serverTimestamp() });
+  return left;
+}
+async function openHighlight(owner, hl) {
+  try {
+    const snap = await getDocs(query(hlItems(owner, hl.id), orderBy('at', 'asc')));
+    const stories = snap.docs.map((d) => ({ id: d.id, ...d.data(), createdAt: d.data().at, hl: { owner, hid: hl.id } }));
+    if (!stories.length) { toast('비어 있는 하이라이트예요'); return; }
+    openStoryViewer([{ uid: owner, stories }], 0, { hl: { owner, hid: hl.id, title: hl.title } });
+  } catch (e) { console.error(e); toast('하이라이트를 불러오지 못했어요'); }
+}
+
+// 스토리 고르기 창 (새 하이라이트 만들기 / 기존 하이라이트에 더하기)
+async function openStoryPicker({ title, confirmLabel, askName = false, onDone }) {
+  const grid = h('div', { class: 'hlp-grid' }, h('div', { class: 'spinner', style: 'margin:30px auto;grid-column:1/-1' }));
+  const nameIn = askName ? h('input', { class: 'field hlp-name', placeholder: '하이라이트 이름', maxlength: '20' }) : null;
+  const okBtn = h('button', { class: 'btn primary hlp-ok', disabled: true }, confirmLabel);
+  const chosen = [];
+  const back = h('div', { class: 'sheet-back', onclick: (e) => { if (e.target === back) back.remove(); } },
+    h('div', { class: 'sheet hl-picker' },
+      h('div', { class: 'sheet-title' }, title),
+      nameIn, h('div', { class: 'hlp-sub' }, '넣을 스토리를 골라 주세요 (지난 스토리는 보관함에서 불러와요)'),
+      grid, h('div', { class: 'hlp-foot' }, okBtn)));
+  document.body.append(back);
+  const refresh = () => {
+    okBtn.disabled = !chosen.length || (askName && !nameIn.value.trim());
+    okBtn.textContent = chosen.length ? `${confirmLabel} (${chosen.length})` : confirmLabel;
+    grid.querySelectorAll('.hlp-cell').forEach((c) => {
+      const i = chosen.findIndex((p) => p.key === c.dataset.key);
+      c.classList.toggle('on', i >= 0);
+      c.querySelector('.hlp-num').textContent = i >= 0 ? String(i + 1) : '';
+    });
+  };
+  nameIn?.addEventListener('input', refresh);
+  const pool = await loadMyStoryPool();
+  if (!back.isConnected) return;
+  if (!pool.length) {
+    grid.replaceChildren(h('div', { class: 'empty', style: 'grid-column:1/-1' }, '아직 올린 스토리가 없어요. 스토리를 올리면 24시간이 지난 뒤에도 여기에 남아요.'));
+    return;
+  }
+  grid.replaceChildren(...pool.map((p) => {
+    const d = p.at ? new Date(ms(p.at)) : null;
+    const cell = h('button', { class: 'hlp-cell', 'data-key': p.key, onclick: () => {
+      const i = chosen.findIndex((x) => x.key === p.key);
+      if (i >= 0) chosen.splice(i, 1); else chosen.push(p);
+      refresh();
+    } },
+      p.thumb ? h('img', { src: p.thumb, alt: '' }) : h('div', { class: 'hlp-noimg' }),
+      d ? h('div', { class: 'hlp-date' }, h('b', {}, String(d.getDate())), `${d.getMonth() + 1}월`) : null,
+      p.live ? h('div', { class: 'hlp-live' }, '지금') : null,
+      h('div', { class: 'hlp-num' }));
+    return cell;
+  }));
+  okBtn.addEventListener('click', async () => {
+    okBtn.disabled = true; okBtn.textContent = '저장하는 중...';
+    try { await onDone(chosen.slice(), nameIn ? nameIn.value.trim() : ''); back.remove(); }
+    catch (e) { console.error(e); toast(authErrorText(e)); refresh(); }
+  });
+  refresh();
+}
+function openNewHighlight(after) {
+  openStoryPicker({ title: '새 하이라이트', confirmLabel: '만들기', askName: true,
+    onDone: async (picks, name) => { await createHighlight(name, picks); toast('하이라이트를 만들었어요'); after?.(); } });
+}
+// 하이라이트를 고르거나 새로 만들어 넣기 (스토리 보는 화면의 '하이라이트' 버튼)
+async function openAddToHighlightSheet(picks, onClose) {
+  const list = h('div', { class: 'sheet-list' }, h('div', { class: 'spinner', style: 'margin:20px auto' }));
+  const close = () => { back.remove(); onClose?.(); };
+  const back = h('div', { class: 'sheet-back fixed over-viewer', onclick: (e) => { if (e.target === back) close(); } },
+    h('div', { class: 'sheet' }, h('div', { class: 'sheet-title' }, '하이라이트에 추가'), list));
+  document.body.append(back);
+  const snap = await getDocs(query(hlList(me.uid), orderBy('updatedAt', 'desc'))).catch(() => null);
+  const hls = snap ? snap.docs.map((d) => ({ id: d.id, ...d.data() })) : [];
+  list.replaceChildren(
+    h('button', { class: 'row', onclick: async () => {
+      const name = (prompt('새 하이라이트 이름', '하이라이트') || '').trim();
+      if (!name) return;
+      try { await createHighlight(name, picks); toast(`'${name}'에 추가했어요`); close(); } catch (e) { toast(authErrorText(e)); }
+    } }, h('div', { class: 'hl-new-ic' }, '+'), h('div', { class: 'main' }, h('div', { class: 'l1' }, '새 하이라이트'))),
+    ...hls.map((hl) => h('button', { class: 'row', onclick: async () => {
+      try { await addToHighlight(hl.id, picks, hl.count || 0, hl.cover || ''); toast(`'${hl.title}'에 추가했어요`); close(); } catch (e) { toast(authErrorText(e)); }
+    } }, hl.cover ? h('img', { class: 'hl-mini', src: hl.cover, alt: '' }) : h('div', { class: 'hl-mini' }),
+      h('div', { class: 'main' }, h('div', { class: 'l1' }, hl.title), h('div', { class: 'l2' }, `${hl.count || 0}개`)))));
+}
+// 프로필 아래 하이라이트 줄
+function highlightsRow(uid, isMe) {
+  const row = h('div', { class: 'hl-row' });
+  const load = async () => {
+    let hls = [];
+    try {
+      const snap = await getDocs(query(hlList(uid), orderBy('createdAt', 'desc')));
+      hls = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    } catch (e) { console.error('하이라이트', e); }
+    const items = hls.map((hl) => {
+      const el = h('button', { class: 'hl-item', onclick: () => openHighlight(uid, hl) },
+        h('div', { class: 'hl-ring' }, hl.cover ? h('img', { src: hl.cover, alt: '' }) : h('div', { class: 'hl-blank' })),
+        h('div', { class: 'hl-title' }, hl.title));
+      if (isMe) {
+        let t = null, fired = false;
+        el.addEventListener('pointerdown', () => { fired = false; t = setTimeout(() => { fired = true; t = null; if (navigator.vibrate) navigator.vibrate(10); openHighlightMenu(hl, load); }, 450); });
+        ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => el.addEventListener(ev, () => { clearTimeout(t); t = null; }));
+        el.addEventListener('click', (e) => { if (fired) { e.preventDefault(); e.stopImmediatePropagation(); fired = false; } }, true);
+      }
+      return el;
+    });
+    if (isMe) items.push(h('button', { class: 'hl-item', onclick: () => openNewHighlight(load) },
+      h('div', { class: 'hl-ring hl-add' }, '+'), h('div', { class: 'hl-title' }, '새로 만들기')));
+    row.replaceChildren(...items);
+    row.style.display = items.length ? '' : 'none';
+  };
+  row.style.display = 'none';
+  load();
+  return row;
+}
+function openHighlightMenu(hl, reload) {
+  const close = () => back.remove();
+  const item = (label, fn, danger) => h('button', { class: 'sheet-item' + (danger ? ' danger' : ''), onclick: async () => { close(); try { await fn(); } catch (e) { toast(authErrorText(e)); } } }, h('span', {}, label));
+  const back = h('div', { class: 'sheet-back', onclick: (e) => { if (e.target === back) close(); } },
+    h('div', { class: 'sheet' }, h('div', { class: 'sheet-title' }, hl.title),
+      h('div', { class: 'sheet-items' },
+        item('스토리 더 넣기', () => openStoryPicker({ title: `'${hl.title}'에 더 넣기`, confirmLabel: '추가',
+          onDone: async (picks) => { await addToHighlight(hl.id, picks, hl.count || 0, hl.cover || ''); toast('추가했어요'); reload(); } })),
+        item('이름 바꾸기', async () => {
+          const name = (prompt('하이라이트 이름', hl.title) || '').trim();
+          if (!name || name === hl.title) return;
+          await updateDoc(doc(hlList(me.uid), hl.id), { title: name.slice(0, 20), updatedAt: serverTimestamp() }); reload();
+        }),
+        item('하이라이트 삭제', async () => {
+          if (!confirm(`'${hl.title}' 하이라이트를 삭제할까요?\n보관함의 스토리는 그대로 남아요.`)) return;
+          await deleteHighlight(hl.id); toast('삭제했어요'); reload();
+        }, true)),
+      h('button', { class: 'btn block', style: 'margin:6px 16px 0;width:auto', onclick: close }, '취소')));
+  document.body.append(back);
+}
+
 async function storyThumb(url) {
   if (!url) return '';
   const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
