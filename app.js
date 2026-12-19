@@ -339,7 +339,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = 'v134';
+const APP_VERSION = 'v136';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -694,6 +694,9 @@ function activityOf(u) {
   if (d < ACTIVE_NOW_MS) return { now: true, text: '활동 중' };
   if (d < 3600000) return { now: false, text: `${Math.floor(d / 60000)}분 전 활동` };
   if (d < 86400000) return { now: false, text: `${Math.floor(d / 3600000)}시간 전 활동` };
+  // 하루 넘게 지났을 때 (인스타처럼): 어제 / N일 전 — 일주일이 넘으면 표시 안 함
+  if (d < 2 * 86400000) return { now: false, text: '어제 활동' };
+  if (d < 7 * 86400000) return { now: false, text: `${Math.floor(d / 86400000)}일 전 활동` };
   return null;
 }
 let lastBeat = 0;
@@ -1847,6 +1850,9 @@ function haptic() {
   try {
     if (navigator.vibrate) { navigator.vibrate(8); return; }
     if (!/iP(hone|ad|od)/.test(navigator.userAgent)) return;
+    // 아이폰 방법(숨긴 스위치 누르기)은 입력창의 커서를 빼앗아 키보드가 내려가요 → 글 쓰는 중엔 안 함
+    const ae = document.activeElement;
+    if (ae && (ae.tagName === 'TEXTAREA' || ae.tagName === 'INPUT' || ae.isContentEditable)) return;
     if (!hapticEl) {
       hapticEl = document.createElement('label');
       hapticEl.setAttribute('aria-hidden', 'true');
@@ -2002,6 +2008,11 @@ function convRow(c) {
   convDisplay(c).then(({ title, users }) => {
     l1.textContent = title;
     avSlot.replaceChildren(c.isGroup ? convAvatar(c, users, 56) : avatarWithDot(users[0], 56));
+    // 1:1 대화에서 새 메시지가 없으면, 마지막 메시지 대신 '활동 중' / 'N분 전 활동' (인스타처럼)
+    if (!c.isGroup && !typing && !isUnread(c)) {
+      const act = activityOf(users[0]);
+      if (act) l2.replaceChildren(h('span', { class: 'act-text' + (act.now ? ' now' : '') }, act.text));
+    }
   });
   return row;
 }
@@ -2697,7 +2708,7 @@ function viewChat(cid) {
       chatScreen.classList.remove('knocking'); void chatScreen.offsetWidth; chatScreen.classList.add('knocking');
       setTimeout(() => chatScreen.classList.remove('knocking'), 220);
       // 꽂히는 순간 진동: 안드로이드는 세기만큼 '퍽', 아이폰은 되는 경우에만 '톡'
-      if (navigator.vibrate) navigator.vibrate(25 + level * 15); else haptic();
+      if (navigator.vibrate) navigator.vibrate(25 + level * 15); // 아이폰은 화면을 만지는 순간이 아니면 진동 불가 (억지로 하면 키보드가 내려감)
       impactBanner(`${who}님의 ${level === 3 ? '커다란 ' : ''}종이비행기가 나에게 꽂혔어요!`);
     }, 690);
   }
@@ -2712,7 +2723,7 @@ function viewChat(cid) {
       chatScreen.classList.add('knocking');
       setTimeout(() => chatScreen.classList.remove('knocking'), n * 170 + 50);
       // 받은 노크: 진동 크게 두 번 (쿵, 쿵)
-      if (!mine) { if (navigator.vibrate) navigator.vibrate([200, 130, 200]); else haptic(); }
+      if (!mine && navigator.vibrate) navigator.vibrate([200, 130, 200]); // (아이폰은 받을 때 진동 불가)
     } else if (kind === 'plane') {
       if (mine) {
         // 내가 보낼 때: 화면을 가로질러 날아감
