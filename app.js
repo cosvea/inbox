@@ -102,8 +102,8 @@ function iosMajor() {
 function liquidGlassSupported() { return iosMajor() >= 26; }
 function liquidGlassPref() { return lsGet(LG_KEY) || 'auto'; }
 // =====================================================================
-//  앱 테마 (앱 전체 모양): 인스타그램(기본) · Y2K · 도트 · 글래스 · 범프
-//  ※ 채팅방 테마(말풍선 색)와는 따로예요. 채팅방 테마를 고른 방은 그 색이 우선.
+//  스타일 (앱 전체 디자인): 인스타그램(기본) · Y2K · 도트 · 글래스 · 범프
+//  ※ '테마'(DM창)는 인스타그램 스타일에선 DM창 배경까지, 다른 스타일에선 '내 말풍선 색'만 바꿔요.
 // =====================================================================
 const UI_KEY = 'uiTheme';
 const UI_THEMES = [
@@ -143,7 +143,7 @@ function setUiTheme(id) {
   try { localStorage.setItem(UI_KEY, id); } catch { /* 무시 */ }
   applyUiTheme();
 }
-// 앱 테마 고르기 (메시지 탭 왼쪽 위 버튼)
+// 스타일 고르기 (메시지 탭 왼쪽 위 버튼)
 function openUiThemePicker() {
   const close = () => back.remove();
   // 미리 보기 글꼴도 미리 받아 둠
@@ -165,8 +165,8 @@ function openUiThemePicker() {
   };
   const back = h('div', { class: 'sheet-back', onclick: (e) => { if (e.target === back) close(); } },
     h('div', { class: 'sheet ui-theme-sheet' },
-      h('div', { class: 'sheet-title' }, '앱 테마'),
-      h('div', { class: 'utp-sub' }, '앱 전체 모양이 바뀌어요. 채팅방 테마를 고른 방은 그 색이 그대로 보여요.'),
+      h('div', { class: 'sheet-title' }, '스타일'),
+      h('div', { class: 'utp-sub' }, '앱 전체 디자인이 바뀌어요. DM창 테마는 내가 보낸 말풍선 색으로 보여요.'),
       h('div', { class: 'utp-grid' }, ...UI_THEMES.map(card)),
       h('button', { class: 'btn block', style: 'margin:10px 16px 0;width:auto', onclick: close }, '완료')));
   document.body.append(back);
@@ -175,8 +175,9 @@ function openUiThemePicker() {
 function applyLiquidGlass() {
   const pref = liquidGlassPref();
   const ui = document.documentElement.dataset.ui || 'insta';
-  // 글래스 테마는 유리 효과 켜기, Y2K·도트·범프는 테마 모양을 위해 끄기, 인스타그램은 설정대로
-  const on = ui === 'glass' ? true : ui !== 'insta' ? false : (pref === 'on' || (pref === 'auto' && liquidGlassSupported()));
+  // 글래스 스타일은 유리 효과 켜기, 인스타그램·Y2K는 리퀴드 글래스 설정대로, 도트·범프는 끄기
+  const byPref = pref === 'on' || (pref === 'auto' && liquidGlassSupported());
+  const on = ui === 'glass' ? true : (ui === 'insta' || ui === 'y2k') ? byPref : false;
   document.documentElement.classList.toggle('liquid-glass', on);
 }
 applyUiTheme();
@@ -340,7 +341,41 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = 'v128';
+const APP_VERSION = 'v130';
+// 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
+//  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
+const FS_KEY = 'fsMode';
+try { const m = localStorage.getItem(FS_KEY); if (m) document.documentElement.dataset.fs = m; } catch { /* 무시 */ }
+let verTaps = [];
+function versionTap() {
+  const now = Date.now();
+  verTaps = verTaps.filter((t) => now - t < 2000).concat(now);
+  if (verTaps.length >= 5) { verTaps = []; openFsDiag(); }
+}
+function openFsDiag() {
+  const cur = () => document.documentElement.dataset.fs || 'a';
+  const info = h('div', {});
+  const fill = () => {
+    const vv = window.visualViewport;
+    info.textContent = `지금 방법: ${cur().toUpperCase()}  ·  화면 ${screen.width}×${screen.height}  ·  창 높이 ${innerHeight}  ·  보이는 높이 ${vv ? Math.round(vv.height) : '-'}  ·  앱 높이 ${getComputedStyle(document.documentElement).getPropertyValue('--app-h')}  ·  위 안전영역 ${safeInset('top')}  ·  아래 안전영역 ${safeInset('bottom')}  ·  홈화면앱 ${IOS_APP ? '예' : '아니오'}`;
+  };
+  const btns = h('div', { class: 'fd-btns' }, ...['a', 'b', 'c', 'd'].map((m) => h('button', {
+    class: cur() === m ? 'on' : '',
+    onclick: (e) => {
+      if (m === 'a') delete document.documentElement.dataset.fs; else document.documentElement.dataset.fs = m;
+      try { if (m === 'a') localStorage.removeItem(FS_KEY); else localStorage.setItem(FS_KEY, m); } catch { /* 무시 */ }
+      btns.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === e.currentTarget));
+      setTimeout(() => { fitViewport(); fill(); }, 50);
+    },
+  }, `방법 ${m.toUpperCase()}`)),
+  h('button', { onclick: () => el.remove() }, '닫기'));
+  const el = h('div', { class: 'fs-diag' },
+    h('div', { class: 'fd-top' }, h('div', {}, '화면 테스트 · 방법을 하나씩 눌러 보고, 빨간 띠가 화면 맨 아래 끝까지 붙어 보이는 방법을 알려 주세요'), btns),
+    h('div', { class: 'fd-mid' }, info),
+    h('div', { class: 'fd-bottom' }, '▼ 맨 아래 (빨간 띠) ▼'));
+  document.body.append(el);
+  fill();
+}
 // 아이폰 홈 화면 앱이 상태 표시줄(시계·배터리 줄) 뒤까지 꽉 차 있는지: 꽉 차면 위쪽 안전 영역이 생김
 function fullscreenStatus() {
   const standalone = window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
@@ -1862,7 +1897,7 @@ function viewInbox() {
   const storyTray = h('div', { class: 'story-tray' });
   mount(h('div', { class: 'screen' },
     header({
-      left: h('button', { class: 'icon-btn ui-theme-btn', 'aria-label': '앱 테마', onclick: openUiThemePicker, html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.7 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.8-1.7 1.8-1.7H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/><circle cx="7.5" cy="11" r="1.2" fill="currentColor" stroke="none"/><circle cx="10.5" cy="7.3" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="7.5" r="1.2" fill="currentColor" stroke="none"/></svg>' }),
+      left: h('button', { class: 'icon-btn ui-theme-btn', 'aria-label': '스타일', onclick: openUiThemePicker, html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.7 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.8-1.7 1.8-1.7H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/><circle cx="7.5" cy="11" r="1.2" fill="currentColor" stroke="none"/><circle cx="10.5" cy="7.3" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="7.5" r="1.2" fill="currentColor" stroke="none"/></svg>' }),
       titleEl: h('div', { class: 'title big center' }, h('span', { class: 'shimmer' }, me.username)),
       right: h('button', { class: 'icon-btn', 'aria-label': '새 메시지', onclick: () => go('#/new') }, icon('edit')),
     }),
@@ -3192,11 +3227,11 @@ function viewChat(cid) {
     headerSlot.replaceChildren(header({
       back: '#/', titleEl: clickable,
       right: isGroup
-        ? h('button', { class: 'icon-btn', 'aria-label': '정보', onclick: () => go(`#/c/${cid}/info`) }, icon('info'))
+        ? h('button', { class: 'icon-btn call-btn', 'aria-label': '정보', onclick: () => go(`#/c/${cid}/info`) }, icon('info'))
         : (others[0] && !others[0].missing && !myBlocks.has(others[0].uid) && !dmBlockedMe
-          ? h('div', { style: 'display:flex' },
-            h('button', { class: 'icon-btn', 'aria-label': '음성 통화', onclick: () => startCall(others[0].uid, false) }, icon('phone')),
-            h('button', { class: 'icon-btn', 'aria-label': '영상 통화', onclick: () => startCall(others[0].uid, true) }, icon('video')))
+          ? h('div', { class: 'call-btns', style: 'display:flex' },
+            h('button', { class: 'icon-btn call-btn', 'aria-label': '음성 통화', onclick: () => startCall(others[0].uid, false) }, icon('phone')),
+            h('button', { class: 'icon-btn call-btn', 'aria-label': '영상 통화', onclick: () => startCall(others[0].uid, true) }, icon('video')))
           : null),
     }));
   }
@@ -4033,7 +4068,7 @@ function viewEdit() {
       h('div', { style: 'margin-top:28px' },
         h('button', { class: 'btn block danger', onclick: async () => { if (confirm('로그아웃할까요?')) { await disablePush().catch(() => {}); await logoutCurrent(); } } }, '로그아웃'),
         h('button', { class: 'delete-link', onclick: () => go('#/delete-account') }, '계정 탈퇴'),
-        h('div', { class: 'app-version' }, `앱 버전 ${APP_VERSION}`, fullscreenStatus())),
+        h('div', { class: 'app-version', onclick: versionTap }, `앱 버전 ${APP_VERSION}`, fullscreenStatus())),
     )),
   ));
 }

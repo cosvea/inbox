@@ -1470,8 +1470,26 @@ html.split .sheet { max-width: 520px; }
 /* 아이폰 홈 화면 앱: iOS가 알려 주는 짧은 높이 대신 실제 화면 전체 높이로.
    화면에 '고정(fixed)'된 것은 iOS가 짧은 높이까지만 그려서 아래가 잘림 →
    페이지를 고정하지 않고 보통 상자로 두고(위치 0,0), 앱 안의 떠 있는 창들도 이 상자 기준으로 그리게 함(transform). */
-html.ios-app, html.ios-app body { position: relative; inset: auto; height: var(--app-h, 100%); min-height: 0; overflow: hidden; }
-html.ios-app body { transform: translateZ(0); }
+/* 방법 A(기본): 맨 바깥 페이지는 상태 표시줄 높이만큼 더 길게 두고 '자르지 않음',
+   앱(body)은 실제 화면 높이로. (맨 바깥에 '넘치면 숨김'을 걸면 iOS가 짧은 높이에서 잘라 버림) */
+html.ios-app { position: static; inset: auto; height: auto; min-height: calc(100% + env(safe-area-inset-top, 0px)); overflow: visible; }
+html.ios-app body { position: absolute; top: 0; left: 0; right: 0; bottom: auto; height: var(--app-h, 100%); min-height: 0; overflow: hidden; transform: translateZ(0); }
+/* 화면 테스트용: 다른 방법들 (설정 맨 아래 버전을 5번 누르면 나오는 화면에서 바꿔 볼 수 있음) */
+html.ios-app[data-fs="b"] { position: relative; height: var(--app-h, 100%); min-height: 0; overflow: hidden; }
+html.ios-app[data-fs="b"] body { position: relative; }
+html.ios-app[data-fs="c"], html.ios-app[data-fs="c"] body { position: fixed; top: 0; left: 0; right: 0; bottom: calc(-1 * env(safe-area-inset-top, 0px)); height: auto; min-height: 0; overflow: hidden; transform: none; }
+html.ios-app[data-fs="d"] { position: static; height: 100lvh; min-height: 0; overflow: visible; }
+html.ios-app[data-fs="d"] body { position: absolute; top: 0; left: 0; right: 0; height: 100lvh; overflow: hidden; }
+/* 화면 테스트 화면 */
+.fs-diag { position: absolute; left: 0; top: 0; width: 100%; height: 100%; z-index: 100000; display: flex; flex-direction: column;
+  background: linear-gradient(180deg, #2563eb 0%, #16a34a 50%, #f59e0b 100%); color: #fff; font: 600 14px/1.5 -apple-system, sans-serif; }
+.fs-diag .fd-top { padding: calc(var(--safe-top) + 8px) 14px 8px; background: rgba(0,0,0,.35); }
+.fs-diag .fd-btns { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.fs-diag .fd-btns button { background: #fff; color: #111; border-radius: 10px; padding: 8px 12px; font-weight: 700; }
+.fs-diag .fd-btns button.on { background: #111; color: #fff; outline: 2px solid #fff; }
+.fs-diag .fd-mid { flex: 1; display: grid; place-items: center; font-size: 13px; text-align: center; padding: 10px; }
+.fs-diag .fd-bottom { height: 44px; background: #ef4444; display: grid; place-items: center; font-size: 15px; font-weight: 800; border-top: 3px dashed #fff; }
+
 
 /* =====================================================================
    리퀴드 글래스 글자 흐림 고치기 (아이폰)
@@ -1668,3 +1686,77 @@ html[data-ui="bump"] .header .title.big span.shimmer { background: var(--bump-po
 /* 다시 칠하기(흐릿함 풀기): 유리 효과가 있는 바들의 그림을 새로 그리게 함 */
 html.repaint .header, html.repaint .header *, html.repaint .tabs, html.repaint .tabs *,
 html.repaint .composer-inner, html.repaint .composer-inner *, html.repaint .pin-bar, html.repaint .pin-bar * { outline: 1px solid rgba(0,0,0,.004); }
+
+/* =====================================================================
+   위쪽 바: 흐림(블러) 완전히 없앰 (아이폰에서 켜자마자 로고·글자까지 뿌예지는 문제)
+   - 일반 화면: 흐림 없는 단색 바
+   - 채팅방: 흐림 없이 50% 투명 (원래 요청대로)
+   ===================================================================== */
+.header, .header::before, .pin-bar, .pin-bar::before,
+.liquid-glass #view .header, .liquid-glass #view .header::before,
+html[data-ui] .header, html[data-ui] .header::before {
+  -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+}
+.liquid-glass #view .header { --lg-bg: var(--bg); }
+.liquid-glass #view .chat-screen .header { --lg-bg: color-mix(in srgb, var(--bg) 50%, transparent); }
+html[data-ui="y2k"] .header, html[data-ui="glass"] .header { background: var(--bg) !important; }
+html[data-ui="y2k"] .chat-screen .header, html[data-ui="glass"] .chat-screen .header { background: color-mix(in srgb, var(--bg) 50%, transparent) !important; }
+html[data-ui="glass"] .liquid-glass .header::before, html.liquid-glass[data-ui="glass"] #view .header::before { background: var(--bg); }
+
+/* =====================================================================
+   스타일 + 테마 나눠 맡기 (인스타그램 스타일은 제외: 테마가 DM창 배경까지 바꿈)
+   - 테마: '내가 보낸 말풍선 색'만 (테마 대표 색)
+   - 나머지(DM창 배경·강조색·상대 말풍선): 스타일 디자인을 따름
+   ===================================================================== */
+html[data-ui]:not([data-ui="insta"]) .chat-themed,
+html[data-ui]:not([data-ui="insta"]) .chat-themed * { --accent: inherit; }
+html[data-ui]:not([data-ui="insta"]) .chat-themed { --chat-bg: var(--bg); }
+html[data-ui="y2k"]:not([data-ui="insta"]) .chat-themed, html[data-ui="glass"]:not([data-ui="insta"]) .chat-themed { --chat-bg: transparent; }
+html[data-ui="y2k"] #view .screen.chat-themed, html[data-ui="glass"] #view .screen.chat-themed { background: transparent; }
+html[data-ui]:not([data-ui="insta"]) .chat-themed .msg:not(.me) .bubble:not(.img):not(.quick-msg):not(.emoji-only) { background: var(--bubble-other); }
+
+/* Y2K + 리퀴드 글래스: 떠 있는 탭 바 + 반짝이는 분홍 유리 알약 */
+html.liquid-glass[data-ui="y2k"] .tabs { --lg-bg: color-mix(in srgb, var(--y2k-glass) 80%, transparent); border: 1.5px solid rgba(255,255,255,.85); box-shadow: inset 0 1px 0 rgba(255,255,255,.7), 0 10px 30px rgba(168,85,247,.22); }
+html.liquid-glass[data-ui="y2k"] .tab-pill {
+  background: linear-gradient(180deg, rgba(255,255,255,.85) 0%, rgba(255,166,234,.55) 55%, rgba(217,70,239,.35) 100%);
+  box-shadow: inset 0 1.5px 0 rgba(255,255,255,.9), 0 2px 8px rgba(255,79,196,.3);
+  border: 1px solid rgba(255,255,255,.9);
+}
+html.liquid-glass[data-ui="y2k"] .tab.active { background: transparent; box-shadow: none; }
+@media (prefers-color-scheme: dark) {
+  html.liquid-glass[data-ui="y2k"] .tabs { border-color: rgba(255,255,255,.25); box-shadow: inset 0 1px 0 rgba(255,255,255,.2), 0 10px 30px rgba(0,0,0,.5); }
+  html.liquid-glass[data-ui="y2k"] .tab-pill { background: linear-gradient(180deg, rgba(255,255,255,.28) 0%, rgba(255,79,209,.35) 60%, rgba(139,44,245,.35) 100%); border-color: rgba(255,255,255,.35); }
+}
+
+/* Y2K: 위쪽 바의 동그란 버튼 전부(뒤로·스타일·새 메시지·전화·영상통화·정보 등) — 볼록한 유광 구슬 */
+html[data-ui="y2k"] .header :is(button, a).icon-btns { gap: 8px; margin-right: 2px; }
+html[data-ui="y2k"] .header :is(button, a).icon-btn {
+  position: relative; width: 36px; height: 36px; color: #a21caf;
+  background: linear-gradient(180deg, #ffffff 0%, #ffe0f7 40%, #ff9fe6 100%);
+  border: 1.5px solid #fff;
+  box-shadow: inset 0 -3px 5px rgba(217,70,239,.28), inset 0 2px 0 rgba(255,255,255,.95), 0 3px 8px rgba(217,70,239,.32), 0 1px 0 rgba(162,28,175,.25);
+  transition: transform .12s, box-shadow .12s;
+}
+html[data-ui="y2k"] .header :is(button, a).icon-btn::after { /* 위쪽 반짝 하이라이트 */
+  content: ''; position: absolute; left: 22%; right: 22%; top: 3px; height: 34%; border-radius: 50%;
+  background: linear-gradient(180deg, rgba(255,255,255,.95), rgba(255,255,255,0)); pointer-events: none;
+}
+html[data-ui="y2k"] .header :is(button, a).icon-btn svg { position: relative; z-index: 1; width: 19px; height: 19px; filter: drop-shadow(0 1px 0 rgba(255,255,255,.8)); }
+html[data-ui="y2k"] .header :is(button, a).icon-btn:active { transform: translateY(1.5px) scale(.96); box-shadow: inset 0 -2px 4px rgba(217,70,239,.3), inset 0 2px 0 rgba(255,255,255,.9), 0 1px 3px rgba(217,70,239,.3); }
+@media (prefers-color-scheme: dark) {
+  html[data-ui="y2k"] .header :is(button, a).icon-btn {
+    color: #fff; border-color: rgba(255,255,255,.55);
+    background: linear-gradient(180deg, #ffb3ee 0%, #e81cb0 55%, #8b2cf5 100%);
+    box-shadow: inset 0 -3px 6px rgba(76,29,149,.45), inset 0 2px 0 rgba(255,255,255,.55), 0 3px 10px rgba(232,28,176,.4);
+  }
+  html[data-ui="y2k"] .header :is(button, a).icon-btn svg { filter: drop-shadow(0 1px 1px rgba(76,29,149,.6)); }
+  html[data-ui="y2k"] .header :is(button, a).icon-btn::after { background: linear-gradient(180deg, rgba(255,255,255,.7), rgba(255,255,255,0)); }
+}
+html[data-ui="y2k"] .header :is(button, a).icon-btn { display: flex; align-items: center; justify-content: center; padding: 0; }
+html[data-ui="y2k"] .call-btns { display: flex; gap: 10px !important; }
+html[data-ui="y2k"] .call-btns > .icon-btn { margin: 0 !important; }
+/* Y2K(·글래스): 종이비행기·노크(그리고 큰 이모지·사진)에는 말풍선 테두리·광택 없음 */
+html[data-ui="y2k"] .bubble.quick-msg, html[data-ui="y2k"] .bubble.emoji-only, html[data-ui="y2k"] .bubble.img,
+html[data-ui="glass"] .msg:not(.me) .bubble.quick-msg, html[data-ui="glass"] .msg:not(.me) .bubble.emoji-only, html[data-ui="glass"] .msg:not(.me) .bubble.img {
+  border: 0 !important; box-shadow: none !important; background: none !important;
+}
