@@ -1470,8 +1470,11 @@ html.split .sheet { max-width: 520px; }
 /* 아이폰 홈 화면 앱: iOS가 알려 주는 짧은 높이 대신 실제 화면 전체 높이로.
    화면에 '고정(fixed)'된 것은 iOS가 짧은 높이까지만 그려서 아래가 잘림 →
    페이지를 고정하지 않고 보통 상자로 두고(위치 0,0), 앱 안의 떠 있는 창들도 이 상자 기준으로 그리게 함(transform). */
-/* 아이폰 홈 화면 앱: 특별한 배치 없이 원래 방식(화면에 고정 + 아이폰이 알려 주는 높이) 그대로.
-   (예전에 넣었던 '화면 크기로 늘리기'는 전체화면이 아닌 설치에서 아래가 밀려나서 뺐어요) */
+/* 아이폰 홈 화면 앱: 페이지를 화면에 '고정'하지 않음 (= 테스트의 방법 B).
+   - 고정하면 iOS가 높이를 상태 표시줄만큼 짧게 알려 줘서 아래가 빔 (시헌 폰: 고정 812 / 안 고정 874)
+   - 높이는 아이폰이 알려 주는 값 그대로 (화면 크기로 늘리면 전체화면 아닌 설치에서 넘침: 친구 폰 793) */
+html.ios-app, html.ios-app body { position: relative; inset: auto; height: var(--app-h, 100%); min-height: 0; overflow: hidden; }
+html.ios-app body { transform: translateZ(0); }
 /* 화면 테스트용: 다른 방법들 (설정 맨 아래 버전을 5번 누르면 나오는 화면에서 바꿔 볼 수 있음) */
 html.ios-app[data-fs="b"] { position: relative; height: var(--app-h, 100%); min-height: 0; overflow: hidden; }
 html.ios-app[data-fs="b"] body { position: relative; }
@@ -1774,5 +1777,3 @@ html[data-ui="glass"] .msg:not(.me) .bubble.quick-msg, html[data-ui="glass"] .ms
   -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
 .lightbox .lb-save svg { width: 22px; height: 22px; }
 .lightbox .lb-save:active { transform: scale(.92); }
-/* DM창: 흐림이 없으니 메시지가 위쪽 바 밑으로 비쳐 글자끼리 겹침 → 메시지는 바 아래에서 끝나게 (바는 50% 투명 그대로) */
-.chat-screen .messages { margin-top: 0 !important; padding-top: 12px !important; scroll-padding-top: 8px !important; }
