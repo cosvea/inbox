@@ -65,7 +65,8 @@ function fitViewport() {
     const gap = full - height;
     iosGap = gap > 0 && gap < 80 ? gap : 0; // 상태 표시줄 정도의 차이만 (이상한 값은 무시)
   }
-  document.documentElement.style.setProperty('--app-h', `${Math.round(height + (IOS_APP ? iosGap : 0))}px`);
+  // 키보드가 올라와 있을 땐 보충하지 않음 (보충하면 입력창이 아이폰의 ∧ ∨ ✓ 줄 밑으로 들어감)
+  document.documentElement.style.setProperty('--app-h', `${Math.round(height + (IOS_APP && !typing ? iosGap : 0))}px`);
   // 앱을 감싸는 페이지(html·body)도 같은 높이로 (안 그러면 짧은 높이에서 아래가 잘림)
   document.documentElement.classList.toggle('ios-app', IOS_APP);
   if (!typing || height > kbBaseH) kbBaseH = Math.max(height, typing ? kbBaseH : 0);
@@ -73,6 +74,8 @@ function fitViewport() {
   document.documentElement.classList.toggle('kb-open', kb);
   if (window.scrollY !== 0 || window.scrollX !== 0) window.scrollTo(0, 0);
 }
+// 아이폰 홈 화면 앱: 페이지가 화면에 고정(fixed)되지 않으니, 혹시 밀려 올라가면 바로 제자리로
+window.addEventListener('scroll', () => { if (IOS_APP && (window.scrollY || window.scrollX)) window.scrollTo(0, 0); }, { passive: true });
 if (window.visualViewport) {
   window.visualViewport.addEventListener('resize', fitViewport);
   window.visualViewport.addEventListener('scroll', fitViewport);
@@ -98,12 +101,85 @@ function iosMajor() {
 }
 function liquidGlassSupported() { return iosMajor() >= 26; }
 function liquidGlassPref() { return lsGet(LG_KEY) || 'auto'; }
+// =====================================================================
+//  앱 테마 (앱 전체 모양): 인스타그램(기본) · Y2K · 도트 · 글래스 · 범프
+//  ※ 채팅방 테마(말풍선 색)와는 따로예요. 채팅방 테마를 고른 방은 그 색이 우선.
+// =====================================================================
+const UI_KEY = 'uiTheme';
+const UI_THEMES = [
+  { id: 'insta', name: '인스타그램', desc: '기본 · 깔끔하게',
+    pv: { bg: '#ffffff', head: '#ffffff', fg: '#111', other: '#efeff2', me: 'linear-gradient(135deg,#16a34a,#8fd630)', meFg: '#fff', font: 'inherit', r: '18px', border: 'none' } },
+  { id: 'y2k', name: 'Y2K', desc: '반짝이는 크롬 · 홀로그램',
+    pv: { bg: 'linear-gradient(160deg,#ffd6f5,#dfe6ff 50%,#d9fff1)', head: 'rgba(255,255,255,.55)', fg: '#3b0764', other: 'linear-gradient(180deg,#fff,#dfe4ff)', me: 'linear-gradient(180deg,#ff9be6,#ff2fb3 55%,#c026d3)', meFg: '#fff', font: "'Jua',sans-serif", r: '20px', border: '1.5px solid #fff' } },
+  { id: 'dot', name: '도트', desc: '레트로 픽셀 게임',
+    pv: { bg: '#f4efe1', head: '#f4efe1', fg: '#1b1b1b', other: '#ffffff', me: '#2f5bff', meFg: '#fff', font: "'Galmuri11',monospace", r: '0', border: '2px solid #1b1b1b', shadow: '3px 3px 0 #1b1b1b' } },
+  { id: 'glass', name: '글래스', desc: '투명한 유리 · 오로라',
+    pv: { bg: 'radial-gradient(circle at 20% 20%,#c7d2fe,transparent 55%),radial-gradient(circle at 85% 70%,#fbcfe8,transparent 55%),radial-gradient(circle at 30% 90%,#a7f3d0,transparent 50%),#f8fafc', head: 'rgba(255,255,255,.45)', fg: '#111', other: 'rgba(255,255,255,.6)', me: 'linear-gradient(135deg,rgba(99,102,241,.9),rgba(236,72,153,.9))', meFg: '#fff', font: 'inherit', r: '20px', border: '1px solid rgba(255,255,255,.8)' } },
+  { id: 'bump', name: '범프', desc: '통통 튀는 컬러 · 귀여움',
+    pv: { bg: '#fff8e7', head: '#fff8e7', fg: '#1a1a1a', other: '#ffffff', me: '#4361ff', meFg: '#fff', font: "'Jua',sans-serif", r: '22px', border: '2px solid #1a1a1a', shadow: '0 3px 0 #1a1a1a' } },
+];
+const UI_FONTS = {
+  y2k: 'https://cdn.jsdelivr.net/npm/@fontsource/jua@5.3.1/index.css',
+  bump: 'https://cdn.jsdelivr.net/npm/@fontsource/jua@5.3.1/index.css',
+  dot: 'https://cdn.jsdelivr.net/npm/galmuri@2.40.3/dist/galmuri.css',
+};
+function uiTheme() {
+  try { const v = localStorage.getItem(UI_KEY); return UI_THEMES.some((t) => t.id === v) ? v : 'insta'; } catch { return 'insta'; }
+}
+function loadUiFont(id) {
+  const href = UI_FONTS[id];
+  if (!href || document.querySelector(`link[data-ui-font="${href}"]`)) return;
+  const l = document.createElement('link');
+  l.rel = 'stylesheet'; l.href = href; l.dataset.uiFont = href;
+  document.head.append(l);
+}
+function applyUiTheme() {
+  const id = uiTheme();
+  document.documentElement.dataset.ui = id;
+  loadUiFont(id);
+  applyLiquidGlass();
+}
+function setUiTheme(id) {
+  try { localStorage.setItem(UI_KEY, id); } catch { /* 무시 */ }
+  applyUiTheme();
+}
+// 앱 테마 고르기 (메시지 탭 왼쪽 위 버튼)
+function openUiThemePicker() {
+  const close = () => back.remove();
+  // 미리 보기 글꼴도 미리 받아 둠
+  Object.keys(UI_FONTS).forEach(loadUiFont);
+  const card = (t) => {
+    const v = t.pv;
+    const bub = (mine, text) => h('div', { class: 'utp-bub', style: `align-self:${mine ? 'flex-end' : 'flex-start'};background:${mine ? v.me : v.other};color:${mine ? v.meFg : v.fg};border-radius:${v.r};border:${v.border};box-shadow:${v.shadow || 'none'}` }, text);
+    const b = h('button', { class: 'utp-card' + (uiTheme() === t.id ? ' on' : ''), onclick: () => {
+      setUiTheme(t.id);
+      back.querySelectorAll('.utp-card').forEach((x) => x.classList.toggle('on', x === b));
+      if (navigator.vibrate) navigator.vibrate(8);
+    } },
+      h('div', { class: 'utp-pv', style: `background:${v.bg};font-family:${v.font};color:${v.fg}` },
+        h('div', { class: 'utp-head', style: `background:${v.head};border-bottom:${v.border === 'none' ? '1px solid rgba(0,0,0,.08)' : v.border}` }, 'inbox'),
+        h('div', { class: 'utp-body' }, bub(false, '안녕!'), bub(true, '반가워 👋'), bub(false, 'ㅋㅋ'))),
+      h('div', { class: 'utp-name' }, t.name, h('span', { class: 'utp-check', html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' })),
+      h('div', { class: 'utp-desc' }, t.desc));
+    return b;
+  };
+  const back = h('div', { class: 'sheet-back', onclick: (e) => { if (e.target === back) close(); } },
+    h('div', { class: 'sheet ui-theme-sheet' },
+      h('div', { class: 'sheet-title' }, '앱 테마'),
+      h('div', { class: 'utp-sub' }, '앱 전체 모양이 바뀌어요. 채팅방 테마를 고른 방은 그 색이 그대로 보여요.'),
+      h('div', { class: 'utp-grid' }, ...UI_THEMES.map(card)),
+      h('button', { class: 'btn block', style: 'margin:10px 16px 0;width:auto', onclick: close }, '완료')));
+  document.body.append(back);
+}
+
 function applyLiquidGlass() {
   const pref = liquidGlassPref();
-  const on = pref === 'on' || (pref === 'auto' && liquidGlassSupported());
+  const ui = document.documentElement.dataset.ui || 'insta';
+  // 글래스 테마는 유리 효과 켜기, Y2K·도트·범프는 테마 모양을 위해 끄기, 인스타그램은 설정대로
+  const on = ui === 'glass' ? true : ui !== 'insta' ? false : (pref === 'on' || (pref === 'auto' && liquidGlassSupported()));
   document.documentElement.classList.toggle('liquid-glass', on);
 }
-applyLiquidGlass();
+applyUiTheme();
 
 // ---------------------------------------------------------------------
 //  상태
@@ -264,7 +340,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = 'v125';
+const APP_VERSION = 'v128';
 // 아이폰 홈 화면 앱이 상태 표시줄(시계·배터리 줄) 뒤까지 꽉 차 있는지: 꽉 차면 위쪽 안전 영역이 생김
 function fullscreenStatus() {
   const standalone = window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
@@ -1473,9 +1549,9 @@ function zoomIntoChat(view, old, el) {
   el.classList.add('zooming-in');
   const ease = 'cubic-bezier(.32,.72,0,1)', D = 440;
   const a1 = el.animate([
-    { clipPath: ins(1), opacity: 0, transform: 'scale(.97)' },
+    { clipPath: ins(1), opacity: 0 },
     { opacity: 1, offset: 0.4 },
-    { clipPath: ins(0), opacity: 1, transform: 'scale(1)' },
+    { clipPath: ins(0), opacity: 1 },
   ], { duration: D, easing: ease });
   const ox = r.left + r.width / 2 - vr.left, oy = r.top + r.height / 2 - vr.top;
   ghost.style.transformOrigin = `${ox}px ${oy}px`;
@@ -1786,7 +1862,7 @@ function viewInbox() {
   const storyTray = h('div', { class: 'story-tray' });
   mount(h('div', { class: 'screen' },
     header({
-      left: h('div', { class: 'icon-btn', 'aria-hidden': 'true' }), // 아이디를 정확히 가운데 두기 위한 빈 칸
+      left: h('button', { class: 'icon-btn ui-theme-btn', 'aria-label': '앱 테마', onclick: openUiThemePicker, html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.7 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.8-1.7 1.8-1.7H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/><circle cx="7.5" cy="11" r="1.2" fill="currentColor" stroke="none"/><circle cx="10.5" cy="7.3" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="7.5" r="1.2" fill="currentColor" stroke="none"/></svg>' }),
       titleEl: h('div', { class: 'title big center' }, h('span', { class: 'shimmer' }, me.username)),
       right: h('button', { class: 'icon-btn', 'aria-label': '새 메시지', onclick: () => go('#/new') }, icon('edit')),
     }),
@@ -5675,9 +5751,27 @@ function hideLaunch() {
   setTimeout(() => {
     el.classList.add('leaving');           // 비행기가 오른쪽 위로 날아가며 사라짐
     document.getElementById('launch-theme')?.remove();
-    setTimeout(() => el.remove(), 650);
+    setTimeout(() => { el.remove(); setTimeout(redrawSharp, 250); }, 650);
   }, wait);
 }
+
+// 아이폰: 앱이 열리거나 다시 켜질 때(아이콘에서 커지는 애니메이션 중) 위쪽 바 같은 유리 효과 부분이
+// 작게 그려진 채로 남아 흐릿해 보이는 문제가 있어요. DM에 들어갔다 나오면 사라지는 것과 같은 방법으로,
+// 애니메이션이 끝난 뒤 지금 화면을 한 번 새로 그려요. (글 쓰는 중이면 화면은 두고 다시 칠하기만)
+function redrawSharp() {
+  if (!me || document.hidden || !document.getElementById('view')) return;
+  const a = document.activeElement;
+  const typing = !!a && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT');
+  const sheetOpen = !!document.querySelector('.sheet-back, .ctx-overlay, .story-viewer, .peek');
+  if (typing || sheetOpen || /^#\/c\//.test(location.hash)) {
+    // 대화방·입력 중: 화면을 바꾸지 않고 다시 칠하게만 함
+    document.documentElement.classList.add('repaint');
+    requestAnimationFrame(() => requestAnimationFrame(() => document.documentElement.classList.remove('repaint')));
+    return;
+  }
+  route();
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(redrawSharp, 700); });
 
 
 // =====================================================================

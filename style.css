@@ -1467,9 +1467,11 @@ html.split .sheet { max-width: 520px; }
 .fs-status { margin-top: 4px; color: #e11d48; }
 .fs-status.on { color: var(--accent, #16a34a); }
 
-/* 아이폰 홈 화면 앱: iOS가 알려 주는 짧은 높이 대신 실제 화면 전체 높이로 페이지를 늘림 */
-html.ios-app, html.ios-app body { bottom: auto; height: var(--app-h, 100%); min-height: var(--app-h, 100%); }
-html.ios-app body { overflow: hidden; }
+/* 아이폰 홈 화면 앱: iOS가 알려 주는 짧은 높이 대신 실제 화면 전체 높이로.
+   화면에 '고정(fixed)'된 것은 iOS가 짧은 높이까지만 그려서 아래가 잘림 →
+   페이지를 고정하지 않고 보통 상자로 두고(위치 0,0), 앱 안의 떠 있는 창들도 이 상자 기준으로 그리게 함(transform). */
+html.ios-app, html.ios-app body { position: relative; inset: auto; height: var(--app-h, 100%); min-height: 0; overflow: hidden; }
+html.ios-app body { transform: translateZ(0); }
 
 /* =====================================================================
    리퀴드 글래스 글자 흐림 고치기 (아이폰)
@@ -1491,3 +1493,178 @@ html.ios-app body { overflow: hidden; }
   border-radius: inherit; background: var(--lg-bg);
   -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
 }
+
+/* =====================================================================
+   앱 테마 고르기 창
+   ===================================================================== */
+.ui-theme-btn svg { width: 25px; height: 25px; }
+.ui-theme-sheet { max-height: 86%; overflow-y: auto; }
+.utp-sub { text-align: center; color: var(--fg2); font-size: 13px; padding: 10px 20px 2px; }
+.utp-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; padding: 12px 16px 4px; }
+.utp-card { text-align: left; border-radius: 18px; padding: 8px; border: 2px solid transparent; background: var(--bg2); color: var(--fg); transition: border-color .15s, transform .12s; }
+.utp-card:active { transform: scale(.97); }
+.utp-card.on { border-color: var(--accent); }
+.utp-pv { height: 128px; border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; box-shadow: inset 0 0 0 1px rgba(0,0,0,.06); }
+.utp-head { font-size: 12px; font-weight: 700; text-align: center; padding: 6px 0; }
+.utp-body { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 5px; padding: 8px; }
+.utp-bub { font-size: 11px; padding: 4px 9px; max-width: 80%; line-height: 1.3; }
+.utp-name { display: flex; align-items: center; justify-content: space-between; font-weight: 700; font-size: 15px; margin: 8px 4px 0; }
+.utp-check { width: 20px; height: 20px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; opacity: 0; transform: scale(.6); transition: opacity .15s, transform .15s; }
+.utp-check svg { width: 13px; height: 13px; }
+.utp-card.on .utp-check { opacity: 1; transform: none; }
+.utp-desc { font-size: 12px; color: var(--fg2); margin: 2px 4px 4px; }
+
+/* =====================================================================
+   Y2K: 홀로그램 배경 · 반짝이는 크롬 글자 · 통통한 유광 말풍선
+   ===================================================================== */
+html[data-ui="y2k"] {
+  --bg: #fdf2ff; --bg2: rgba(255,255,255,.6); --bg3: #f0d9ff; --fg: #2e1065; --fg2: #7c5ca8; --line: rgba(167,139,250,.45);
+  --accent: #ff2fb3; --accent-fg: #fff;
+  --bubble-me: linear-gradient(180deg, #ffa6ea 0%, #ff4fc4 45%, #d946ef 100%);
+  --bubble-other: linear-gradient(180deg, #ffffff 0%, #e9ecff 60%, #d6dcff 100%);
+  --y2k-bg: linear-gradient(165deg, #ffd6f5 0%, #e6e3ff 38%, #d7f0ff 68%, #dcfff2 100%);
+  --y2k-glass: rgba(255,255,255,.55);
+}
+@media (prefers-color-scheme: dark) {
+  html[data-ui="y2k"] {
+    --bg: #14062e; --bg2: rgba(255,255,255,.08); --bg3: #2a1458; --fg: #f5e9ff; --fg2: #c4a8ff; --line: rgba(167,139,250,.35);
+    --accent: #ff4fd1;
+    --bubble-me: linear-gradient(180deg, #ff8ae2 0%, #e81cb0 50%, #8b2cf5 100%);
+    --bubble-other: linear-gradient(180deg, #3a2a7a 0%, #241a55 100%);
+    --y2k-bg: radial-gradient(120% 70% at 0% 0%, #4c1d95 0%, transparent 60%), radial-gradient(90% 60% at 100% 100%, #831843 0%, transparent 60%), linear-gradient(180deg, #14062e, #0a1630);
+    --y2k-glass: rgba(20,6,46,.55);
+  }
+}
+html[data-ui="y2k"] body { font-family: 'Jua', -apple-system, "Apple SD Gothic Neo", sans-serif; }
+html[data-ui="y2k"] #app, html[data-ui="y2k"] #side { background: var(--y2k-bg); }
+html[data-ui="y2k"] #view .screen:not(.chat-themed), html[data-ui="y2k"] #side .screen { background: transparent; }
+html[data-ui="y2k"] .header, html[data-ui="y2k"] .composer, html[data-ui="y2k"] .tabs { background: var(--y2k-glass); border-color: var(--line); }
+html[data-ui="y2k"] .composer-inner { background: rgba(255,255,255,.7); border: 1.5px solid #fff; box-shadow: 0 2px 10px rgba(217,70,239,.18); }
+@media (prefers-color-scheme: dark) { html[data-ui="y2k"] .composer-inner { background: rgba(255,255,255,.08); border-color: rgba(255,255,255,.25); } }
+html[data-ui="y2k"] .header .title.big .shimmer, html[data-ui="y2k"] .header .title.big {
+  background-image: linear-gradient(180deg, #ffffff 0%, #d9ccff 35%, #7c6cff 52%, #ff9fe6 80%, #ffffff 100%);
+  background-size: 100% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
+  -webkit-text-stroke: .6px rgba(91,33,182,.55); font-size: 26px; letter-spacing: .5px; animation: none;
+  filter: drop-shadow(0 1px 0 rgba(255,255,255,.9)) drop-shadow(0 2px 6px rgba(168,85,247,.35));
+}
+html[data-ui="y2k"] .header .title.big::after { content: ' ✦'; -webkit-text-stroke: 0; color: #ff4fc4; font-size: 16px; }
+html[data-ui="y2k"] .bubble { border: 1.5px solid rgba(255,255,255,.9); box-shadow: inset 0 2px 0 rgba(255,255,255,.55), 0 2px 8px rgba(168,85,247,.18); }
+html[data-ui="y2k"] .msg.me .bubble { text-shadow: 0 1px 1px rgba(131,24,67,.35); }
+html[data-ui="y2k"] .msg:not(.me) .bubble { color: var(--fg); }
+html[data-ui="y2k"] .story-ring.green, html[data-ui="y2k"] .story-ring.purple { background: conic-gradient(#ff4fc4, #a78bfa, #60a5fa, #34d399, #fde047, #ff4fc4); }
+html[data-ui="y2k"] .btn.primary { background: linear-gradient(180deg, #ff9be6, #ff2fb3 55%, #c026d3); border: 1.5px solid #fff; box-shadow: inset 0 2px 0 rgba(255,255,255,.5), 0 3px 10px rgba(255,47,179,.3); }
+html[data-ui="y2k"] .field { background: rgba(255,255,255,.6); border: 1.5px solid #fff; }
+@media (prefers-color-scheme: dark) { html[data-ui="y2k"] .field { background: rgba(255,255,255,.08); border-color: rgba(255,255,255,.2); } }
+html[data-ui="y2k"] .tab.active { color: var(--accent); }
+
+/* =====================================================================
+   도트: 픽셀 글꼴 · 각진 모서리 · 딱딱한 그림자 (레트로 게임)
+   ===================================================================== */
+html[data-ui="dot"] {
+  --bg: #f4efe1; --bg2: #e9e2cc; --bg3: #ddd3b6; --fg: #1b1b1b; --fg2: #6b6350; --line: #1b1b1b;
+  --accent: #2f5bff; --accent-fg: #fff;
+  --bubble-me: #2f5bff; --bubble-other: #ffffff; --dot-sh: #1b1b1b;
+}
+@media (prefers-color-scheme: dark) {
+  html[data-ui="dot"] {
+    --bg: #0e1220; --bg2: #171d33; --bg3: #232b4a; --fg: #e8f0ff; --fg2: #8fa0c8; --line: #e8f0ff;
+    --accent: #39d353; --accent-fg: #0e1220;
+    --bubble-me: #2ea043; --bubble-other: #1d2440; --dot-sh: #39d353;
+  }
+}
+html[data-ui="dot"] body { font-family: 'Galmuri11', 'Galmuri9', ui-monospace, monospace; font-size: 14px; letter-spacing: -.2px; }
+html[data-ui="dot"] input, html[data-ui="dot"] textarea, html[data-ui="dot"] button { font-family: inherit; }
+html[data-ui="dot"] .header { border-bottom: 2px solid var(--line); }
+html[data-ui="dot"] .header .title.big .shimmer { background: none; color: var(--fg); animation: none; -webkit-text-fill-color: currentColor; }
+html[data-ui="dot"] .header .title.big::before { content: '▶ '; color: var(--accent); font-size: 14px; vertical-align: 3px; }
+html[data-ui="dot"] .bubble, html[data-ui="dot"] .bubble.img, html[data-ui="dot"] .bubble.img img, html[data-ui="dot"] .composer-inner,
+html[data-ui="dot"] .field, html[data-ui="dot"] .btn, html[data-ui="dot"] .sheet, html[data-ui="dot"] .utp-card, html[data-ui="dot"] .seg, html[data-ui="dot"] .seg button,
+html[data-ui="dot"] .avatar, html[data-ui="dot"] .avatar img, html[data-ui="dot"] .story-ring, html[data-ui="dot"] .story-gap, html[data-ui="dot"] .tab, html[data-ui="dot"] .icon-btn,
+html[data-ui="dot"] .ctx-menu, html[data-ui="dot"] .react-bar, html[data-ui="dot"] .toast, html[data-ui="dot"] .tab-avatar { border-radius: 0 !important; }
+html[data-ui="dot"] .bubble:not(.img):not(.quick-msg):not(.emoji-only) { border: 2px solid var(--line); box-shadow: 3px 3px 0 var(--dot-sh); text-shadow: none !important; }
+html[data-ui="dot"] .msg:not(.me) .bubble { color: var(--fg); }
+html[data-ui="dot"] .composer-inner, html[data-ui="dot"] .field { border: 2px solid var(--line); box-shadow: 3px 3px 0 var(--dot-sh); }
+html[data-ui="dot"] .btn { border: 2px solid var(--line); box-shadow: 3px 3px 0 var(--dot-sh); }
+html[data-ui="dot"] .btn:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--dot-sh); }
+html[data-ui="dot"] .avatar img { image-rendering: pixelated; }
+html[data-ui="dot"] .story-ring.green, html[data-ui="dot"] .story-ring.purple { background: repeating-linear-gradient(90deg, var(--accent) 0 4px, var(--fg) 4px 8px); }
+html[data-ui="dot"] .tabs { border-top: 2px solid var(--line); }
+html[data-ui="dot"] .tab.active { background: var(--accent); color: var(--accent-fg); }
+html[data-ui="dot"] .sheet { border: 2px solid var(--line); }
+html[data-ui="dot"] .row .l1 { font-weight: 700; }
+html[data-ui="dot"] .time-sep::before, html[data-ui="dot"] .time-sep::after { content: ' ■ '; color: var(--accent); }
+
+/* =====================================================================
+   글래스: 오로라 배경 위에 투명한 유리 (리퀴드 글래스 효과 자동 켜짐)
+   ===================================================================== */
+html[data-ui="glass"] {
+  --bg: #f4f6fb; --bg2: rgba(255,255,255,.55); --fg: #0b1020; --fg2: #5b6478; --line: rgba(255,255,255,.7);
+  --accent: #6366f1; --accent-fg: #fff;
+  --bubble-me: linear-gradient(135deg, rgba(99,102,241,.92), rgba(236,72,153,.92));
+  --bubble-other: rgba(255,255,255,.62);
+  --aurora: radial-gradient(60% 45% at 15% 15%, #c7d2fe 0%, transparent 70%), radial-gradient(55% 45% at 90% 55%, #fbcfe8 0%, transparent 70%), radial-gradient(60% 40% at 25% 95%, #a7f3d0 0%, transparent 70%), #f4f6fb;
+}
+@media (prefers-color-scheme: dark) {
+  html[data-ui="glass"] {
+    --bg: #07070d; --bg2: rgba(255,255,255,.08); --fg: #f2f4ff; --fg2: #a3abc4; --line: rgba(255,255,255,.14);
+    --accent: #818cf8;
+    --bubble-other: rgba(255,255,255,.1);
+    --aurora: radial-gradient(60% 45% at 15% 15%, #3730a3 0%, transparent 70%), radial-gradient(55% 45% at 90% 55%, #9d174d 0%, transparent 70%), radial-gradient(60% 40% at 25% 95%, #0f766e 0%, transparent 70%), #07070d;
+  }
+}
+html[data-ui="glass"] #app, html[data-ui="glass"] #side { background: var(--aurora); }
+html[data-ui="glass"] #view .screen:not(.chat-themed), html[data-ui="glass"] #side .screen, html[data-ui="glass"] .composer { background: transparent; }
+html[data-ui="glass"] .msg:not(.me) .bubble { border: 1px solid rgba(255,255,255,.75); color: var(--fg); box-shadow: 0 2px 10px rgba(15,23,42,.06); }
+@media (prefers-color-scheme: dark) { html[data-ui="glass"] .msg:not(.me) .bubble { border-color: rgba(255,255,255,.16); } }
+html[data-ui="glass"] .row { margin: 4px 10px; border-radius: 18px; background: rgba(255,255,255,.4); border: 1px solid rgba(255,255,255,.6); }
+@media (prefers-color-scheme: dark) { html[data-ui="glass"] .row { background: rgba(255,255,255,.05); border-color: rgba(255,255,255,.1); } }
+html[data-ui="glass"] .field { background: rgba(255,255,255,.5); border: 1px solid rgba(255,255,255,.7); }
+@media (prefers-color-scheme: dark) { html[data-ui="glass"] .field { background: rgba(255,255,255,.07); border-color: rgba(255,255,255,.12); } }
+html[data-ui="glass"] .header .title.big .shimmer { background-image: linear-gradient(100deg, var(--fg) 0%, var(--fg) 38%, #6366f1 45%, #ec4899 50%, #6366f1 55%, var(--fg) 62%, var(--fg) 100%); background-size: 300% 100%; -webkit-background-clip: text; background-clip: text; }
+html[data-ui="glass"] .story-ring.green, html[data-ui="glass"] .story-ring.purple { background: linear-gradient(45deg, #6366f1, #ec4899, #f59e0b); }
+html[data-ui="glass"] .btn.primary { background: linear-gradient(135deg, #6366f1, #ec4899); }
+
+/* =====================================================================
+   범프: 크림색 바탕 · 굵은 테두리 · 통통한 그림자 · 동글동글 글꼴
+   ===================================================================== */
+html[data-ui="bump"] {
+  --bg: #fff8e7; --bg2: #fff0c9; --bg3: #ffe49a; --fg: #1a1a1a; --fg2: #6b6350; --line: #1a1a1a;
+  --accent: #4361ff; --accent-fg: #fff;
+  --bubble-me: #4361ff; --bubble-other: #ffffff; --bump-sh: #1a1a1a; --bump-pop: #ffd23f;
+}
+@media (prefers-color-scheme: dark) {
+  html[data-ui="bump"] {
+    --bg: #16161d; --bg2: #23232e; --bg3: #2f2f3d; --fg: #fdfbf3; --fg2: #a9a6b8; --line: #fdfbf3;
+    --accent: #6b7dff; --bubble-me: #5468ff; --bubble-other: #2a2a37; --bump-sh: #000; --bump-pop: #ffd23f;
+  }
+}
+html[data-ui="bump"] body { font-family: 'Jua', -apple-system, "Apple SD Gothic Neo", sans-serif; }
+html[data-ui="bump"] input, html[data-ui="bump"] textarea, html[data-ui="bump"] button { font-family: inherit; }
+html[data-ui="bump"] .header { border-bottom: 2px solid var(--line); }
+html[data-ui="bump"] .header .title.big .shimmer { background: none; -webkit-text-fill-color: currentColor; animation: none; }
+html[data-ui="bump"] .header .title.big span { display: inline-block; background: var(--bump-pop); color: #1a1a1a; padding: 2px 12px 0; border: 2px solid #1a1a1a; border-radius: 14px; box-shadow: 0 3px 0 #1a1a1a; transform: rotate(-2deg); font-size: 22px; }
+html[data-ui="bump"] .bubble:not(.img):not(.quick-msg):not(.emoji-only) { border: 2px solid var(--line); box-shadow: 0 3px 0 var(--bump-sh); border-radius: 22px; text-shadow: none !important; font-size: 16px; }
+html[data-ui="bump"] .msg:not(.me) .bubble { color: var(--fg); }
+html[data-ui="bump"] .row { margin: 6px 12px; padding: 10px 12px; border-radius: 22px; background: var(--bg2); border: 2px solid var(--line); box-shadow: 0 3px 0 var(--bump-sh); }
+html[data-ui="bump"] .row:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--bump-sh); }
+html[data-ui="bump"] .row .l1 { font-size: 16px; }
+html[data-ui="bump"] .field, html[data-ui="bump"] .composer-inner { border: 2px solid var(--line); border-radius: 20px; box-shadow: 0 3px 0 var(--bump-sh); background: var(--bg2); }
+html[data-ui="bump"] .btn { border: 2px solid var(--line); border-radius: 999px; box-shadow: 0 3px 0 var(--bump-sh); }
+html[data-ui="bump"] .btn:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--bump-sh); }
+html[data-ui="bump"] .btn.primary { background: var(--bump-pop); color: #1a1a1a; }
+html[data-ui="bump"] .story-ring.green, html[data-ui="bump"] .story-ring.purple { background: var(--bump-pop); padding: 3px; box-shadow: 0 0 0 2px var(--line); }
+html[data-ui="bump"] .tabs { border-top: 2px solid var(--line); }
+html[data-ui="bump"] .tab.active { color: var(--accent); }
+html[data-ui="bump"] .tab.active svg { transform: scale(1.12); }
+html[data-ui="bump"] .sheet { border: 2px solid var(--line); border-bottom: 0; }
+html[data-ui="bump"] .avatar { box-shadow: 0 0 0 2px var(--line); }
+/* 고침: 카드형 줄이 오른쪽으로 넘치지 않게, 범프 아이디 스티커 */
+html[data-ui="glass"] .row, html[data-ui="bump"] .row { width: auto !important; }
+html[data-ui="bump"] .header .title.big span.shimmer { background: var(--bump-pop) !important; color: #1a1a1a !important; -webkit-text-fill-color: #1a1a1a; -webkit-background-clip: border-box; background-clip: border-box; }
+
+/* 채팅방 위쪽 바: 흐림 없이 50% 투명만 (아이폰에서 이름·사진이 같이 흐려지는 문제) */
+.liquid-glass #view .chat-screen .header::before, .liquid-glass .chat-screen .pin-bar::before { -webkit-backdrop-filter: none; backdrop-filter: none; }
+
+/* 다시 칠하기(흐릿함 풀기): 유리 효과가 있는 바들의 그림을 새로 그리게 함 */
+html.repaint .header, html.repaint .header *, html.repaint .tabs, html.repaint .tabs *,
+html.repaint .composer-inner, html.repaint .composer-inner *, html.repaint .pin-bar, html.repaint .pin-bar * { outline: 1px solid rgba(0,0,0,.004); }
