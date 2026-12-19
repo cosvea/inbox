@@ -59,14 +59,11 @@ function fitViewport() {
   //  (아이폰·삼성 둘 다 되게 '평소 높이'와 비교 / 키보드가 내려가면 바로 풀림)
   const ae = document.activeElement;
   const typing = !!ae && (ae.tagName === 'TEXTAREA' || (ae.tagName === 'INPUT' && !/^(checkbox|radio|file|button|range)$/.test(ae.type)));
-  if (IOS_APP && !typing) {
-    const land = Math.abs(window.orientation || 0) === 90 || (screen.orientation?.type || '').startsWith('landscape');
-    const full = land ? Math.min(screen.width, screen.height) : Math.max(screen.width, screen.height);
-    const gap = full - height;
-    iosGap = gap > 0 && gap < 80 ? gap : 0; // 상태 표시줄 정도의 차이만 (이상한 값은 무시)
-  }
-  // 키보드가 올라와 있을 땐 보충하지 않음 (보충하면 입력창이 아이폰의 ∧ ∨ ✓ 줄 밑으로 들어감)
-  document.documentElement.style.setProperty('--app-h', `${Math.round(height + (IOS_APP && !typing ? iosGap : 0))}px`);
+  // 아이폰이 알려 주는 높이를 그대로 써요. (화면 크기로 억지로 늘리면, 전체화면이 아닌 설치에서는
+  //  상태 표시줄 높이만큼 화면 밖으로 밀려나요 — 친구 아이폰 16에서 확인)
+  //  글 안 쓸 때는 여러 값 중 가장 큰 값(앱 열 때 잠깐 짧게 알려 주는 경우 대비)
+  const useH = typing ? height : Math.max(height, window.innerHeight || 0, document.documentElement.clientHeight || 0);
+  document.documentElement.style.setProperty('--app-h', `${Math.round(useH)}px`);
   // 앱을 감싸는 페이지(html·body)도 같은 높이로 (안 그러면 짧은 높이에서 아래가 잘림)
   document.documentElement.classList.toggle('ios-app', IOS_APP);
   if (!typing || height > kbBaseH) kbBaseH = Math.max(height, typing ? kbBaseH : 0);
@@ -341,10 +338,11 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = 'v131';
+const APP_VERSION = 'v132';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
-const FS_KEY = 'fsMode';
+const FS_KEY = 'fsMode2'; // (예전 테스트에서 눌러 둔 방법은 무시)
+try { localStorage.removeItem('fsMode'); } catch { /* 무시 */ }
 try { const m = localStorage.getItem(FS_KEY); if (m) document.documentElement.dataset.fs = m; } catch { /* 무시 */ }
 let verTaps = [];
 function versionTap() {
