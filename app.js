@@ -340,7 +340,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = 'v141';
+const APP_VERSION = 'v143';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -994,6 +994,11 @@ function renderAuth(mode = 'login', opts = {}) {
   const p2In = h('input', { class: 'field', type: 'password', placeholder: '비밀번호 확인', autocomplete: 'new-password' });
   const nIn = h('input', { class: 'field', placeholder: '이름 (선택)', maxlength: '30' });
   const btn = h('button', { class: 'btn primary block', type: 'submit' }, mode === 'login' ? '로그인' : '가입하기');
+  const agreeIn = h('input', { type: 'checkbox', class: 'agree-cb' });
+  const agree = h('label', { class: 'agree-row' }, agreeIn,
+    h('span', {}, '만 14세 이상이며, ',
+      h('a', { href: 'terms.html', target: '_blank', rel: 'noopener' }, '이용약관'), '과 ',
+      h('a', { href: 'privacy.html', target: '_blank', rel: 'noopener' }, '개인정보처리방침'), '(국외 이전 포함)에 동의해요'));
 
   uIn.addEventListener('input', () => { uIn.value = uIn.value.toLowerCase().replace(/\s/g, ''); });
 
@@ -1034,6 +1039,7 @@ function renderAuth(mode = 'login', opts = {}) {
           const email = eIn.value.trim().toLowerCase();
           if (!EMAIL_RE.test(email)) throw new Error('이메일 주소를 정확히 입력해 주세요.');
           if (pw !== p2In.value) throw new Error('비밀번호가 서로 달라요.');
+          if (!agreeIn.checked) throw new Error('만 14세 이상인지와 약관 동의를 확인해 주세요.');
           await signUp(id, pw, nIn.value.trim(), email);
         }
       } catch (e2) {
@@ -1050,6 +1056,7 @@ function renderAuth(mode = 'login', opts = {}) {
     pIn,
     mode === 'signup' ? p2In : null,
     mode === 'signup' ? h('div', { class: 'hint' }, '가입 후 이메일로 온 인증 링크를 눌러야 앱을 쓸 수 있어요. 인증한 이메일로 비밀번호도 찾을 수 있어요.') : null,
+    mode === 'signup' ? agree : null,
     btn,
     err,
     mode === 'login' ? h('button', { type: 'button', class: 'forgot-link', onclick: () => renderForgot(uIn.value.includes('@') ? uIn.value : '') }, '비밀번호를 잊으셨나요?') : null,
@@ -3194,6 +3201,7 @@ function viewChat(cid) {
       hide: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0112 6c5 0 9 6 9 6a16 16 0 01-3 3.6M6.4 6.5C4 8.1 3 12 3 12s4 6 9 6c1.6 0 3-.4 4.3-1.1"/></svg>',
       edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>',
       save: SAVE_IC,
+      report: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4h11l-1.5 4L16 12H5"/></svg>',
       unsend: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/></svg>',
     };
     const item = (label, iconKey, cls, fn) => h('button', { class: 'ctx-item ' + cls, onclick: async () => { close(); await fn(); } },
@@ -3208,6 +3216,13 @@ function viewChat(cid) {
     if (m.image) items.push(item('저장', 'save', '', () => saveMedia(m.image, 'photo', m.createdAt)));
     if (m.audio) items.push(item('저장', 'save', '', () => saveMedia(m.audio, 'voice', m.createdAt)));
     if (mine && canEditMessage(m)) items.push(item('수정', 'edit', '', () => startEdit(m)));
+    if (!mine && m.senderId && m.senderId !== me.uid && !m.system) {
+      items.push(item('신고', 'report', 'danger', async () => {
+        const u = await getUser(m.senderId).catch(() => null);
+        openReportSheet({ kind: 'message', target: m.senderId, targetName: u?.username || '', convId: cid, msgId: m.id,
+          excerpt: m.text || (m.image ? '[사진]' : m.audio ? '[음성]' : '') });
+      }));
+    }
     if (mine) {
       items.push(item('나에게서만 삭제', 'hide', '', () => hideMessageForMe(m)));
       items.push(item('모두에게서 삭제', 'unsend', 'danger', () => unsendMessage(m)));
@@ -4345,6 +4360,9 @@ function viewEdit() {
       h('div', { style: 'margin-top:28px' },
         h('button', { class: 'btn block danger', onclick: async () => { if (confirm('로그아웃할까요?')) { await disablePush().catch(() => {}); await logoutCurrent(); } } }, '로그아웃'),
         h('button', { class: 'delete-link', onclick: () => go('#/delete-account') }, '계정 탈퇴'),
+        h('div', { class: 'legal-links' },
+          h('a', { href: 'terms.html', target: '_blank', rel: 'noopener' }, '이용약관'), ' · ',
+          h('a', { href: 'privacy.html', target: '_blank', rel: 'noopener' }, '개인정보처리방침')),
         h('div', { class: 'app-version', onclick: versionTap }, `앱 버전 ${APP_VERSION}`, fullscreenStatus())),
     )),
   ));
@@ -5038,6 +5056,18 @@ async function deleteAccount(password, onProgress = () => {}) {
   ]);
   await runInBatches([...mine.docs, ...theirs.docs].map((d) => (b) => b.delete(d.ref)));
 
+  // 3-5) 내가 보낸 메시지 삭제 (1:1·그룹 모두, 탈퇴 안내 메시지는 남김)
+  onProgress('보낸 메시지 지우는 중...');
+  for (const c of convs.filter((c2) => (c2.members || []).includes(uid))) {
+    try {
+      const ref = doc(db, 'conversations', c.id);
+      const sent = await getDocs(query(collection(ref, 'messages'), where('senderId', '==', uid)));
+      await runInBatches(sent.docs.filter((d) => !d.data().system).map((d) => (b) => b.delete(d.ref)));
+      if (!c.isGroup && c.lastMessage?.senderId === uid && !c.lastMessage?.system) {
+        await updateDoc(ref, { lastMessage: { text: '메시지를 삭제했어요', image: false, senderId: uid, at: serverTimestamp(), system: true } }).catch(() => {});
+      }
+    } catch (e) { console.warn('보낸 메시지 정리', c.id, e); }
+  }
   // 3) 그룹 채팅방: "탈퇴했어요" 남기고 나가기 / 받은 메시지 요청은 삭제
   onProgress('채팅방 정리 중...');
   const groups = convs.filter((c) => c.isGroup && c.members.includes(uid));
@@ -5063,6 +5093,17 @@ async function deleteAccount(password, onProgress = () => {}) {
     const wp = await getDocs(collection(db, 'walls', uid, 'posts'));
     await runInBatches(wp.docs.map((d) => (b) => b.delete(d.ref)));
   } catch (e) { console.warn('담벼락 정리', e); }
+
+  // 3-6) 스토리 보관함·하이라이트 삭제
+  onProgress('보관함 지우는 중...');
+  try {
+    const hls = await getDocs(collection(db, 'highlights', uid, 'list'));
+    for (const hd of hls.docs) await deleteHighlight(hd.id).catch(() => {});
+  } catch (e) { console.warn('하이라이트 정리', e); }
+  try {
+    const arch = await getDocs(collection(db, 'storyArchive', uid, 'items'));
+    await runInBatches(arch.docs.flatMap((d) => [(b) => b.delete(doc(d.ref, 'media', 'main')), (b) => b.delete(d.ref)]));
+  } catch (e) { console.warn('보관함 정리', e); }
 
   // 4) 이 기기 알림 끄기 + 아이디 로그인 정보 지우기
   await disablePush().catch(() => {});
@@ -5980,7 +6021,7 @@ function openStoryViewer(groups, startGroup = 0, opts = {}) {
   function renderBottom(g, st, u) {
     if (st.hl) {
       // 하이라이트: 내 것이면 빼기 버튼, 남의 것이면 아무것도 없음
-      if (g.uid !== me.uid) { bottom.replaceChildren(); return; }
+      if (g.uid !== me.uid) { bottom.replaceChildren(h('div', { style: 'flex:1' }), h('button', { class: 'sv-more', 'aria-label': '신고', onclick: () => { paused = true; openReportSheet({ kind: 'story', target: g.uid, targetName: u?.username || '', storyId: st.id, excerpt: st.caption || '', onClose: () => { paused = false; lastTick = performance.now(); } }); } }, '⋯')); return; }
       bottom.replaceChildren(h('button', { class: 'sv-delete', onclick: async () => {
         paused = true;
         if (!confirm('이 스토리를 하이라이트에서 뺄까요?')) { paused = false; lastTick = performance.now(); return; }
@@ -6039,7 +6080,7 @@ function openStoryViewer(groups, startGroup = 0, opts = {}) {
     };
     send.addEventListener('click', doSend);
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); doSend(); } });
-    bottom.replaceChildren(input, send);
+    bottom.replaceChildren(input, send, h('button', { class: 'sv-more', 'aria-label': '신고', onclick: () => { paused = true; openReportSheet({ kind: 'story', target: g.uid, targetName: u?.username || '', storyId: st.id, excerpt: st.caption || '', onClose: () => { paused = false; lastTick = performance.now(); } }); } }, '⋯'));
   }
 
   async function openViewersSheet(st) {
@@ -7483,6 +7524,60 @@ async function unblockUser(uid) {
   } catch (e) { console.error(e); toast(authErrorText(e)); }
 }
 
+// ---------------------------------------------------------------------
+//  신고: 계정·메시지·스토리를 신고하면 reports 컬렉션에 남아요 (운영자만 Firebase 콘솔에서 확인)
+// ---------------------------------------------------------------------
+const REPORT_REASONS = ['스팸 또는 광고', '괴롭힘 또는 따돌림', '혐오 발언', '성적인 내용', '폭력 또는 위협', '자해 또는 자살 관련', '사칭 (다른 사람인 척)', '불법 행위', '기타'];
+function openReportSheet({ kind, target, targetName = '', convId = '', msgId = '', storyId = '', excerpt = '', onClose = null }) {
+  const back = h('div', { class: 'sheet-back fixed report-back' });
+  const close = () => { back.remove(); onClose?.(); };
+  back.addEventListener('click', (e) => { if (e.target === back) close(); });
+  const what = kind === 'message' ? '메시지' : kind === 'story' ? '스토리' : '계정';
+  const sheet = h('div', { class: 'sheet report-sheet' });
+  const step1 = () => sheet.replaceChildren(
+    h('div', { class: 'report-title' }, `${what} 신고`),
+    h('div', { class: 'report-sub' }, '신고한 사실은 상대에게 알려지지 않아요. 어떤 문제인가요?'),
+    h('div', { class: 'report-list' }, ...REPORT_REASONS.map((r) => h('button', { class: 'report-reason', onclick: () => step2(r) }, h('span', {}, r), h('span', { class: 'report-arrow' }, '›')))),
+    h('button', { class: 'menu-item cancel', onclick: close }, '취소'));
+  const step2 = (reason) => {
+    const detail = h('textarea', { class: 'field report-detail', rows: '3', maxlength: '500', placeholder: '자세한 내용 (선택)' });
+    const send = h('button', { class: 'btn primary block' }, '신고하기');
+    send.addEventListener('click', async () => {
+      send.disabled = true; send.textContent = '보내는 중...';
+      try {
+        const data = { reporter: me.uid, target, kind, reason, createdAt: serverTimestamp() };
+        const d = detail.value.trim(); if (d) data.detail = d.slice(0, 500);
+        if (convId) data.convId = convId;
+        if (msgId) data.msgId = msgId;
+        if (storyId) data.storyId = storyId;
+        if (excerpt) data.excerpt = String(excerpt).slice(0, 1000);
+        await addDoc(collection(db, 'reports'), data);
+        step3();
+      } catch (e) { console.error(e); toast(authErrorText(e)); send.disabled = false; send.textContent = '신고하기'; }
+    });
+    sheet.replaceChildren(
+      h('div', { class: 'report-title' }, reason),
+      h('div', { class: 'report-sub' }, '운영자가 확인한 뒤 규칙을 어긴 경우 콘텐츠를 지우거나 계정 사용을 막아요.'),
+      detail, send,
+      h('button', { class: 'menu-item cancel', onclick: step1 }, '뒤로'));
+  };
+  const step3 = () => {
+    const blocked = myBlocks.has(target);
+    sheet.replaceChildren(
+      h('div', { class: 'report-done-ic' }, '✓'),
+      h('div', { class: 'report-title' }, '신고해 주셔서 고마워요'),
+      h('div', { class: 'report-sub' }, '확인 후 조치할게요. 급하게 위험한 상황이라면 112나 119에 바로 연락하세요.'),
+      !blocked && target !== me.uid ? h('button', { class: 'btn block danger', onclick: async () => {
+        try { await blockUser(target); toast('차단했어요'); } catch (e) { toast(authErrorText(e)); }
+        close();
+      } }, `${targetName || '이 계정'} 차단하기`) : null,
+      h('button', { class: 'menu-item cancel', onclick: close }, '닫기'));
+  };
+  step1();
+  back.append(sheet);
+  document.body.append(back);
+}
+
 function openProfileMenu(user, onChange) {
   const blocked = myBlocks.has(user.uid);
   const back = h('div', { class: 'sheet-back fixed' });
@@ -7497,6 +7592,7 @@ function openProfileMenu(user, onChange) {
         if (!confirm(`${user.username}님을 차단할까요?\n\n· 서로 팔로우가 끊어져요\n· 상대는 나에게 메시지·전화·팔로우·질문을 할 수 없어요\n· 상대는 내 프로필 내용을 볼 수 없어요\n· 차단한 사실은 상대에게 알림으로 가지 않아요`)) return;
         try { await blockUser(user.uid); toast('차단했어요'); onChange(); } catch (e) { console.error(e); toast(authErrorText(e)); }
       } }, '차단'),
+    h('button', { class: 'menu-item danger', onclick: () => { close(); openReportSheet({ kind: 'user', target: user.uid, targetName: user.username, onClose: onChange }); } }, '신고'),
     h('button', { class: 'menu-item cancel', onclick: close }, '취소')));
   document.body.append(back);
 }

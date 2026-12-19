@@ -1,6 +1,6 @@
 // 서비스 워커: 앱 화면 파일을 저장해 두어 빨리 열리게 하고, "홈 화면에 추가"를 가능하게 해요.
 // 파일을 고쳐서 다시 올릴 때는 아래 버전 숫자를 올려 주세요. (예: v2 → v3)
-const CACHE = 'dm-shell-v141';
+const CACHE = 'dm-shell-v143';
 const SHELL = [
   './',
   './index.html',
@@ -32,10 +32,14 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
   // 브라우저에 잠깐 저장된 옛 파일(GitHub Pages는 최대 10분)을 쓰지 않고, 항상 서버에 새 버전이 있는지 확인
   let fresh = req;
-  try { fresh = req.mode === 'navigate' ? new Request(req.url, { cache: 'no-cache', credentials: 'same-origin' }) : new Request(req, { cache: 'no-cache' }); } catch { /* 그대로 */ }
+  // 페이지 이동은 redirect: 'manual' — 사이트 주소가 바뀌어 서버가 새 주소로 넘기면(301), 브라우저가 그대로 따라가게
+  // (따라간 결과를 서비스 워커가 대신 돌려주면 크롬이 ERR_FAILED로 막아요)
+  try { fresh = req.mode === 'navigate' ? new Request(req.url, { cache: 'no-cache', credentials: 'same-origin', redirect: 'manual' }) : new Request(req, { cache: 'no-cache' }); } catch { /* 그대로 */ }
   e.respondWith(
     fetch(fresh)
       .then((res) => {
+        if (res.type === 'opaqueredirect') return res;               // 새 주소로 넘기기 → 브라우저가 처리
+        if (res.redirected) return Response.redirect(res.url, 302);  // 혹시 따라간 결과면 다시 넘기기로
         if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
         return res;
       })
