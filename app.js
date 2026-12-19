@@ -66,6 +66,8 @@ function fitViewport() {
     iosGap = gap > 0 && gap < 80 ? gap : 0; // 상태 표시줄 정도의 차이만 (이상한 값은 무시)
   }
   document.documentElement.style.setProperty('--app-h', `${Math.round(height + (IOS_APP ? iosGap : 0))}px`);
+  // 앱을 감싸는 페이지(html·body)도 같은 높이로 (안 그러면 짧은 높이에서 아래가 잘림)
+  document.documentElement.classList.toggle('ios-app', IOS_APP);
   if (!typing || height > kbBaseH) kbBaseH = Math.max(height, typing ? kbBaseH : 0);
   const kb = typing && (kbBaseH - height > 120 || window.innerHeight - height > 120);
   document.documentElement.classList.toggle('kb-open', kb);
@@ -262,7 +264,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = 'v123';
+const APP_VERSION = 'v125';
 // 아이폰 홈 화면 앱이 상태 표시줄(시계·배터리 줄) 뒤까지 꽉 차 있는지: 꽉 차면 위쪽 안전 영역이 생김
 function fullscreenStatus() {
   const standalone = window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;

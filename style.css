@@ -1466,3 +1466,28 @@ html.split .sheet { max-width: 520px; }
 .app-version { text-align: center; color: var(--fg2); font-size: 12px; margin: 18px 0 6px; }
 .fs-status { margin-top: 4px; color: #e11d48; }
 .fs-status.on { color: var(--accent, #16a34a); }
+
+/* 아이폰 홈 화면 앱: iOS가 알려 주는 짧은 높이 대신 실제 화면 전체 높이로 페이지를 늘림 */
+html.ios-app, html.ios-app body { bottom: auto; height: var(--app-h, 100%); min-height: var(--app-h, 100%); }
+html.ios-app body { overflow: hidden; }
+
+/* =====================================================================
+   리퀴드 글래스 글자 흐림 고치기 (아이폰)
+   유리 흐림(backdrop-filter)을 바 자체에 걸면 iOS가 바 안의 글자·아이콘까지 뿌옇게 그리는 경우가 있어요.
+   → 흐림은 바 '뒤'의 별도 층(::before)에만 걸고, 글자·아이콘은 그 위에 선명하게.
+   ===================================================================== */
+.liquid-glass #view .header { --lg-bg: var(--glass-tint-strong); position: relative; }
+.liquid-glass #view .chat-screen .header, .liquid-glass .chat-screen .pin-bar { --lg-bg: color-mix(in srgb, var(--bg) 50%, transparent); }
+.liquid-glass .chat-screen .composer-inner { --lg-bg: var(--glass-tint); position: relative; }
+.liquid-glass.kb-open .chat-screen .composer-inner { --lg-bg: var(--bg); }
+.liquid-glass .tabs { --lg-bg: var(--glass-tint); }
+.liquid-glass #view .header, .liquid-glass .chat-screen .pin-bar, .liquid-glass .chat-screen .composer-inner, .liquid-glass .tabs {
+  background: transparent !important;
+  -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+  isolation: isolate;
+}
+.liquid-glass #view .header::before, .liquid-glass .chat-screen .pin-bar::before, .liquid-glass .chat-screen .composer-inner::before, .liquid-glass .tabs::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  border-radius: inherit; background: var(--lg-bg);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+}
