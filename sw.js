@@ -1,6 +1,6 @@
 // 서비스 워커: 앱 화면 파일을 저장해 두어 빨리 열리게 하고, "홈 화면에 추가"를 가능하게 해요.
 // 파일을 고쳐서 다시 올릴 때는 아래 버전 숫자를 올려 주세요. (예: v2 → v3)
-const CACHE = 'dm-shell-v120';
+const CACHE = 'dm-shell-v122';
 const SHELL = [
   './',
   './index.html',
@@ -29,8 +29,11 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
+  // 브라우저에 잠깐 저장된 옛 파일(GitHub Pages는 최대 10분)을 쓰지 않고, 항상 서버에 새 버전이 있는지 확인
+  let fresh = req;
+  try { fresh = req.mode === 'navigate' ? new Request(req.url, { cache: 'no-cache', credentials: 'same-origin' }) : new Request(req, { cache: 'no-cache' }); } catch { /* 그대로 */ }
   e.respondWith(
-    fetch(req)
+    fetch(fresh)
       .then((res) => {
         if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
         return res;

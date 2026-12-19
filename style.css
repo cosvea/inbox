@@ -1461,3 +1461,8 @@ html.split.liquid-glass #view.tab-view .scroll { padding-bottom: calc(24px + var
 .se-sub { color: var(--fg2); font-size: 14px; margin-bottom: 8px; }
 /* 오른쪽 칸 안의 창들이 화면 전체로 퍼지지 않게 너비 조절 */
 html.split .sheet { max-width: 520px; }
+
+/* 설정 맨 아래 앱 버전 */
+.app-version { text-align: center; color: var(--fg2); font-size: 12px; margin: 18px 0 6px; }
+.fs-status { margin-top: 4px; color: #e11d48; }
+.fs-status.on { color: var(--accent, #16a34a); }

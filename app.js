@@ -248,6 +248,43 @@ function toFrame(r) {
   return { left: r.left - f.left, top: r.top - f.top, width: r.width, height: r.height, right: r.right - f.left, bottom: r.bottom - f.top };
 }
 
+// ---------------------------------------------------------------------
+//  앱 버전 & 새 버전 바로 적용
+//  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
+// ---------------------------------------------------------------------
+const APP_VERSION = 'v122';
+// 아이폰 홈 화면 앱이 상태 표시줄(시계·배터리 줄) 뒤까지 꽉 차 있는지: 꽉 차면 위쪽 안전 영역이 생김
+function fullscreenStatus() {
+  const standalone = window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+  if (!/iP(hone|od)/.test(navigator.userAgent) || !standalone) return null;
+  const on = safeInset('top') > 0;
+  return h('div', { class: 'fs-status' + (on ? ' on' : '') }, on ? '전체화면 켜짐' : '전체화면 꺼짐 · 홈 화면 아이콘을 지우고 다시 추가해 주세요');
+}
+let swHadController = !!navigator.serviceWorker?.controller;
+let pendingReload = false;
+const busyTyping = () => { const a = document.activeElement; return !!a && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT') && !!a.value; };
+function reloadForUpdate() {
+  if (document.hidden || !busyTyping()) { location.reload(); return; }
+  pendingReload = true; // 글 쓰는 중이면 다음에 앱으로 돌아올 때
+}
+if ('serviceWorker' in navigator) {
+  // 새 서비스 워커가 자리 잡으면(= 새 버전이 올라옴) 화면을 한 번 새로 불러와 바로 적용
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!swHadController) { swHadController = true; return; } // 처음 설치될 때는 그냥 둠
+    reloadForUpdate();
+  });
+  // 앱을 다시 볼 때마다(아이폰 홈 화면 앱은 껐다 켜도 이전 화면이 남아 있는 경우가 많아서) 새 버전 확인
+  const checkUpdate = async () => {
+    try { const reg = await navigator.serviceWorker.getRegistration(); await reg?.update(); } catch { /* 무시 */ }
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    if (pendingReload) { location.reload(); return; }
+    checkUpdate();
+  });
+  window.addEventListener('load', () => setTimeout(checkUpdate, 3000));
+}
+
 // 화면 위·아래 안전 영역(다이나믹 아일랜드·홈 막대) 높이(px)
 const safeProbe = {};
 function safeInset(side) {
@@ -3907,7 +3944,8 @@ function viewEdit() {
         h('span', { style: 'color:var(--fg2);font-size:20px' }, '›')),
       h('div', { style: 'margin-top:28px' },
         h('button', { class: 'btn block danger', onclick: async () => { if (confirm('로그아웃할까요?')) { await disablePush().catch(() => {}); await logoutCurrent(); } } }, '로그아웃'),
-        h('button', { class: 'delete-link', onclick: () => go('#/delete-account') }, '계정 탈퇴')),
+        h('button', { class: 'delete-link', onclick: () => go('#/delete-account') }, '계정 탈퇴'),
+        h('div', { class: 'app-version' }, `앱 버전 ${APP_VERSION}`, fullscreenStatus())),
     )),
   ));
 }
