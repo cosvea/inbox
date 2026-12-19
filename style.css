@@ -1473,8 +1473,18 @@ html.split .sheet { max-width: 520px; }
 /* 아이폰 홈 화면 앱: 페이지를 화면에 '고정'하지 않음 (= 테스트의 방법 B).
    - 고정하면 iOS가 높이를 상태 표시줄만큼 짧게 알려 줘서 아래가 빔 (시헌 폰: 고정 812 / 안 고정 874)
    - 높이는 아이폰이 알려 주는 값 그대로 (화면 크기로 늘리면 전체화면 아닌 설치에서 넘침: 친구 폰 793) */
-html.ios-app, html.ios-app body { position: relative; inset: auto; height: var(--app-h, 100%); min-height: 0; overflow: hidden; }
-html.ios-app body { transform: translateZ(0); }
+/* ▶ 최종(v134): 아이폰이 알려 주는 숫자는 바로 전 배치에 따라 812↔874로 바뀌어서 믿을 수 없음
+   (시헌 폰 테스트: C 다음엔 A·B가 짧고, D 다음엔 A·B도 정상). 숫자 대신 CSS 단위로:
+   - 전체화면 설치(위 안전영역 > 0): 100lvh = 화면 전체
+   - 전체화면 아닌 설치(위 안전영역 0): 100dvh = 상태 표시줄 아래 보이는 곳
+   - 키보드가 올라와 있을 때만: 측정한 높이(--app-h)
+   페이지는 화면에 고정하지 않음(고정하면 iOS가 짧은 숫자를 줌) = 테스트의 방법 D 구조 */
+html.ios-app { position: static; inset: auto; height: 100dvh; min-height: 0; overflow: visible; }
+html.ios-app.fs-full { height: 100lvh; }
+html.ios-app body { position: absolute; top: 0; left: 0; right: 0; bottom: auto; height: 100dvh; min-height: 0; overflow: hidden; transform: translateZ(0); }
+html.ios-app.fs-full body { height: 100lvh; }
+html.ios-app #app { height: 100%; }
+html.ios-app.kb-open, html.ios-app.kb-open body { height: var(--app-h, 100dvh); }
 /* 화면 테스트용: 다른 방법들 (설정 맨 아래 버전을 5번 누르면 나오는 화면에서 바꿔 볼 수 있음) */
 html.ios-app[data-fs="b"] { position: relative; height: var(--app-h, 100%); min-height: 0; overflow: hidden; }
 html.ios-app[data-fs="b"] body { position: relative; }

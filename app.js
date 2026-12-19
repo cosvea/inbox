@@ -64,8 +64,9 @@ function fitViewport() {
   //  글 안 쓸 때는 여러 값 중 가장 큰 값(앱 열 때 잠깐 짧게 알려 주는 경우 대비)
   const useH = typing ? height : Math.max(height, window.innerHeight || 0, document.documentElement.clientHeight || 0);
   document.documentElement.style.setProperty('--app-h', `${Math.round(useH)}px`);
-  // 앱을 감싸는 페이지(html·body)도 같은 높이로 (안 그러면 짧은 높이에서 아래가 잘림)
+  // 아이폰 홈 화면 앱: 높이는 CSS 단위로 (전체화면 설치면 화면 전체, 아니면 보이는 곳)
   document.documentElement.classList.toggle('ios-app', IOS_APP);
+  if (IOS_APP) document.documentElement.classList.toggle('fs-full', safeInset('top') > 0);
   if (!typing || height > kbBaseH) kbBaseH = Math.max(height, typing ? kbBaseH : 0);
   const kb = typing && (kbBaseH - height > 120 || window.innerHeight - height > 120);
   document.documentElement.classList.toggle('kb-open', kb);
@@ -338,11 +339,11 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = 'v133';
+const APP_VERSION = 'v134';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
-const FS_KEY = 'fsMode2'; // (예전 테스트에서 눌러 둔 방법은 무시)
-try { localStorage.removeItem('fsMode'); } catch { /* 무시 */ }
+const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
+try { localStorage.removeItem('fsMode'); localStorage.removeItem('fsMode2'); } catch { /* 무시 */ }
 try { const m = localStorage.getItem(FS_KEY); if (m) document.documentElement.dataset.fs = m; } catch { /* 무시 */ }
 let verTaps = [];
 function versionTap() {
@@ -359,7 +360,7 @@ function openFsDiag() {
     const probe = (css) => { const d = document.createElement('div'); d.style.cssText = `position:absolute;visibility:hidden;top:0;${css}`; document.body.append(d); const v = Math.round(d.getBoundingClientRect().height); d.remove(); return v; };
     const r = (el) => { const b = el?.getBoundingClientRect(); return b ? `${Math.round(b.top)}~${Math.round(b.bottom)}` : '-'; };
     info.textContent = [
-      `방법 ${cur().toUpperCase()} · 홈화면앱 ${IOS_APP ? '예' : '아니오'} · ${navigator.userAgent.match(/OS [\d_]+/)?.[0] || ''}`,
+      `${cur() === 'a' ? '기본' : '방법 ' + cur().toUpperCase()} · 홈화면앱 ${IOS_APP ? '예' : '아니오'} · 전체화면 ${document.documentElement.classList.contains('fs-full') ? '예(100lvh)' : '아니오(100dvh)'} · ${navigator.userAgent.match(/OS [\d_]+/)?.[0] || ''}`,
       `화면 ${screen.width}×${screen.height} · 창 ${innerWidth}×${innerHeight} · 보이는 높이 ${vv ? Math.round(vv.height) : '-'}`,
       `100lvh ${probe('height:100lvh')} · 100svh ${probe('height:100svh')} · 100dvh ${probe('height:100dvh')} · 100vh ${probe('height:100vh')}`,
       `앱높이 ${getComputedStyle(document.documentElement).getPropertyValue('--app-h')} · 위안전 ${safeInset('top')} · 아래안전 ${safeInset('bottom')}`,
@@ -374,7 +375,7 @@ function openFsDiag() {
       btns.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === e.currentTarget));
       setTimeout(() => { fitViewport(); fill(); }, 50);
     },
-  }, `방법 ${m.toUpperCase()}`)),
+  }, m === 'a' ? '기본' : `방법 ${m.toUpperCase()}`)),
   h('button', { onclick: () => el.remove() }, '닫기'));
   const el = h('div', { class: 'fs-diag' },
     h('div', { class: 'fd-top' }, h('div', {}, '화면 테스트 · 방법을 하나씩 눌러 보고, 빨간 띠가 화면 맨 아래 끝까지 붙어 보이는 방법을 알려 주세요'), btns),
@@ -416,14 +417,15 @@ if ('serviceWorker' in navigator) {
 }
 
 // 화면 위·아래 안전 영역(다이나믹 아일랜드·홈 막대) 높이(px)
-const safeProbe = {};
+// (앱이 막 켜질 때 맨 처음에도 불려서, 바깥 변수 없이 함수 안에 보관)
 function safeInset(side) {
-  if (!safeProbe.el) {
-    safeProbe.el = document.createElement('div');
-    safeProbe.el.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)';
-    document.body.append(safeProbe.el);
+  const sp = (safeInset.p ||= {});
+  if (!sp.el) {
+    sp.el = document.createElement('div');
+    sp.el.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)';
+    (document.body || document.documentElement).append(sp.el);
   }
-  const cs = getComputedStyle(safeProbe.el);
+  const cs = getComputedStyle(sp.el);
   return parseFloat(side === 'top' ? cs.paddingTop : cs.paddingBottom) || 0;
 }
 // ---------------------------------------------------------------------
