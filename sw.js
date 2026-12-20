@@ -1,6 +1,6 @@
 // 서비스 워커: 앱 화면 파일을 저장해 두어 빨리 열리게 하고, "홈 화면에 추가"를 가능하게 해요.
 // 파일을 고쳐서 다시 올릴 때는 아래 버전 숫자를 올려 주세요. (예: v2 → v3)
-const CACHE = 'dm-shell-v144';
+const CACHE = 'dm-shell-v159';
 const SHELL = [
   './',
   './index.html',
@@ -55,12 +55,13 @@ self.addEventListener('push', (e) => {
   let data = {};
   try { data = e.data ? e.data.json() : {}; } catch { data = { body: e.data ? e.data.text() : '' }; }
   e.waitUntil((async () => {
-    // 지금 그 대화방을 실제로 보고 있을 때만 알림 생략.
+    // 앱을 화면에 켜 두고 있으면 휴대폰 알림을 띄우지 않아요 (앱 안 상단 알림으로 보여줘요).
     // (안드로이드는 화면을 꺼도 '보고 있음'으로 남는 경우가 있어서, 앱에 직접 물어보고
     //  대답이 없으면(=화면 꺼짐·백그라운드) 무조건 알림을 띄워요)
+    // 아이폰(사파리)은 받은 알림을 꼭 띄워야 해서 여기서 막지 않고, 알림 서버가 아예 안 보내요.
     const ua = self.navigator.userAgent || '';
     const mustShow = data.kind === 'test' || (/Safari/.test(ua) && !/Chrome|Chromium|CriOS|Android|Edg/.test(ua));
-    if (!mustShow && data.kind === 'message' && await isViewing(data.url)) return;
+    if (!mustShow && await appOnScreen()) return;
     await self.registration.showNotification(data.title || 'inbox', {
       body: data.body || '',
       tag: data.tag || undefined,
@@ -75,7 +76,8 @@ self.addEventListener('push', (e) => {
   })());
 });
 
-// 열려 있는 앱에게 "지금 이 화면 보고 있어?" 물어보기 (0.5초 안에 대답 없으면 아니라고 봄)
+// 열려 있는 앱에게 "지금 화면에 떠 있어?" 물어보기 (0.5초 안에 대답 없으면 아니라고 봄)
+async function appOnScreen() { return isViewing(null); }
 async function isViewing(url) {
   const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
   const answers = await Promise.all(wins.map((w) => new Promise((resolve) => {
@@ -84,7 +86,7 @@ async function isViewing(url) {
     ch.port1.onmessage = (ev) => {
       clearTimeout(t);
       const a = ev.data || {};
-      resolve(!!a.active && a.hash === url);
+      resolve(!!a.active && (url === null || a.hash === url));
     };
     try { w.postMessage({ type: 'ping' }, [ch.port2]); } catch { clearTimeout(t); resolve(false); }
   })));

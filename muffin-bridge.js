@@ -30,6 +30,25 @@
   const dim = document.createElement('div'); dim.id = 'muffin-dim';
   document.body.append(dim, panel);
 
+  // 지도가 보이는 동안에는 아이폰이 화면 맨 위(시계·배터리 줄)에 깔아 주는 색을 지도 하늘색으로 바꿔요.
+  // 안 그러면 앱 색(라이트=흰색, 다크=검정)이 위에 뿌옇게 번져 보여요. 지도를 닫으면 원래대로 돌려놔요.
+  const MAP_SKY = '#a3f6f9';
+  let saved = null;
+  function tint(on) {
+    const de = document.documentElement, metas = [...document.querySelectorAll('meta[name="theme-color"]')];
+    if (on && !saved) {
+      saved = { metas: metas.map((m) => [m, m.content]), html: de.style.backgroundColor, body: document.body.style.backgroundColor };
+      metas.forEach((m) => { m.content = MAP_SKY; });
+      de.style.backgroundColor = MAP_SKY; document.body.style.backgroundColor = MAP_SKY;
+    } else if (!on && saved) {
+      saved.metas.forEach(([m, c]) => { m.content = c; });
+      de.style.backgroundColor = saved.html; document.body.style.backgroundColor = saved.body;
+      saved = null;
+      window.__syncTopTint?.(); // 지도를 닫으면 지금 보이는 화면 색으로 다시 맞춤
+    }
+  }
+  new MutationObserver(() => tint(panel.classList.contains('on'))).observe(panel, { attributes: true, attributeFilter: ['class'] });
+
   let frame = null, open = false;
   function load() {
     if (frame) return;

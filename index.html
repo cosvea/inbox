@@ -25,6 +25,35 @@
   <link rel="icon" href="icons/icon-192.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <link rel="stylesheet" href="style.css" />
+  <script>
+    // 다크·라이트 모드: 'system'(기기 설정 따라감) · 'light' · 'dark'
+    // CSS의 다크 모드 규칙(@media prefers-color-scheme: dark)을 항상 켜기 / 항상 끄기 / 원래대로로 바꿔 끼워요.
+    // (스타일 파일을 다 읽은 뒤, 화면을 처음 그리기 전에 실행돼서 깜빡이지 않아요)
+    (function () {
+      var rules = null;
+      function collect(list) {
+        for (var i = 0; i < list.length; i++) {
+          var r = list[i];
+          if (r.media && r.cssRules && /prefers-color-scheme:\s*dark/.test(r.media.mediaText)) { r.__orig = r.media.mediaText; rules.push(r); }
+          if (r.cssRules) collect(r.cssRules);
+        }
+      }
+      function apply(p) {
+        if (p !== 'light' && p !== 'dark') p = 'system';
+        if (!rules) { rules = []; for (var i = 0; i < document.styleSheets.length; i++) { try { collect(document.styleSheets[i].cssRules); } catch (e) {} } }
+        rules.forEach(function (r) { r.media.mediaText = p === 'dark' ? 'all' : p === 'light' ? 'not all' : r.__orig; });
+        var de = document.documentElement;
+        de.style.colorScheme = p === 'system' ? '' : p;
+        de.dataset.scheme = p;
+        var dark = p === 'dark' || (p === 'system' && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
+        document.querySelectorAll('meta[name="theme-color"][media]').forEach(function (m) {
+          m.content = p === 'system' ? (/dark/.test(m.media) ? '#000000' : '#ffffff') : (dark ? '#000000' : '#ffffff');
+        });
+      }
+      window.__applyScheme = apply;
+      try { apply(localStorage.getItem('colorScheme') || 'system'); } catch (e) { apply('system'); }
+    })();
+  </script>
   <script>try{var u=localStorage.getItem('uiTheme');if(u)document.documentElement.dataset.ui=u;}catch(e){}</script>
 </head>
 <body>

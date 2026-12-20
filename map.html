@@ -463,12 +463,11 @@ html.lg .write:active{transform:translateX(-50%) scale(.95)}
 <style>
 /* inbox 안의 지도 */
 #pbtn,#prof,#noteA,#noteB,#a2hs,#ob{display:none!important}
-.mbtn{position:absolute;z-index:1001;top:max(14px,env(safe-area-inset-top));right:max(14px,env(safe-area-inset-right));width:52px;height:52px;border:2px solid #fff;border-radius:50%;
+.mbtn{position:absolute;z-index:1001;top:calc(max(14px,env(safe-area-inset-top)) + 64px);right:max(14px,env(safe-area-inset-right));width:52px;height:52px;border:2px solid #fff;border-radius:50%;
  background:linear-gradient(180deg,#fff,#e3e8f0 45%,#b9c3d3 55%,#eef2f8);box-shadow:0 0 0 2px #c9d2e0,0 8px 18px rgba(80,90,120,.28);display:grid;place-items:center;cursor:pointer;touch-action:manipulation}
 .mbtn:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
 html.lg .mbtn{-webkit-backdrop-filter:blur(16px) saturate(185%);backdrop-filter:blur(16px) saturate(185%);background:rgba(255,255,255,.22);border:1px solid rgba(255,255,255,.6)}
-.sbtn{top:calc(max(14px,env(safe-area-inset-top)) + 64px)!important}
-.sbar{top:calc(max(14px,env(safe-area-inset-top)) + 64px)!important}
+/* 맨 위: 검색 · 그 아래: 메시지로 돌아가기 · 그 아래: 나침반 */
 .cbtn{top:calc(max(14px,env(safe-area-inset-top)) + 128px)!important}
 .pop .who{display:flex;align-items:center;gap:8px;border:0;background:none;padding:0 0 6px;cursor:pointer;color:inherit;font:inherit;max-width:100%}
 .pop .who:disabled{cursor:default}
