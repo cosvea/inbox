@@ -248,6 +248,33 @@ html.lg .dnote{-webkit-backdrop-filter:blur(16px) saturate(185%);backdrop-filter
 .heart.on{background:#e6261f;color:#fff}
 .hcount{color:#e6261f;font-size:15px}
 .pop .del{border:0;background:none;color:var(--acc);padding:4px 0;cursor:pointer;font-size:13px}
+/* 친한 친구 (inbox 스토리처럼 보라색 ★) */
+.scope{display:flex;gap:6px;margin-top:10px}
+.scope button{flex:1;min-height:36px;border-radius:999px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);font:inherit;font-size:14px;font-weight:700;cursor:pointer}
+.scope button[aria-pressed=true]{background:#16a34a;border-color:#16a34a;color:#fff}
+.scope button.cf[aria-pressed=true]{background:linear-gradient(45deg,#6d28d9,#a855f7);border-color:#8b5cf6}
+.pin .cfdot{position:absolute;right:-7px;top:-6px;width:15px;height:15px;border-radius:50%;background:linear-gradient(45deg,#6d28d9,#a855f7);color:#fff;font-size:9px;font-style:normal;line-height:15px;text-align:center;border:1.5px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.3);pointer-events:none}
+.pin{position:relative}
+.pop .cftag{display:inline-block;margin:0 0 6px;font-size:11px;font-weight:700;color:#fff;padding:1px 8px;border-radius:9px;background:linear-gradient(45deg,#6d28d9,#a855f7)}
+/* 댓글 */
+.cmbtn{border:0;background:#eef2f7;color:#13161d;border-radius:999px;min-height:36px;padding:0 12px;font-size:14px;cursor:pointer}
+.cmbtn[aria-expanded=true]{background:#13161d;color:#fff}
+.pcm{display:none;margin-top:10px;border-top:1px solid var(--line);padding-top:8px}
+.pcm.on{display:block}
+.pcm ul{list-style:none;margin:0;padding:0;max-height:190px;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+.pcm li{display:flex;gap:7px;align-items:flex-start;padding:5px 0;font-size:14px;line-height:1.35}
+.pcm li .av{flex:none;width:24px;height:24px;border-radius:50%;overflow:hidden;display:grid;place-items:center;background:#e9ecf2;color:#5d6576;font-size:11px;font-style:normal;font-weight:700}
+.pcm li .av img{width:100%;height:100%;object-fit:cover}
+.pcm li .bd{flex:1;min-width:0}
+.pcm li b{font-size:13px;margin-right:5px}
+.pcm li span.t{overflow-wrap:anywhere}
+.pcm li small{display:block;color:var(--mute);font-size:11px;margin-top:1px}
+.pcm li .cx{flex:none;border:0;background:none;color:var(--mute);font-size:12px;padding:2px 0;cursor:pointer}
+.pcm .empty{color:var(--mute);font-size:13px;padding:4px 0}
+.pcm form{display:flex;gap:6px;margin-top:6px}
+.pcm input{flex:1;min-width:0;height:36px;border:1.5px solid var(--line);border-radius:999px;padding:0 12px;font:inherit;font-size:16px;background:var(--bg);color:var(--ink);-webkit-user-select:text;user-select:text}
+.pcm form button{flex:none;border:0;border-radius:999px;padding:0 12px;background:#e6261f;color:#fff;font:inherit;font-size:14px;font-weight:700;cursor:pointer}
+.pcm form button:disabled{opacity:.45}
 .compose{touch-action:manipulation;-webkit-user-select:text;user-select:text;position:absolute;z-index:1000;right:16px;bottom:16px;width:min(340px,calc(100% - 32px));background:var(--card);border-radius:14px;padding:16px;box-shadow:0 10px 30px rgba(0,0,0,.28);display:none}
 .compose.on{display:block}
 .compose h2{font-size:17px;margin:0 0 8px;font-weight:800}
@@ -308,6 +335,7 @@ h1{font-size:24px}
    <h2 id="where">지금 여기에 한마디</h2>
    <textarea id="txt" maxlength="100" placeholder="지금 이곳에서 하고 싶은 한마디…"></textarea>
    <div class="row" id="sws"><span class="ynote" id="ynote"></span><span class="cnt" id="cnt">0 / 100</span></div>
+<div class="scope" id="scope" role="group" aria-label="누가 볼 수 있나요"><button type="button" data-s="all" aria-pressed="true">전체 공개</button><button type="button" class="cf" data-s="cf" aria-pressed="false">★ 친한 친구</button></div>
    <div class="btns"><button type="button" class="no" id="cancel">취소</button><button class="ok" id="save" disabled>남기기</button></div>
    <p class="err" id="err" role="alert"></p>
    <div class="dnote" id="dnote" role="status"><span class="dn-ic">🎵🖼️</span><span>음악과 이미지를 올리는 기능도 현재 개발중이에요!</span><button type="button" class="dn-x" id="dnx" aria-label="알림 닫기">×</button></div>
@@ -983,7 +1011,7 @@ const post=m=>{try{if(window.parent!==window)window.parent.postMessage(m,locatio
 addEventListener('message',e=>{if(e.origin!==location.origin)return;const d=e.data||{};
  if(d.type==='muffin:shown'){try{map.resize()}catch(_){}}
 });
-const pinEl=(c,op)=>{const d=document.createElement('div');d.className='pin';if(op)d.style.opacity=op;d.innerHTML=`<svg width="22" height="30" viewBox="0 0 22 30"><ellipse cx="11" cy="29" rx="4" ry="1.4" fill="rgba(0,0,0,.28)"/><path d="M11 29C11 29 2 17 2 11a9 9 0 0 1 18 0c0 6-9 18-9 18z" fill="${esc(c)}" stroke="#fff" stroke-width="1.5"/><circle cx="11" cy="11" r="3.4" fill="#fff"/><ellipse cx="7.6" cy="6.6" rx="2.6" ry="1.5" fill="rgba(255,255,255,.75)" transform="rotate(-30 7.6 6.6)"/></svg>`;return d};
+const pinEl=(c,op,cf)=>{const d=document.createElement('div');d.className='pin';if(op)d.style.opacity=op;d.innerHTML=`<svg width="22" height="30" viewBox="0 0 22 30"><ellipse cx="11" cy="29" rx="4" ry="1.4" fill="rgba(0,0,0,.28)"/><path d="M11 29C11 29 2 17 2 11a9 9 0 0 1 18 0c0 6-9 18-9 18z" fill="${esc(c)}" stroke="#fff" stroke-width="1.5"/><circle cx="11" cy="11" r="3.4" fill="#fff"/><ellipse cx="7.6" cy="6.6" rx="2.6" ry="1.5" fill="rgba(255,255,255,.75)" transform="rotate(-30 7.6 6.6)"/></svg>${cf?'<i class="cfdot" aria-label="친한 친구">★</i>':''}`;return d};
 const coarse=matchMedia('(pointer:coarse)').matches;
 // 휴대폰에서는 위쪽 글쓰기 창과 아래쪽 키보드 사이에 핀이 보이도록 살짝 아래로 맞춤
 const fly=(lng,lat)=>map.flyTo({center:[lng,lat],zoom:Math.max(map.getZoom(),10),speed:1.1,curve:1.45,essential:true,offset:coarse?[0,Math.round(($('map').clientHeight||600)*-0.08)]:[0,0]});
@@ -1029,12 +1057,16 @@ function openCompose(lat,lng,note){
  if(draftMarker)draftMarker.setLngLat([lng,lat]);else draftMarker=new maplibregl.Marker({element:pinEl(color,.8),anchor:'bottom'}).setLngLat([lng,lat]).addTo(map);
  fly(lng,lat);
  $('where').textContent=place?`지금 ${place}에서 한마디`:'지금 여기에 한마디';
- hint(note||'');$('write').classList.add('off');$('compose').classList.add('on');devNote();$('sbtn').style.display='none';$('sbar').classList.remove('on');$('pbtn').style.visibility='hidden';$('cbtn').style.visibility='hidden';$('prof').classList.remove('on');
+ hint(note||'');$('write').classList.add('off');$('compose').classList.add('on');devNote();$('sbtn').style.display='none';$('sbar').classList.remove('on');$('pbtn').style.visibility='hidden';$('cbtn').style.visibility='hidden';$('mbtn').style.visibility='hidden';$('prof').classList.remove('on');
  try{$('txt').focus({preventScroll:true})}catch(_){}
 }
 function devNote(){const d=$('dnote');d.classList.remove('on');clearTimeout(devNote.t);setTimeout(()=>d.classList.add('on'),250);devNote.t=setTimeout(()=>d.classList.remove('on'),5500)}
 $('dnx').onclick=()=>{clearTimeout(devNote.t);$('dnote').classList.remove('on')};
-function closeCompose(){$('dnote').classList.remove('on');clearTimeout(devNote.t);$('compose').classList.remove('on');$('sbtn').style.display='';$('pbtn').style.visibility='';$('cbtn').style.visibility='';$('write').classList.remove('off');draft=null;picking=false;hint('');if(draftMarker){draftMarker.remove();draftMarker=null}}
+let scope='all';
+function drawScope(){const el=$('scope');if(!el)return;el.style.display=fbOn?'':'none';for(const b of el.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.s===scope))}
+$('scope').addEventListener('click',e=>{const b=e.target.closest('button[data-s]');if(!b)return;scope=b.dataset.s;drawScope()});
+drawScope();
+function closeCompose(){$('dnote').classList.remove('on');clearTimeout(devNote.t);$('compose').classList.remove('on');$('sbtn').style.display='';$('pbtn').style.visibility='';$('cbtn').style.visibility='';$('mbtn').style.visibility='';$('write').classList.remove('off');draft=null;picking=false;hint('');if(draftMarker){draftMarker.remove();draftMarker=null}}
 $('cancel').onclick=closeCompose;
 // 키보드가 올라와 보이는 화면이 줄어들면, 글쓰기 창이 그 안에 들어오도록 위치를 맞춤
 if(window.visualViewport){const vv=visualViewport;const fit=()=>{const c=$('compose');if(!c.classList.contains('on')||!coarse){c.style.transform='';return}c.style.transform=vv.offsetTop>0?`translateY(${vv.offsetTop}px)`:''};vv.addEventListener('resize',fit);vv.addEventListener('scroll',fit)}
@@ -1075,14 +1107,14 @@ $('compose').addEventListener('submit',async e=>{
  e.preventDefault();const text=$('txt').value.trim();if(!text||!draft)return;
  const id=Date.now().toString(36)+Math.random().toString(36).slice(2,7);
  if(color===COLORS[1]&&!yOK()){color=COLORS[0];drawSw();hint(`노란 핀은 ${yLeft()} 들어와요. 빨간 핀으로 바꿨어요.`);return}
- const p={...draft,text,color,at:Date.now()};
+ const p={...draft,text,color,at:Date.now(),cf:fbOn&&scope==='cf'};
  $('save').disabled=true;
  try{
   await addPin({id,...p});
   if(p.color===COLORS[1]){ys={...(ys||{first:Date.now()}),last:p.at};await ySave(ys)}
-  color=COLORS[0];drawSw();
+  color=COLORS[0];drawSw();scope='all';drawScope();
   $('txt').value='';$('cnt').textContent='0 / 100';closeCompose();
- }catch(err){hint('저장하지 못했어요. 이 지도에 글을 쓸 권한이 있는지 확인해 주세요.');$('save').disabled=false}
+ }catch(err){hint(err&&err.message==='nocf'?'친한 친구 목록이 비어 있어요. inbox 설정 → 친한 친구에서 먼저 골라 주세요.':'저장하지 못했어요. 이 지도에 글을 쓸 권한이 있는지 확인해 주세요.');$('save').disabled=false}
 });
 
 function ago(t){const s=(Date.now()-t)/1000;if(s<60)return'방금';if(s<3600)return Math.floor(s/60)+'분 전';if(s<86400)return Math.floor(s/3600)+'시간 전';const d=new Date(t);return `${d.getMonth()+1}월 ${d.getDate()}일`}
@@ -1138,25 +1170,54 @@ const nameOf=id=>disp[id]||autoName(id);
 let profiles={};// inbox 프로필 (이름·아이디·사진)
 const who=p=>{if(p.by===me)return'나';const pr=profiles[p.by];return pr?(pr.name||(pr.user?'@'+pr.user:'inbox 사용자')):'…'};
 function drawPop(p){
- const o=pops[keyOf(p)];if(!o)return;const own=p.by===me||local,k=keyOf(p),n=hearts[k]||0,mine=myHearts.has(k);
+ const o=pops[keyOf(p)];if(!o)return;o.p=p;const own=p.by===me||local,k=keyOf(p),n=hearts[k]||0,mine=myHearts.has(k);
  const pr=profiles[p.by]||{};const av=pr.photo?`<img alt="" src="${esc(pr.photo)}">`:`<span>${esc((who(p)||'?').replace('@','').slice(0,1))}</span>`;
- o.box.innerHTML=`<button type="button" class="who" ${p.by===me?'disabled':''}><i class="av">${av}</i><b>${esc(who(p))}</b>${pr.user&&p.by!==me&&pr.name?`<small>@${esc(pr.user)}</small>`:''}</button><p>${esc(p.text)}</p><div class="meta">${esc(p.place||'')} · ${esc(ago(p.at))}</div>
-  <div class="pact">${(local&&isLoggedIn())?'':own&&isLoggedIn()?`<span class="hcount" aria-label="하트 ${n}개">♥ ${n}</span>`:`<button class="heart${mine?' on':''}" type="button" aria-pressed="${mine}" aria-label="하트 ${mine?'취소':'누르기'}">${mine?'♥':'♡'} ${n}</button>`}${own?'<button class="del" type="button">이 핀 지우기</button>':''}</div>`;
- const h=o.box.querySelector('.heart');if(h)h.onclick=()=>toggleHeart(p);
- const w=o.box.querySelector('.who');if(w&&p.by!==me)w.onclick=()=>{o.pop.remove();post({type:'muffin:profile',uid:p.by})};
- const d=o.box.querySelector('.del');if(d)d.onclick=()=>{o.pop.remove();delPin(p)};
+ const cmN=o.cm&&o.cm.list?o.cm.list.filter(c=>!(profiles[c.uid]&&profiles[c.uid].hide)).length:null;
+ o.main.innerHTML=`${p.cf?'<span class="cftag">★ 친한 친구</span>':''}<button type="button" class="who" ${p.by===me?'disabled':''}><i class="av">${av}</i><b>${esc(who(p))}</b>${pr.user&&p.by!==me&&pr.name?`<small>@${esc(pr.user)}</small>`:''}</button><p>${esc(p.text)}</p><div class="meta">${esc(p.place||'')} · ${esc(ago(p.at))}</div>
+  <div class="pact">${(local&&isLoggedIn())?'':own&&isLoggedIn()?`<span class="hcount" aria-label="하트 ${n}개">♥ ${n}</span>`:`<button class="heart${mine?' on':''}" type="button" aria-pressed="${mine}" aria-label="하트 ${mine?'취소':'누르기'}">${mine?'♥':'♡'} ${n}</button>`}${fbOn?`<button class="cmbtn" type="button" aria-expanded="${o.cmOpen?'true':'false'}">💬 댓글${cmN?' '+cmN:''}</button>`:''}${own?'<button class="del" type="button">이 핀 지우기</button>':''}</div>`;
+ const cb=o.main.querySelector('.cmbtn');if(cb)cb.onclick=()=>{o.cmOpen=!o.cmOpen;o.cmEl.classList.toggle('on',o.cmOpen);cb.setAttribute('aria-expanded',String(o.cmOpen));if(o.cmOpen){drawComments(p);const i=o.cmEl.querySelector('input');if(i&&!coarse)i.focus()}};
+ const h=o.main.querySelector('.heart');if(h)h.onclick=()=>toggleHeart(p);
+ const w=o.main.querySelector('.who');if(w&&p.by!==me)w.onclick=()=>{o.pop.remove();post({type:'muffin:profile',uid:p.by})};
+ const d=o.main.querySelector('.del');if(d)d.onclick=()=>{o.pop.remove();delPin(p)};
+ if(o.cmOpen)drawComments(p);
+}
+// 댓글 칸: 목록은 새로 그리되, 쓰던 글자는 지우지 않음
+function drawComments(p){
+ const o=pops[keyOf(p)];if(!o)return;const el=o.cmEl;
+ if(!el.querySelector('form')){
+  el.innerHTML=`<ul></ul><form><input maxlength="100" placeholder="${isLoggedIn()?'댓글 달기…':'로그인하면 댓글을 달 수 있어요'}" ${isLoggedIn()?'':'disabled'} enterkeyhint="send" aria-label="댓글"><button type="submit" disabled>게시</button></form>`;
+  const f=el.querySelector('form'),i=f.querySelector('input'),b=f.querySelector('button');
+  i.addEventListener('input',()=>{b.disabled=!i.value.trim()});
+  f.addEventListener('submit',async e=>{e.preventDefault();const t=i.value.trim();if(!t||!isLoggedIn())return;b.disabled=true;i.disabled=true;
+   try{await FB.addComment(o.p,t);i.value=''}catch(_){hint('댓글을 저장하지 못했어요.')}i.disabled=false;b.disabled=!i.value.trim();if(!coarse)i.focus()});
+ }
+ const ul=el.querySelector('ul'),list=(o.cm&&o.cm.list)||null;
+ if(!list){ul.innerHTML='<li class="empty">불러오는 중…</li>';return}
+ const vis=list.filter(c=>!(profiles[c.uid]&&profiles[c.uid].hide));
+ if(!vis.length){ul.innerHTML='<li class="empty">첫 댓글을 남겨 보세요</li>';return}
+ const atEnd=ul.scrollHeight-ul.scrollTop-ul.clientHeight<20;
+ ul.innerHTML=vis.map(c=>{const pr=profiles[c.uid]||{};const nm=c.uid===me?'나':(pr.name||(pr.user?'@'+pr.user:'…'));
+  const av=pr.photo?`<img alt="" src="${esc(pr.photo)}">`:esc(nm.replace('@','').slice(0,1));
+  const canDel=me&&(c.uid===me||o.p.by===me);
+  return `<li><i class="av">${av}</i><div class="bd"><b>${esc(nm)}</b><span class="t">${esc(c.text)}</span><small>${esc(ago(c.at))}</small></div>${canDel?`<button type="button" class="cx" data-id="${esc(c.id)}">삭제</button>`:''}</li>`}).join('');
+ for(const x of ul.querySelectorAll('.cx'))x.onclick=()=>FB.delComment(o.p,x.dataset.id).catch(()=>hint('댓글을 지우지 못했어요.'));
+ if(atEnd)ul.scrollTop=ul.scrollHeight;
 }
 async function render(){
  pins.sort((a,b)=>b.at-a.at);rebuildNames();
  const keys=new Set(pins.map(keyOf));
- for(const k in markers)if(!keys.has(k)){markers[k].remove();delete markers[k];delete pops[k]}
+ for(const k in markers)if(!keys.has(k)){markers[k].remove();delete markers[k];if(pops[k]&&pops[k].cm)pops[k].cm.off();delete pops[k]}
  for(const p of pins){
   const k=keyOf(p);
   if(!markers[k]){
    const box=document.createElement('div');box.className='pop';
+   const main=document.createElement('div'),cmEl=document.createElement('div');cmEl.className='pcm';box.append(main,cmEl);
    const pop=new maplibregl.Popup({offset:[0,-30],anchor:'bottom',closeButton:false,maxWidth:'260px'}).setDOMContent(box);
-   pops[k]={box,pop};
-   markers[k]=new maplibregl.Marker({element:pinEl(p.color||COLORS[0]),anchor:'bottom'}).setLngLat([p.lng,p.lat]).setPopup(pop).addTo(map);
+   const o=pops[k]={box,main,cmEl,pop,p,cm:null,cmOpen:false};
+   // 팝업을 열면 댓글을 실시간으로 듣고, 닫으면 그만 들음
+   pop.on('open',()=>{if(fbOn&&!o.cm){o.cm=FB.listenComments(o.p,list=>{if(!o.cm)return;o.cm.list=list;FB.askNicks(list.map(c=>c.uid));drawPop(o.p);if(o.cmOpen)drawComments(o.p)})}});
+   pop.on('close',()=>{if(o.cm){o.cm.off();o.cm=null}o.cmOpen=false;cmEl.classList.remove('on');cmEl.innerHTML='';drawPop(o.p)});
+   markers[k]=new maplibregl.Marker({element:pinEl(p.color||COLORS[0],0,p.cf),anchor:'bottom'}).setLngLat([p.lng,p.lat]).setPopup(pop).addTo(map);
   }
   drawPop(p);
  }
@@ -1177,7 +1238,7 @@ const CELL=0.05;const cellOf=(lat,lng)=>`${Math.floor(lat/CELL)}_${Math.floor(ln
 const FB={
  posts:new Map(),subs:new Map(),liked:new Set(),ydoc:null,nickAsked:new Set(),
  col(n){return fs.collection(n)},
- start(){local=false;this.T={posts:'mapPosts',me:'mapUsers'};this.view();map.on('moveend',()=>{clearTimeout(this.vt);this.vt=setTimeout(()=>this.view(),250)})},
+ start(){local=false;this.T={posts:'mapPosts',me:'mapUsers',cf:'mapPostsCF'};this.view();map.on('moveend',()=>{clearTimeout(this.vt);this.vt=setTimeout(()=>this.view(),250)})},
  // 지금 화면에 맞춰 어떤 글을 들을지 정함
  view(){
   if(!fs)return;const z=map.getZoom(),want=new Map();
@@ -1187,6 +1248,8 @@ const FB={
    if(cells.length<=90){for(let i=0;i<cells.length;i+=30){const ch=cells.slice(i,i+30).sort();want.set('c:'+ch.join(','),()=>this.col(this.T.posts).where('cell','in',ch))}}
    else want.set('recent',()=>this.col(this.T.posts).orderBy('at','desc').limit(40));
   }else want.set('recent',()=>this.col(this.T.posts).orderBy('at','desc').limit(40));
+  // 친한 친구 글: 나를 친한 친구로 넣은 사람의 글 + 내가 쓴 친한 친구 글 (지역과 상관없이)
+  if(fbUser){const u=fbUser.uid;want.set('cf:in:'+u,()=>this.col(this.T.cf).where('aud','array-contains',u).limit(300));want.set('cf:my:'+u,()=>this.col(this.T.cf).where('uid','==',u).limit(300))}
   // 더는 필요 없는 구독은 끊고, 새로 필요한 것만 연결 (이미 연결된 칸은 다시 읽지 않음)
   for(const [k,u] of this.subs)if(!want.has(k)){u.off();for(const id of u.ids)this.drop(id,k);this.subs.delete(k)}
   for(const [k,q] of want)if(!this.subs.has(k)){
@@ -1196,13 +1259,13 @@ const FB={
   }
  },
  keep(id,v,k){if(!v||!isFinite(v.lat)||!isFinite(v.lng))return;const o=this.posts.get(id)||{from:new Set()};o.from.add(k);
-  o.p={id,by:v.uid,lat:+v.lat,lng:+v.lng,place:v.place||'',text:String(v.text||''),color:v.color||COLORS[0],at:+v.at||0,hearts:+v.hearts||0};this.posts.set(id,o)},
+  o.p={id,by:v.uid,lat:+v.lat,lng:+v.lng,place:v.place||'',text:String(v.text||''),color:v.color||COLORS[0],at:+v.at||0,hearts:+v.hearts||0,cf:Array.isArray(v.aud)};this.posts.set(id,o)},
  drop(id,k){const o=this.posts.get(id);if(!o)return;o.from.delete(k);if(!o.from.size)this.posts.delete(id)},
  flush(){pins=[...this.posts.values()].map(o=>o.p).filter(p=>!(profiles[p.by]&&profiles[p.by].hide));hearts={};for(const p of pins)hearts[keyOf(p)]=p.hearts;this.syncLiked();this.askNicks();render()},
  syncLiked(){myHearts=new Set(pins.filter(p=>this.liked.has(p.id)).map(keyOf))},
  // 화면에 보이는 글쓴이의 닉네임만 읽음 (한 번 읽은 건 기억)
- async askNicks(){
-  const ids=[...new Set(pins.map(p=>p.by))].filter(id=>id&&!this.nickAsked.has(id));if(me&&!this.nickAsked.has(me))ids.push(me);
+ async askNicks(extra=[]){
+  const ids=[...new Set([...pins.map(p=>p.by),...extra])].filter(id=>id&&!this.nickAsked.has(id));if(me&&!this.nickAsked.has(me))ids.push(me);
   await Promise.all(ids.map(async uid=>{this.nickAsked.add(uid);
    try{const u=await fs.collection('users').doc(uid).get();const v=u.exists?u.data():{};
     const pr={name:String(v.displayName||'').slice(0,30),user:String(v.username||''),photo:typeof v.photo==='string'&&/^(https:|data:image\/)/.test(v.photo)?v.photo:'',priv:!!v.isPrivate,gone:!u.exists};
@@ -1225,19 +1288,33 @@ const FB={
     this.ydoc=v;if(!v.first){this.col(this.T.me).doc(fbUser.uid).set({first:Date.now()},{merge:true}).catch(()=>{})}ys={first:+v.first||Date.now(),last:+v.last||0};drawSw();this.syncLiked();for(const p of pins)drawPop(p)},()=>{});
    this.nickAsked.delete(fbUser.uid);this.askNicks();}
   else{drawSw();this.syncLiked();for(const p of pins)drawPop(p)}
-  if(!this.started){this.started=true;this.start()}
+  if(!this.started){this.started=true;this.start()}else this.view();
  },
  async yLoad(){/* onUser 에서 실시간으로 읽음 */},
  async ySave(v){if(fbUser)await this.col(this.T.me).doc(fbUser.uid).set({first:+v.first||Date.now(),last:+v.last||0},{merge:true})},
+ colOf(p){return this.col(p.cf?this.T.cf:this.T.posts)},
+ // 친한 친구 = inbox의 친한 친구 목록 중 지금 나를 팔로우하는 사람 (inbox 스토리와 같은 기준)
+ async cfAudience(){
+  const uid=fbUser.uid;
+  const [cf,fl]=await Promise.all([fs.collection('closeFriends').doc(uid).get(),fs.collection('follows').where('followee','==',uid).where('status','==','accepted').get()]);
+  const list=cf.exists&&Array.isArray(cf.data().uids)?cf.data().uids:[];const fol=new Set(fl.docs.map(d=>d.data().follower));
+  return list.filter(u=>fol.has(u)).slice(0,1000);
+ },
  async addPin(p){
   if(!fbUser)throw new Error('login');
-  await this.col(this.T.posts).add({uid:fbUser.uid,lat:p.lat,lng:p.lng,cell:cellOf(p.lat,p.lng),place:p.place||'',text:p.text,color:p.color,at:p.at,hearts:0});
+  const d={uid:fbUser.uid,lat:p.lat,lng:p.lng,cell:cellOf(p.lat,p.lng),place:p.place||'',text:p.text,color:p.color,at:p.at,hearts:0};
+  if(p.cf){const aud=await this.cfAudience();if(!aud.length)throw new Error('nocf');await this.col(this.T.cf).add({...d,aud});return}
+  await this.col(this.T.posts).add(d);
  },
- async delPin(p){if(!fbUser||p.by!==fbUser.uid)return;await this.col(this.T.posts).doc(p.id).delete()},
+ async delPin(p){if(!fbUser||p.by!==fbUser.uid)return;await this.colOf(p).doc(p.id).delete()},
+ // 댓글: {글}/comments/{댓글} = {uid, text, at}
+ listenComments(p,cb){const h={list:null,off:()=>{}};h.off=this.colOf(p).doc(p.id).collection('comments').orderBy('at').limitToLast(200).onSnapshot(sn=>cb(sn.docs.map(d=>({id:d.id,...d.data()})).filter(c=>typeof c.text==='string')),()=>cb([]));return h},
+ async addComment(p,text){if(!fbUser)throw new Error('login');await this.colOf(p).doc(p.id).collection('comments').add({uid:fbUser.uid,text:text.slice(0,100),at:Date.now()})},
+ async delComment(p,id){await this.colOf(p).doc(p.id).collection('comments').doc(id).delete()},
  async toggleHeart(p){
   if(!fbUser||p.by===fbUser.uid)return;const k=keyOf(p),on=!myHearts.has(k),inc=firebase.firestore.FieldValue.increment;
   if(on)myHearts.add(k);else myHearts.delete(k);hearts[k]=Math.max(0,(hearts[k]||0)+(on?1:-1));drawPop(p);
-  const post=this.col(this.T.posts).doc(p.id),like=post.collection('likes').doc(fbUser.uid),me_=this.col(this.T.me).doc(fbUser.uid);
+  const post=this.colOf(p).doc(p.id),like=post.collection('likes').doc(fbUser.uid),me_=this.col(this.T.me).doc(fbUser.uid);
   const b=fs.batch();
   if(on){b.set(like,{at:Date.now()});b.update(post,{hearts:inc(1)});b.set(me_,{liked:firebase.firestore.FieldValue.arrayUnion(p.id)},{merge:true})}
   else{b.delete(like);b.update(post,{hearts:inc(-1)});b.set(me_,{liked:firebase.firestore.FieldValue.arrayRemove(p.id)},{merge:true})}
@@ -1255,7 +1332,7 @@ const FB={
   });
   if(n)nicks[uid]={n,k:normN(n),at:Date.now()};else delete nicks[uid];rebuildNames();for(const p of pins)drawPop(p);
  },
- async myStats(){if(!fbUser)return null;try{const sn=await this.col(this.T.posts).where('uid','==',fbUser.uid).get();let h=0;sn.forEach(d=>h+=+d.data().hearts||0);return{n:sn.size,h}}catch(_){return null}}
+ async myStats(){if(!fbUser)return null;try{const [sn,s2]=await Promise.all([this.col(this.T.posts).where('uid','==',fbUser.uid).get(),this.col(this.T.cf).where('uid','==',fbUser.uid).get().catch(()=>null)]);let h=0,n=sn.size;sn.forEach(d=>h+=+d.data().hearts||0);if(s2){n+=s2.size;s2.forEach(d=>h+=+d.data().hearts||0)}return{n,h}}catch(_){return null}}
 };
 const timer=setTimeout(()=>{if(!db&&!fbOn)useLocal()},10000);
 (async()=>{

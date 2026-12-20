@@ -34,7 +34,11 @@ const db = getFirestore(fbApp);
 const ID_DOMAIN = 'users.dmapp.example';
 const USERNAME_RE = /^[a-z0-9._]{3,20}$/;
 const MAX_TEXT = 2000;
-const IMAGE_LIMIT = 700_000;   // 메시지 사진 최대 크기(글자 수)
+const IMAGE_LIMIT = 700_000;
+// 채팅 파일: 600KB씩 조각내서 conversations/{방}/files/{파일id}_{번호} 에 저장 (최대 10MB = 18조각)
+const FILE_CHUNK = 600 * 1024;
+const FILE_MAX_BYTES = 10 * 1024 * 1024;
+const FILE_MAX_CHUNKS = 18;   // 메시지 사진 최대 크기(글자 수)
 const AVATAR_LIMIT = 120_000;  // 프로필 사진 최대 크기
 
 // ---------------------------------------------------------------------
@@ -266,7 +270,7 @@ const EMOJI_PART = /[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indi
 // 보낸 지 15분 안의 내 글자 메시지만 수정 가능 (사진·음성·노크·종이비행기는 X)
 const EDIT_WINDOW_MS = 15 * 60 * 1000;
 function canEditMessage(m) {
-  return !!m && !m.system && !m.pending && !m.image && !m.audio && !m.quick && !!m.text
+  return !!m && !m.system && !m.pending && !m.image && !m.audio && !m.quick && !m.file && !m.poll && !m.wheel && !m.lots && !!m.text
     && Date.now() - ms(m.createdAt) < EDIT_WINDOW_MS;
 }
 // ---------------------------------------------------------------------
@@ -340,7 +344,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = 'v159';
+const APP_VERSION = 'v162';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -814,6 +818,18 @@ function isRequestForMe(c) { return (c.requestFor || []).includes(me.uid); }
 function deletedAtForMe(c) { return ms(c?.deletedAt?.[me.uid]); }
 function isDeletedForMe(c) { const d = deletedAtForMe(c); return !!d && ms(c.lastMessage?.at) <= d; }
 function isMuted(c) { return !!c?.muted?.[me.uid]; }
+// 상단 고정 (나에게만, 최대 2개) — pinnedAt.{내 uid} = 고정한 시각
+const MAX_CONV_PINS = 2;
+function isConvPinned(c) { return !!c?.pinnedAt?.[me.uid]; }
+async function setConvPinned(c, on) {
+  if (on) {
+    const n = convs.filter((x) => x.id !== c.id && isConvPinned(x) && !isDeletedForMe(x)).length;
+    if (n >= MAX_CONV_PINS) { toast(`최대 ${MAX_CONV_PINS}개까지 고정할 수 있어요. 하나를 먼저 해제해 주세요`); return; }
+  }
+  await updateDoc(doc(db, 'conversations', c.id), { [`pinnedAt.${me.uid}`]: on ? serverTimestamp() : deleteField() });
+  toast(on ? '채팅을 상단에 고정했어요' : '고정을 해제했어요');
+}
+const PIN_IC = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M15.6 2.6a1.2 1.2 0 00-1.9.3l-1.6 3.1-4.2 1.4a1.2 1.2 0 00-.5 2l2.8 2.8-4.6 5.9a.6.6 0 00.8.8l5.9-4.6 2.8 2.8a1.2 1.2 0 002-.5l1.4-4.2 3.1-1.6a1.2 1.2 0 00.3-1.9z"/></svg>';
 // 알림 끄기·켜기 / 읽음으로 표시 / 나에게서 삭제
 async function setConvMuted(c, on) {
   await updateDoc(doc(db, 'conversations', c.id), { [`muted.${me.uid}`]: on ? true : deleteField() });
@@ -823,7 +839,7 @@ async function markConvRead(c) {
   await updateDoc(doc(db, 'conversations', c.id), { [`lastRead.${me.uid}`]: serverTimestamp() });
 }
 async function deleteConvForMe(c) {
-  await updateDoc(doc(db, 'conversations', c.id), { [`deletedAt.${me.uid}`]: serverTimestamp(), [`lastRead.${me.uid}`]: serverTimestamp() });
+  await updateDoc(doc(db, 'conversations', c.id), { [`deletedAt.${me.uid}`]: serverTimestamp(), [`lastRead.${me.uid}`]: serverTimestamp(), ...(isConvPinned(c) ? { [`pinnedAt.${me.uid}`]: deleteField() } : {}) });
   toast('채팅을 삭제했어요');
 }
 const BELL_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.7 3.9A6 6 0 0118 9c0 3.2.7 5.3 1.5 6.6M6.3 6.3A6 6 0 006 9c0 5-2.5 7-2.5 7h13"/><path d="M10.3 20a2 2 0 003.4 0"/><path d="M3 3l18 18"/></svg>';
@@ -847,6 +863,7 @@ async function openConvSheet(c) {
         h('div', { class: 'main' }, h('div', { class: 'l1' }, title), h('div', { class: 'l2' }, c.isGroup ? `${c.members.length}명` : (users[0]?.username || '')))),
       h('div', { class: 'sheet-items' },
         isUnread(c) ? item('읽음으로 표시', READ_IC, () => markConvRead(c)) : null,
+        isConvPinned(c) ? item('고정 해제', PIN_IC, () => setConvPinned(c, false)) : item('상단에 고정', PIN_IC, () => setConvPinned(c, true)),
         isMuted(c) ? item('알림 켜기', BELL_ON, () => setConvMuted(c, false)) : item('알림 끄기', BELL_OFF, () => setConvMuted(c, true)),
         item('삭제', TRASH_IC, async () => {
           if (!confirm('이 채팅을 삭제할까요?\n나에게서만 삭제되고, 상대방에게는 그대로 남아요.')) return;
@@ -2234,7 +2251,7 @@ function watchConvs(fn) {
 //  ① 메시지함
 // ---------------------------------------------------------------------
 function convRow(c) {
-  const row = h('a', { class: 'row conv-row' + (isUnread(c) ? ' unread' : '') + (isSplit() && location.hash.startsWith(`#/c/${c.id}`) ? ' current' : ''), href: `#/c/${c.id}` });
+  const row = h('a', { class: 'row conv-row' + (isUnread(c) ? ' unread' : '') + (isConvPinned(c) ? ' pinned' : '') + (isSplit() && location.hash.startsWith(`#/c/${c.id}`) ? ' current' : ''), href: `#/c/${c.id}` });
   const avSlot = h('div', { style: 'width:56px;height:56px;flex-shrink:0' });
   const l1 = h('div', { class: 'l1' }, ' ');
   const typing = Object.entries(c.typing || {}).some(([u, v]) => u !== me.uid && v && Date.now() - ms(v) < 6000);
@@ -2243,6 +2260,7 @@ function convRow(c) {
     : h('div', { class: 'l2' }, previewText(c.lastMessage) + (c.lastMessage ? ` · ${timeAgo(c.lastMessage.at)}` : ''));
   row.append(avSlot, h('div', { class: 'main' }, l1, l2));
   if (isMuted(c)) row.append(h('span', { class: 'muted-ic', title: '알림 꺼짐', html: BELL_OFF }));
+  if (isConvPinned(c)) row.append(h('span', { class: 'pin-ic', title: '상단 고정', html: PIN_IC }));
   if (isUnread(c)) row.append(h('div', { class: 'dot' + (isMuted(c) ? ' muted' : '') }));
   // 꾹 누르면 메뉴 (알림 끄기·삭제·읽음으로 표시)
   {
@@ -2332,6 +2350,9 @@ function viewInbox() {
     }
     const reqs = convs.filter(isRequestForMe);
     const normal = convs.filter((c) => !isRequestForMe(c) && c.lastMessage && !isDeletedForMe(c));
+    // 고정한 채팅(최대 2개)은 맨 위에, 먼저 고정한 것부터
+    const pinnedList = normal.filter(isConvPinned).sort((a, b) => ms(a.pinnedAt[me.uid]) - ms(b.pinnedAt[me.uid])).slice(0, MAX_CONV_PINS);
+    normal.splice(0, normal.length, ...pinnedList, ...normal.filter((c) => !pinnedList.includes(c)));
     listBody.append(h('div', { class: 'req-link' },
       h('span', { style: 'color:var(--fg)' }, '메시지'),
       h('a', { href: '#/requests' }, reqs.length ? `요청 ${reqs.length}개` : '요청'),
@@ -2703,7 +2724,10 @@ function viewChat(cid) {
   // 입력창이 비어 있으면 '보내기' 대신 빠른 버튼(기본: 노크). 탭 = 보내기, 꾹 누르면 세기가 커져요.
   const quickBtn = h('button', { class: 'quick-btn', type: 'button', 'aria-label': '종이비행기 보내기' });
   const micBtn = h('button', { class: 'mic-btn', type: 'button', 'aria-label': '음성 메시지 녹음', html: ICON.mic });
-  const composerInner = h('div', { class: 'composer-inner' }, photoBtn, ta, sendBtn, micBtn, quickBtn);
+  // + 버튼: 이미지(여러 장·원본 비율) · 파일 · 설문 · 돌림판 · 제비뽑기
+  const plusBtn = h('button', { class: 'plus-btn', type: 'button', 'aria-label': '더 보내기', 'aria-haspopup': 'menu',
+    html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9.2"/><path d="M12 7.8v8.4M7.8 12h8.4"/></svg>' });
+  const composerInner = h('div', { class: 'composer-inner' }, photoBtn, ta, sendBtn, micBtn, plusBtn, quickBtn);
   const recBar = h('div', { class: 'rec-bar', style: 'display:none' });
   const composer = h('div', { class: 'composer' }, composerNote, replyBar, composerInner, recBar);
   micBtn.addEventListener('click', () => startRecording());
@@ -2714,6 +2738,7 @@ function viewChat(cid) {
     sendBtn.style.display = empty ? 'none' : '';
     quickBtn.style.display = empty ? '' : 'none';
     micBtn.style.display = empty ? '' : 'none';
+    plusBtn.style.display = empty ? '' : 'none';
     if (quickShown !== kind) {
       quickShown = kind;
       quickBtn.replaceChildren(quickArt(kind));
@@ -2752,10 +2777,10 @@ function viewChat(cid) {
   updateQuickBtn();
   let replyingTo = null;
   const quickText = (m) => (m.quick && QUICK_KINDS[m.quick] ? (m.quick === 'knock' ? `🚪 ${QUICK_KINDS.knock.labels[(m.level || 1) - 1]}` : '✈️ 종이비행기') : '');
-  function replySnippet(m) { return m.image ? '📷 사진' : m.audio ? '🎤 음성 메시지' : (quickText(m) || String(m.text || '').slice(0, 100)); } // (스토리 답장도 글자만)
+  function replySnippet(m) { return m.image ? '📷 사진' : m.audio ? '🎤 음성 메시지' : (extraText(m) || quickText(m) || String(m.text || '').slice(0, 100)); } // (스토리 답장도 글자만)
   function startReply(m, { buzz = false } = {}) {
     if (editing) cancelEdit();
-    replyingTo = { id: m.id, senderId: m.senderId, text: m.image ? '' : (m.audio ? '🎤 음성 메시지' : (quickText(m) || String(m.text || '').slice(0, 100))), image: !!m.image };
+    replyingTo = { id: m.id, senderId: m.senderId, text: m.image ? '' : (m.audio ? '🎤 음성 메시지' : (extraText(m) || quickText(m) || String(m.text || '').slice(0, 100))), image: !!m.image };
     const who = m.senderId === me.uid ? '나' : nickOf(conv, members.get(m.senderId));
     replyBar.replaceChildren(
       h('div', { class: 'rb-main' }, h('div', { class: 'rb-label' }, `${who}에게 답장`), h('div', { class: 'rb-text' }, replySnippet(m))),
@@ -2834,6 +2859,339 @@ function viewChat(cid) {
       await send({ image: url, w, h: hh });
     } catch (e) { console.error(e); toast(e.message || '사진을 보내지 못했어요'); }
   });
+
+  // =====================================================================
+  //  + 메뉴: 이미지 · 파일 · 설문 · 돌림판 · 제비뽑기
+  // =====================================================================
+  function extraText(m) {
+    if (!m) return '';
+    if (m.file) return `📎 ${m.file.name || '파일'}`;
+    if (m.poll) return `📊 설문: ${m.poll.q || ''}`;
+    if (m.wheel) return `🎡 돌림판: ${(m.wheel.o || [])[m.wheel.r] ?? ''}`;
+    if (m.lots) return `🎟️ ${m.lots.title || '제비뽑기'}`;
+    return '';
+  }
+  const PLUS_IC = {
+    img: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="M21 16l-5-5-9 9"/></svg>',
+    file: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 01-7.8-7.8l8.6-8.6a3.7 3.7 0 015.2 5.2l-8.6 8.6a1.8 1.8 0 01-2.6-2.6l7.9-7.9"/></svg>',
+    poll: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>',
+    wheel: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 13V5M12 13l6.9 4M12 13l-6.9 4"/><path d="M10 2h4l-2 3z" fill="currentColor"/></svg>',
+    lots: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16v3a2 2 0 000 4v3H4v-3a2 2 0 000-4z"/><path d="M14 7v10" stroke-dasharray="2 2"/></svg>',
+  };
+  function openPlusMenu() {
+    const back = h('div', { class: 'sheet-back fixed plus-back' });
+    const close = () => back.remove();
+    back.addEventListener('click', (e) => { if (e.target === back) close(); });
+    const row = (key, label, sub, fn) => h('button', { class: 'plus-item', type: 'button', onclick: () => { close(); fn(); } },
+      h('span', { class: `plus-ic pi-${key}`, html: PLUS_IC[key] }),
+      h('span', { class: 'plus-txt' }, h('b', {}, label), h('small', {}, sub)));
+    back.append(h('div', { class: 'sheet plus-sheet', role: 'menu' },
+      h('div', { class: 'plus-grip' }),
+      row('img', '이미지', '여러 장 · 원본 비율 그대로', pickImagesToSend),
+      row('file', '파일', 'PDF·문서·압축 파일 등 (최대 10MB)', pickFileToSend),
+      row('poll', '설문', '선택지를 만들어 투표 받기', openChatPollEditor),
+      row('wheel', '돌림판', '항목 중 하나를 랜덤으로 뽑기', openWheelEditor),
+      row('lots', '제비뽑기', '한 사람씩 뽑아서 당첨 확인', openLotsEditor)));
+    document.body.append(back);
+  }
+  plusBtn.addEventListener('click', openPlusMenu);
+  const needConv = () => { if (conv || created) return false; toast('첫 메시지를 보낸 뒤에 보낼 수 있어요'); return true; };
+
+  // 작은 입력 창 (설문·돌림판·제비뽑기 만들기)
+  function formSheet(title, body, okLabel, onOk) {
+    const back = h('div', { class: 'sheet-back fixed form-back' });
+    const close = () => back.remove();
+    back.addEventListener('click', (e) => { if (e.target === back) close(); });
+    const ok = h('button', { class: 'fs-ok', type: 'button' }, okLabel);
+    ok.addEventListener('click', async () => { const r = await onOk(); if (r !== false) close(); });
+    back.append(h('div', { class: 'sheet form-sheet' },
+      h('div', { class: 'fs-head' }, h('button', { class: 'fs-x', type: 'button', onclick: close }, '취소'), h('div', { class: 'fs-title' }, title), ok),
+      h('div', { class: 'fs-body' }, body)));
+    document.body.append(back);
+    return { close, ok };
+  }
+  // 항목 목록 입력 (+ 항목 추가 · ✕ 지우기)
+  function optionList({ min, max, init, place, maxLen }) {
+    const box = h('div', { class: 'fs-opts' });
+    const addBtn = h('button', { class: 'fs-add', type: 'button' }, '+ 항목 추가');
+    const refresh = () => {
+      const rows = [...box.querySelectorAll('.fs-opt')];
+      rows.forEach((r, i) => { r.querySelector('input').placeholder = place(i); r.querySelector('.fs-del').style.visibility = rows.length > min ? '' : 'hidden'; });
+      addBtn.style.display = rows.length >= max ? 'none' : '';
+    };
+    const add = (v = '', focus = false) => {
+      const inp = h('input', { type: 'text', maxlength: String(maxLen), value: v, enterkeyhint: 'next' });
+      const r = h('div', { class: 'fs-opt' }, inp, h('button', { class: 'fs-del', type: 'button', 'aria-label': '항목 지우기', onclick: () => { r.remove(); refresh(); } }, '✕'));
+      box.append(r); refresh(); if (focus) inp.focus();
+    };
+    addBtn.addEventListener('click', () => add('', true));
+    init.forEach((v) => add(v));
+    return { el: h('div', {}, box, addBtn), values: () => [...box.querySelectorAll('input')].map((i) => i.value.trim()).filter(Boolean) };
+  }
+
+  // ----- 이미지: 여러 장 · 원본 비율 -----
+  const IMG_MAX_COUNT = 10;
+  function pickImagesToSend() {
+    const inp = h('input', { type: 'file', accept: 'image/*', multiple: true, style: 'display:none' });
+    inp.addEventListener('change', () => { const files = [...(inp.files || [])]; inp.remove(); if (files.length) previewImages(files); });
+    document.body.append(inp); inp.click();
+  }
+  function previewImages(files) {
+    if (files.length > IMG_MAX_COUNT) { toast(`한 번에 ${IMG_MAX_COUNT}장까지 보낼 수 있어요. 앞의 ${IMG_MAX_COUNT}장만 골랐어요`); files = files.slice(0, IMG_MAX_COUNT); }
+    const urls = files.map((f) => URL.createObjectURL(f));
+    const grid = h('div', { class: 'ip-grid' + (files.length === 1 ? ' one' : '') });
+    let list = files.map((f, i) => ({ f, u: urls[i] }));
+    const draw = () => {
+      grid.replaceChildren(...list.map((it, i) => h('div', { class: 'ip-cell' }, h('img', { src: it.u, alt: '' }),
+        list.length > 1 ? h('button', { class: 'ip-x', type: 'button', 'aria-label': '빼기', onclick: () => { list.splice(i, 1); draw(); } }, '✕') : null,
+        h('span', { class: 'ip-n' }, String(i + 1)))));
+      fs.ok.textContent = `보내기 (${list.length})`;
+    };
+    const fs = formSheet('이미지 보내기', h('div', {}, grid, h('p', { class: 'fs-note' }, '사진은 원래 가로·세로 비율 그대로 보내요.')), '보내기', async () => {
+      const chosen = list.map((x) => x.f);
+      setTimeout(() => urls.forEach((u) => URL.revokeObjectURL(u)), 1000);
+      sendImages(chosen);
+    });
+    draw();
+  }
+  async function sendImages(files) {
+    let fail = 0;
+    for (const f of files) {
+      try {
+        const { url, w, h: hh } = await compressImage(f, 2048, IMAGE_LIMIT);
+        await send({ image: url, w, h: hh });
+      } catch (e) { console.error(e); fail++; }
+    }
+    if (fail) toast(`${fail}장을 보내지 못했어요`);
+  }
+
+  // ----- 파일: 조각내서 저장 (최대 10MB) -----
+  function pickFileToSend() {
+    if (needConv()) return;
+    const inp = h('input', { type: 'file', style: 'display:none' });
+    inp.addEventListener('change', () => { const f = inp.files?.[0]; inp.remove(); if (f) sendFile(f); });
+    document.body.append(inp); inp.click();
+  }
+  const b64 = (buf) => { let s2 = ''; const a = new Uint8Array(buf); for (let i = 0; i < a.length; i += 0x8000) s2 += String.fromCharCode.apply(null, a.subarray(i, i + 0x8000)); return btoa(s2); };
+  async function sendFile(f) {
+    if (f.size > FILE_MAX_BYTES) { toast('10MB보다 큰 파일은 보낼 수 없어요'); return; }
+    if (!f.size) { toast('빈 파일은 보낼 수 없어요'); return; }
+    const fid = doc(collection(convRef, 'files')).id;
+    const n = Math.ceil(f.size / FILE_CHUNK);
+    const meta = { id: fid, name: String(f.name || '파일').slice(0, 200), size: f.size, type: String(f.type || '').slice(0, 120), n };
+    const tempId = 'tmpf' + Math.random().toString(36).slice(2);
+    const pend = { id: tempId, senderId: me.uid, text: '', file: { ...meta, pct: 0 }, createdAt: new Date(), pending: true };
+    pending.push(pend); renderMessages(true);
+    try {
+      for (let i = 0; i < n; i++) {
+        const buf = await f.slice(i * FILE_CHUNK, Math.min(f.size, (i + 1) * FILE_CHUNK)).arrayBuffer();
+        await setDoc(doc(convRef, 'files', `${fid}_${i}`), { by: me.uid, d: b64(buf) });
+        pend.file.pct = Math.round((i + 1) / n * 100);
+        const el = msgBox.querySelector(`[data-fid="${tempId}"] .fm-sub`); if (el) el.textContent = `올리는 중 ${pend.file.pct}%`;
+      }
+      fileCache.set(fid, f);
+      pending = pending.filter((p) => p !== pend);
+      await send({ ext: { data: { file: meta }, preview: `📎 ${meta.name}` } });
+    } catch (e) {
+      console.error(e); toast('파일을 보내지 못했어요');
+      pending = pending.filter((p) => p !== pend); renderMessages();
+      for (let i = 0; i < n; i++) deleteDoc(doc(convRef, 'files', `${fid}_${i}`)).catch(() => {});
+    }
+  }
+  const fileCache = new Map();
+  const fmtSize = (b) => b < 1024 ? `${b}B` : b < 1048576 ? `${(b / 1024).toFixed(b < 10240 ? 1 : 0)}KB` : `${(b / 1048576).toFixed(1)}MB`;
+  const extOf = (name) => { const m2 = /\.([A-Za-z0-9]{1,6})$/.exec(name || ''); return m2 ? m2[1].toUpperCase() : 'FILE'; };
+  async function downloadChatFile(m) {
+    const f = m.file; if (!f || !f.id) return;
+    let blob = fileCache.get(f.id);
+    try {
+      if (!blob) {
+        toast('파일을 받는 중이에요…');
+        const parts = await Promise.all(Array.from({ length: Math.min(FILE_MAX_CHUNKS, f.n || 0) }, (_, i) => getDoc(doc(convRef, 'files', `${f.id}_${i}`))));
+        if (parts.some((p) => !p.exists())) throw new Error('missing');
+        const bytes = parts.map((p) => { const bin = atob(p.data().d || ''); const a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return a; });
+        blob = new Blob(bytes, { type: f.type || 'application/octet-stream' });
+        fileCache.set(f.id, blob);
+      }
+      const file = new File([blob], f.name || 'file', { type: f.type || blob.type || 'application/octet-stream' });
+      const touch = window.matchMedia('(pointer: coarse)').matches;
+      if (touch && navigator.canShare?.({ files: [file] })) {
+        try { await navigator.share({ files: [file] }); return; } catch (e) { if (e?.name === 'AbortError') return; }
+      }
+      const url = URL.createObjectURL(file);
+      const a = h('a', { href: url, download: f.name || 'file', style: 'display:none' });
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 8000);
+      toast('파일을 저장했어요');
+    } catch (e) { console.error(e); toast(e?.message === 'missing' ? '파일이 지워졌거나 아직 다 올라가지 않았어요' : '파일을 받지 못했어요'); }
+  }
+  function fileBubble(m) {
+    const f = m.file || {};
+    const sub = m.pending ? `올리는 중 ${f.pct || 0}%` : `${fmtSize(f.size || 0)} · ${extOf(f.name)}`;
+    const ext = extOf(f.name);
+    const b = h('div', { class: 'bubble file-msg', 'data-fid': m.id, role: 'button', tabindex: '0', 'aria-label': `파일 ${f.name || ''} 받기` },
+      h('span', { class: 'fm-ic' + (ext.length > 4 ? ' long' : '') }, ext),
+      h('span', { class: 'fm-txt' }, h('b', { class: 'fm-name' }, f.name || '파일'), h('small', { class: 'fm-sub' }, sub)),
+      m.pending ? null : h('span', { class: 'fm-dl', html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>' }));
+    if (!m.pending) b.addEventListener('click', () => downloadChatFile(m));
+    return b;
+  }
+
+  // 말풍선 안 버튼은 말풍선 동작(꾹 누르기·두 번 톡톡·밀어서 답장)과 겹치지 않게
+  const own = (el) => { el.addEventListener('pointerdown', (e) => e.stopPropagation()); return el; };
+  const whoName = (uid) => uid === me.uid ? '나' : nickOf(conv, members.get(uid));
+
+  // ----- 설문 -----
+  function openChatPollEditor() {
+    if (needConv()) return;
+    const q = h('input', { class: 'fs-q', type: 'text', maxlength: '100', placeholder: '질문을 적어 주세요' });
+    const opts = optionList({ min: 2, max: 6, init: ['', ''], place: (i) => `선택지 ${i + 1}`, maxLen: 40 });
+    const multi = h('input', { type: 'checkbox' });
+    const fs = formSheet('설문 만들기', h('div', {}, q, opts.el,
+      h('label', { class: 'fs-check' }, multi, h('span', {}, '여러 개 고를 수 있게'))), '보내기', () => {
+      const qq = q.value.trim(), o = opts.values();
+      if (!qq) { toast('질문을 적어 주세요'); q.focus(); return false; }
+      if (o.length < 2) { toast('선택지를 2개 이상 적어 주세요'); return false; }
+      if (new Set(o).size !== o.length) { toast('같은 선택지가 있어요'); return false; }
+      const poll = { q: qq, o: o.slice(0, 6), multi: !!multi.checked };
+      send({ ext: { data: { poll }, preview: `📊 설문: ${qq}` } }).catch((e) => { console.error(e); toast('설문을 보내지 못했어요'); });
+    });
+    setTimeout(() => q.focus(), 250);
+    return fs;
+  }
+  function chatPollBubble(m) {
+    const p = m.poll || {}, o = p.o || [], votes = m.votes || {};
+    const counts = o.map(() => 0); let people = 0;
+    for (const v of Object.values(votes)) { if (Array.isArray(v) && v.length) { people++; v.forEach((i) => { if (counts[i] != null) counts[i]++; }); } }
+    const mineV = Array.isArray(votes[me.uid]) ? votes[me.uid] : [];
+    const voted = mineV.length > 0;
+    const max = Math.max(1, ...counts);
+    const vote = async (i) => {
+      if (m.pending) return;
+      let next = p.multi ? (mineV.includes(i) ? mineV.filter((x) => x !== i) : [...mineV, i].sort()) : (mineV.includes(i) ? [] : [i]);
+      try { await updateDoc(doc(convRef, 'messages', m.id), { [`votes.${me.uid}`]: next.length ? next : deleteField() }); }
+      catch (e) { console.error(e); toast('투표하지 못했어요'); }
+    };
+    const rows = o.map((t, i) => {
+      const pct = people ? Math.round(counts[i] / people * 100) : 0;
+      return own(h('button', { class: 'cp-opt' + (mineV.includes(i) ? ' on' : '') + (counts[i] === max && voted && counts[i] ? ' top' : ''), type: 'button', onclick: () => vote(i) },
+        h('span', { class: 'cp-bar', style: `width:${voted ? pct : 0}%` }),
+        h('span', { class: 'cp-chk' }, mineV.includes(i) ? '✓' : ''),
+        h('span', { class: 'cp-t' }, t),
+        voted ? h('span', { class: 'cp-c' }, `${counts[i]}`) : null));
+    });
+    const foot = own(h('button', { class: 'cp-foot', type: 'button', onclick: () => showPollVoters(m) },
+      people ? `${people}명 참여 · 누가 골랐는지 보기` : '아직 아무도 투표하지 않았어요'));
+    return h('div', { class: 'bubble rich cpoll' },
+      h('div', { class: 'rc-kind' }, '📊 설문', p.multi ? h('span', { class: 'rc-tag' }, '여러 개 선택') : null),
+      h('div', { class: 'rc-title' }, p.q || ''), ...rows, foot);
+  }
+  function showPollVoters(m) {
+    const p = m.poll || {}, votes = m.votes || {};
+    const list = h('div', { class: 'sheet-list pv-sheet' });
+    (p.o || []).forEach((t, i) => {
+      const who = Object.entries(votes).filter(([, v]) => Array.isArray(v) && v.includes(i)).map(([u]) => u);
+      list.append(h('div', { class: 'pvs-opt' }, h('b', {}, t), h('span', {}, `${who.length}명`)));
+      who.forEach((u) => list.append(h('div', { class: 'row' }, avatar(members.get(u) || { uid: u }, 32), h('div', { class: 'main' }, h('div', { class: 'l1' }, whoName(u))))));
+    });
+    const back = h('div', { class: 'sheet-back fixed', onclick: (e) => { if (e.target === back) back.remove(); } },
+      h('div', { class: 'sheet' }, h('div', { class: 'sheet-title' }, p.q || '설문'), list));
+    document.body.append(back);
+  }
+
+  // ----- 돌림판 -----
+  const WHEEL_COLORS = ['#f472b6', '#60a5fa', '#facc15', '#34d399', '#a78bfa', '#fb923c', '#22d3ee', '#f87171', '#a3e635', '#e879f9', '#38bdf8', '#fbbf24'];
+  function openWheelEditor() {
+    if (needConv()) return;
+    const title = h('input', { class: 'fs-q', type: 'text', maxlength: '40', placeholder: '무엇을 정할까요? (예: 오늘 점심)' });
+    const opts = optionList({ min: 2, max: 12, init: ['', '', ''], place: (i) => `항목 ${i + 1}`, maxLen: 20 });
+    formSheet('돌림판 만들기', h('div', {}, title, opts.el, h('p', { class: 'fs-note' }, '보내면 바로 돌아가고, 모두에게 같은 결과가 보여요.')), '돌리기', () => {
+      const o = opts.values();
+      if (o.length < 2) { toast('항목을 2개 이상 적어 주세요'); return false; }
+      const r = crypto.getRandomValues(new Uint32Array(1))[0] % o.length;
+      const wheel = { t: title.value.trim().slice(0, 40), o: o.slice(0, 12), r };
+      send({ ext: { data: { wheel }, preview: `🎡 돌림판${wheel.t ? ` (${wheel.t})` : ''}: ${o[r]}` } }).catch((e) => { console.error(e); toast('돌림판을 보내지 못했어요'); });
+    });
+  }
+  const spunWheels = new Set(); // 이 화면에서 이미 돌아간 돌림판
+  const wheelEls = new Map(); // 돌아가는 중에 화면을 다시 그려도 같은 돌림판을 그대로 씀
+  function wheelBubble(m) {
+    if (!m.pending && wheelEls.has(m.id)) return wheelEls.get(m.id);
+    const w = m.wheel || {}, o = w.o || [], n = Math.max(1, o.length), seg = 360 / n;
+    const grad = o.map((_, i) => `${WHEEL_COLORS[i % WHEEL_COLORS.length]} ${i * seg}deg ${(i + 1) * seg}deg`).join(',');
+    const disc = h('div', { class: 'wh-disc', style: `background:conic-gradient(${grad})` },
+      ...o.map((t, i) => h('span', { class: 'wh-lbl', style: `transform:rotate(${(i + 0.5) * seg - 90}deg)` }, h('i', {}, t))));
+    const final = 360 * 6 - (((w.r ?? 0) + 0.5) * seg);
+    const result = h('div', { class: 'wh-res' }, `🎉 ${o[w.r] ?? ''}`);
+    const fresh = !m.pending && !spunWheels.has(m.id) && (Date.now() - ms(m.createdAt) < 20000);
+    if (m.pending) { disc.style.transform = 'rotate(0deg)'; result.textContent = '돌리는 중…'; result.classList.add('wait'); }
+    else if (fresh) {
+      spunWheels.add(m.id);
+      disc.style.transform = 'rotate(0deg)'; result.classList.add('wait'); result.textContent = '두구두구…';
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        disc.style.transition = 'transform 4.2s cubic-bezier(.12,.72,.12,1)';
+        disc.style.transform = `rotate(${final}deg)`;
+      }));
+      disc.addEventListener('transitionend', () => { result.classList.remove('wait'); result.textContent = `🎉 ${o[w.r] ?? ''}`; if (navigator.vibrate) navigator.vibrate(30); }, { once: true });
+    } else { spunWheels.add(m.id); disc.style.transform = `rotate(${final}deg)`; }
+    const el = h('div', { class: 'bubble rich wheel' },
+      h('div', { class: 'rc-kind' }, '🎡 돌림판'), w.t ? h('div', { class: 'rc-title' }, w.t) : null,
+      h('div', { class: 'wh-wrap' }, h('div', { class: 'wh-ptr' }), disc, h('div', { class: 'wh-hub' })), result);
+    if (!m.pending) wheelEls.set(m.id, el);
+    return el;
+  }
+
+  // ----- 제비뽑기 -----
+  function openLotsEditor() {
+    if (needConv()) return;
+    const title = h('input', { class: 'fs-q', type: 'text', maxlength: '40', placeholder: '제목 (예: 설거지 당번)' });
+    const memberN = Math.max(2, Math.min(20, members.size || 2));
+    let total = memberN, wins = 1;
+    const tv = h('b', {}, String(total)), wv = h('b', {}, String(wins));
+    const sync = () => { if (wins > total - 1) wins = total - 1; tv.textContent = total; wv.textContent = wins; };
+    const step = (label, get, set, min, max, val) => h('div', { class: 'fs-step' }, h('span', {}, label),
+      h('div', { class: 'fs-stepper' }, h('button', { type: 'button', onclick: () => { set(Math.max(min(), get() - 1)); sync(); } }, '−'), val,
+        h('button', { type: 'button', onclick: () => { set(Math.min(max(), get() + 1)); sync(); } }, '+')));
+    const winTxt = h('input', { type: 'text', maxlength: '20', value: '당첨', placeholder: '당첨' });
+    const loseTxt = h('input', { type: 'text', maxlength: '20', value: '꽝', placeholder: '꽝' });
+    formSheet('제비뽑기 만들기', h('div', {}, title,
+      step('제비 수', () => total, (v) => { total = v; }, () => 2, () => 20, tv),
+      step('당첨 수', () => wins, (v) => { wins = v; }, () => 1, () => total - 1, wv),
+      h('div', { class: 'fs-pair' }, h('label', {}, h('span', {}, '당첨 제비 글자'), winTxt), h('label', {}, h('span', {}, '나머지 제비 글자'), loseTxt)),
+      h('p', { class: 'fs-note' }, '한 사람당 한 장씩 뽑을 수 있어요. 뽑기 전에는 무엇이 들었는지 안 보여요.')), '보내기', () => {
+      const win = winTxt.value.trim() || '당첨', lose = loseTxt.value.trim() || '꽝';
+      const out = Array.from({ length: total }, (_, i) => (i < wins ? win : lose));
+      for (let i = out.length - 1; i > 0; i--) { const j = crypto.getRandomValues(new Uint32Array(1))[0] % (i + 1); [out[i], out[j]] = [out[j], out[i]]; }
+      const lots = { title: title.value.trim().slice(0, 40), out, win };
+      send({ ext: { data: { lots }, preview: `🎟️ ${lots.title || '제비뽑기'}` } }).catch((e) => { console.error(e); toast('제비뽑기를 보내지 못했어요'); });
+    });
+  }
+  function lotsBubble(m) {
+    const L = m.lots || {}, out = L.out || [], draws = m.draws || {};
+    const byTicket = new Map(Object.entries(draws).map(([u, i]) => [i, u]));
+    const mineT = draws[me.uid];
+    const done = Object.keys(draws).length;
+    const draw = async (i) => {
+      if (m.pending || mineT != null || byTicket.has(i)) return;
+      try { await updateDoc(doc(convRef, 'messages', m.id), { [`draws.${me.uid}`]: i }); if (navigator.vibrate) navigator.vibrate(20); }
+      catch (e) { console.error(e); toast('이미 누가 뽑았어요. 다른 제비를 골라 주세요'); }
+    };
+    const cells = out.map((t, i) => {
+      const u = byTicket.get(i);
+      if (u == null) return own(h('button', { class: 'lt-cell' + (mineT == null ? ' can' : ''), type: 'button', disabled: mineT != null || m.pending, onclick: () => draw(i), 'aria-label': `${i + 1}번 제비 뽑기` },
+        h('span', { class: 'lt-num' }, String(i + 1)), h('span', { class: 'lt-q' }, '?')));
+      const isWin = t === L.win;
+      return h('div', { class: 'lt-cell open' + (isWin ? ' win' : '') + (u === me.uid ? ' me' : '') },
+        h('span', { class: 'lt-res' }, t), h('span', { class: 'lt-who' }, whoName(u)));
+    });
+    const myRes = mineT != null ? out[mineT] : null;
+    return h('div', { class: 'bubble rich lots' },
+      h('div', { class: 'rc-kind' }, '🎟️ 제비뽑기'), L.title ? h('div', { class: 'rc-title' }, L.title) : null,
+      h('div', { class: 'lt-grid' + (out.length > 9 ? ' small' : '') }, ...cells),
+      h('div', { class: 'lt-foot' }, myRes != null ? (myRes === L.win ? `🎉 내 결과: ${myRes}` : `내 결과: ${myRes}`) : (m.pending ? '보내는 중…' : '제비를 하나 골라 뽑아 보세요'),
+        h('span', {}, ` · ${done}/${out.length}명 뽑음`)));
+  }
+
 
   function doSendText() {
     const text = ta.value.trim();
@@ -3149,11 +3507,11 @@ function viewChat(cid) {
     send({ quick: kind, level }).catch((e) => { console.error(e); toast('보내지 못했어요'); });
   }
 
-  async function send({ text = '', image = null, w = 0, h: hh = 0, quick = null, level = 1, audio = null, dur = 0, wave = '' }) {
+  async function send({ text = '', image = null, w = 0, h: hh = 0, quick = null, level = 1, audio = null, dur = 0, wave = '', ext = null }) {
     const tempId = 'tmp' + Math.random().toString(36).slice(2);
     const replyTo = replyingTo;
     cancelReply();
-    pending.push({ id: tempId, senderId: me.uid, text, image, w, h: hh, quick, level, audio, dur, wave, replyTo, createdAt: new Date(), pending: true });
+    pending.push({ id: tempId, senderId: me.uid, text, image, w, h: hh, quick, level, audio, dur, wave, replyTo, createdAt: new Date(), pending: true, ...(ext ? ext.data : {}) });
     renderMessages(true);
     try {
       // 첫 메시지를 연달아 보낼 때 대화방을 두 번 만들지 않도록 기다림
@@ -3162,7 +3520,7 @@ function viewChat(cid) {
       let doneCreate = () => {};
       if (isCreate) creating = new Promise((r) => { doneCreate = r; });
       try {
-        await commitSend(isCreate, { text, image, w, h: hh, replyTo, quick, level, audio, dur, wave });
+        await commitSend(isCreate, { text, image, w, h: hh, replyTo, quick, level, audio, dur, wave, ext });
         if (isCreate) created = true;
       } finally {
         if (isCreate) { creating = null; doneCreate(); }
@@ -3173,10 +3531,10 @@ function viewChat(cid) {
     }
   }
 
-  async function commitSend(isCreate, { text, image, w, h: hh, replyTo, quick, level, audio, dur, wave }) {
+  async function commitSend(isCreate, { text, image, w, h: hh, replyTo, quick, level, audio, dur, wave, ext = null }) {
     {
       const now = serverTimestamp();
-      const lastMessage = { text: image ? '' : text.slice(0, 200), image: !!image, senderId: me.uid, at: now, system: false };
+      const lastMessage = { text: image ? '' : (ext ? ext.preview : text).slice(0, 200), image: !!image, senderId: me.uid, at: now, system: false };
       if (quick) Object.assign(lastMessage, { quick, level });
       if (audio) lastMessage.audio = true;
       const b = writeBatch(db);
@@ -3198,6 +3556,7 @@ function viewChat(cid) {
       if (image) Object.assign(msg, { image, w, h: hh });
       if (quick) Object.assign(msg, { quick, level });
       if (audio) Object.assign(msg, { audio, dur, wave });
+      if (ext) Object.assign(msg, ext.data);
       if (replyTo) msg.replyTo = replyTo;
       b.set(doc(collection(convRef, 'messages')), msg);
       await b.commit();
@@ -3365,12 +3724,13 @@ function viewChat(cid) {
     }));
     if (m.image) items.push(item('저장', 'save', '', () => saveMedia(m.image, 'photo', m.createdAt)));
     if (m.audio) items.push(item('저장', 'save', '', () => saveMedia(m.audio, 'voice', m.createdAt)));
+    if (m.file) items.push(item('저장', 'save', '', () => downloadChatFile(m)));
     if (mine && canEditMessage(m)) items.push(item('수정', 'edit', '', () => startEdit(m)));
     if (!mine && m.senderId && m.senderId !== me.uid && !m.system) {
       items.push(item('신고', 'report', 'danger', async () => {
         const u = await getUser(m.senderId).catch(() => null);
         openReportSheet({ kind: 'message', target: m.senderId, targetName: u?.username || '', convId: cid, msgId: m.id,
-          excerpt: m.text || (m.image ? '[사진]' : m.audio ? '[음성]' : '') });
+          excerpt: m.text || (m.image ? '[사진]' : m.audio ? '[음성]' : (extraText(m) || '')) });
       }));
     }
     if (mine) {
@@ -3522,13 +3882,14 @@ function viewChat(cid) {
     try {
       const b = writeBatch(db);
       b.delete(doc(convRef, 'messages', m.id));
+      if (m.file && m.file.id) for (let i = 0; i < Math.min(FILE_MAX_CHUNKS, m.file.n || 0); i++) b.delete(doc(convRef, 'files', `${m.file.id}_${i}`));
       // 지운 게 마지막 메시지면, 메시지함 미리보기를 바로 전 메시지로 바꿈
       const visible = msgs.filter((x) => x.id !== m.id);
       const isLast = msgs.length && msgs[msgs.length - 1].id === m.id;
       if (isLast && conv) {
         const prev = visible[visible.length - 1];
         const lastMessage = prev
-          ? { text: prev.system ? prev.text : (prev.image ? '' : String(prev.text || '').slice(0, 200)), image: !!prev.image, senderId: prev.senderId, at: prev.createdAt, system: !!prev.system }
+          ? { text: prev.system ? prev.text : (prev.image ? '' : (extraText(prev) || String(prev.text || '')).slice(0, 200)), image: !!prev.image, senderId: prev.senderId, at: prev.createdAt, system: !!prev.system }
           : { text: '메시지를 삭제했어요', image: false, senderId: me.uid, at: serverTimestamp(), system: true };
         b.update(convRef, { lastMessage });
       }
@@ -3834,11 +4195,15 @@ function viewChat(cid) {
           onclick: () => showLightbox(m.image, m.createdAt),
         }))
         : m.audio ? voiceBubble(m)
+        : m.file ? fileBubble(m)
+        : m.poll ? chatPollBubble(m)
+        : m.wheel ? wheelBubble(m)
+        : m.lots ? lotsBubble(m)
         : (m.quick && QUICK_KINDS[m.quick])
           ? h('div', { class: `bubble quick-msg q-${m.quick} lv${Math.min(3, Math.max(1, m.level || 1))}`, 'aria-label': QUICK_KINDS[m.quick].preview },
             quickArt(m.quick))
           : (() => { const n = emojiOnlyCount(m.text); return n ? h('div', { class: `bubble emoji-only e${Math.min(n, 4)}` }, m.text) : h('div', { class: 'bubble' }, linkify(m.text)); })();
-      if (!m.pending && !m.system) enableBubbleActions(bubble, m, mine);
+      if (!m.pending && !m.system && !bubble.classList.contains('msg-actions')) enableBubbleActions(bubble, m, mine);
       const stuckPlane = !mine && m.quick === 'plane';
       if (stuckPlane && planeToFly.has(m.id)) {
         const lv = Math.min(3, Math.max(1, m.level || 1));
@@ -4174,10 +4539,53 @@ function viewSearch() {
 // ---------------------------------------------------------------------
 //  ⑥ 알림 (팔로우 요청)
 // ---------------------------------------------------------------------
+// 화면을 오른쪽으로 밀면 뒤로 가기 (손가락을 따라 화면이 밀려나고, 충분히 밀면 이전 화면으로)
+function enableSwipeBack(screen, onBack) {
+  let sx = 0, sy = 0, st = 0, mode = null, dx = 0;
+  const skip = (t) => t.closest?.('input, textarea, select, [contenteditable], .no-swipe-back, .story-tray, .sheet');
+  const W = () => screen.getBoundingClientRect().width || innerWidth;
+  screen.addEventListener('touchstart', (e) => {
+    mode = null; dx = 0;
+    if (e.touches.length !== 1 || skip(e.target)) { mode = 'off'; return; }
+    const t = e.touches[0]; sx = t.clientX; sy = t.clientY; st = performance.now();
+  }, { passive: true });
+  screen.addEventListener('touchmove', (e) => {
+    if (mode === 'off') return;
+    const t = e.touches[0], mx = t.clientX - sx, my = t.clientY - sy;
+    if (mode === null) {
+      if (Math.abs(mx) < 10 && Math.abs(my) < 10) return;
+      if (mx > 0 && Math.abs(mx) > Math.abs(my) * 1.3) { mode = 'back'; sx = t.clientX; screen.classList.add('swiping-back'); }
+      else { mode = 'off'; return; }
+    }
+    if (e.cancelable) e.preventDefault();
+    dx = Math.max(0, t.clientX - sx);
+    screen.style.transition = 'none';
+    screen.style.transform = `translate3d(${dx}px,0,0)`;
+  }, { passive: false });
+  const end = () => {
+    if (mode !== 'back') { mode = null; return; }
+    mode = null;
+    const v = dx / Math.max(1, performance.now() - st);
+    const ease = 'transform .24s cubic-bezier(.2,.8,.2,1)';
+    if (dx > W() * 0.3 || (v > 0.45 && dx > 40)) {
+      screen.style.transition = ease; screen.style.transform = `translate3d(${W()}px,0,0)`;
+      if (navigator.vibrate) navigator.vibrate(8);
+      setTimeout(onBack, 200);
+    } else {
+      screen.style.transition = ease; screen.style.transform = '';
+      setTimeout(() => { screen.classList.remove('swiping-back'); screen.style.transition = ''; }, 260);
+    }
+  };
+  screen.addEventListener('touchend', end);
+  screen.addEventListener('touchcancel', end);
+}
+
 function viewActivity() {
   setTabs(null);
   const list = h('div', { class: 'scroll' });
-  mount(h('div', { class: 'screen' }, header({ back: '#/', title: '알림' }), list));
+  const scr = h('div', { class: 'screen' }, header({ back: '#/', title: '알림' }), list);
+  mount(scr);
+  enableSwipeBack(scr, () => go('#/', { replace: true }));
   enablePullToRefresh(list);
   // 이 화면을 열기 전까지 안 본 알림은 강조 표시
   const offscreen = !!offTarget; // 미리 그리기 중이면 '읽음' 처리 안 함
