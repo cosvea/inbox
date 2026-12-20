@@ -34,6 +34,8 @@
   </div>
   <div id="app"></div>
   <script type="module" src="app.js"></script>
+  <!-- 머핀 지도: 메시지 탭에서 오른쪽으로 밀면 지도가 나와요 (app.js와 따로 작동) -->
+  <script src="muffin-bridge.js" defer></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {}));
