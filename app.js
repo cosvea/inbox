@@ -349,7 +349,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = 'v163';
+const APP_VERSION = 'v164';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -1830,7 +1830,11 @@ addEventListener('resize', () => { if (mapShown) fitMapLayer(); });
 addEventListener('message', (e) => {
   if (e.origin !== location.origin || !mapFrame || e.source !== mapFrame.contentWindow) return;
   const d = e.data || {};
-  if (d.type === 'muffin:ready') mapLayer?.classList.add('ready');
+  if (d.type === 'muffin:ready') {
+    mapLayer?.classList.add('ready');
+    // 지도가 다 준비되기 전에 탭을 열었으면, 준비된 지금 '보이는 중'이라고 다시 알려 줌 (처음 내 위치 맞추기용)
+    if (mapShown) mapFrame?.contentWindow?.postMessage({ type: 'muffin:shown' }, location.origin);
+  }
   else if (d.type === 'muffin:close') go('#/');
   else if (d.type === 'muffin:profile' && typeof d.uid === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(d.uid)) go(`#/u/${d.uid}`);
 });
@@ -2565,17 +2569,17 @@ function viewInbox() {
   });
   const cancelBtn = h('button', { class: 'search-cancel', style: 'display:none' }, '취소');
   const storyTray = h('div', { class: 'story-tray' });
-  mount(h('div', { class: 'screen' },
-    header({
-      left: h('button', { class: 'icon-btn ui-theme-btn', 'aria-label': '스타일', onclick: openUiThemePicker, html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.7 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.8-1.7 1.8-1.7H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/><circle cx="7.5" cy="11" r="1.2" fill="currentColor" stroke="none"/><circle cx="10.5" cy="7.3" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="7.5" r="1.2" fill="currentColor" stroke="none"/></svg>' }),
+  // 아이디가 화면 정가운데 오도록: 왼쪽(버튼 1개)·오른쪽(버튼 2개) 칸 너비를 똑같이
+  const inboxHeader = header({
+      left: h('div', { class: 'hdr-side' }, h('button', { class: 'icon-btn ui-theme-btn', 'aria-label': '스타일', onclick: openUiThemePicker, html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.7 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.8-1.7 1.8-1.7H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/><circle cx="7.5" cy="11" r="1.2" fill="currentColor" stroke="none"/><circle cx="10.5" cy="7.3" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="7.5" r="1.2" fill="currentColor" stroke="none"/></svg>' })),
       titleEl: h('div', { class: 'title big center' }, h('span', { class: 'shimmer' }, me.username)),
       // 인스타처럼 알림(하트)을 홈 화면 위쪽으로
-      right: h('div', { class: 'hdr-btns' },
+      right: h('div', { class: 'hdr-btns hdr-side right' },
         h('button', { class: 'icon-btn act-btn', 'aria-label': '알림', onclick: () => go('#/activity') }, icon('heart'), h('span', { class: 'badge', id: 'badge-activity' })),
         h('button', { class: 'icon-btn', 'aria-label': '새 메시지', onclick: () => go('#/new') }, icon('edit'))),
-    }),
-    list,
-  ));
+    });
+  inboxHeader.classList.add('center-hdr');
+  mount(h('div', { class: 'screen' }, inboxHeader, list));
   // 스토리·검색창도 목록과 함께 스크롤 → 스토리 영역에서 당겨도 새로고침 (인스타그램처럼)
   const listBody = h('div', {});
   const focusBar = h('div', { class: 'focus-bar', style: 'display:none' });

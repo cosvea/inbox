@@ -2313,3 +2313,8 @@ html[data-ui="y2k"] .iab { border: 1.5px solid rgba(255,255,255,.7); }
 .map-layer .mf-wait i { width: 34px; height: 34px; border-radius: 50%; border: 3px solid rgba(255,255,255,.7); border-top-color: #e6261f; animation: mfspin .9s linear infinite; }
 .map-layer.ready .mf-wait { opacity: 0; }
 @keyframes mfspin { to { transform: rotate(360deg); } }
+
+/* 메시지함 위쪽 내 아이디: 양옆 칸 너비를 같게 해서 정가운데 */
+.center-hdr .hdr-side { flex: 1 1 0; min-width: 0; display: flex; align-items: center; }
+.center-hdr .hdr-side.right { justify-content: flex-end; }
+.center-hdr .title.big.center { flex: 0 1 auto; }

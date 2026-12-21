@@ -546,7 +546,7 @@ map.dragPan.enable({linearity:.3,easing:t=>1-Math.pow(1-t,3),deceleration:2600,m
 map.scrollZoom.setWheelZoomRate(1/320);map.scrollZoom.setZoomRate(1/90);
 // 홈 화면에서 열 때 처음 크기가 0이었다가 나중에 정해지는 경우에 대비
 let sized=$('map').clientHeight>0&&$('map').clientWidth>0;
-function fixSize(){const el=$('map');if(!el.clientHeight||!el.clientWidth)return;map.resize();if(!sized){sized=true;map.jumpTo({center:[127.8,36.4],zoom:6})}}
+function fixSize(){const el=$('map');if(!el.clientHeight||!el.clientWidth)return;map.resize();if(!sized){sized=true;if(!window.__mfFocused)map.jumpTo({center:[127.8,36.4],zoom:6})}}
 const mapRO=new ResizeObserver(fixSize);mapRO.observe($('map'));
 addEventListener('pageshow',fixSize);addEventListener('orientationchange',()=>setTimeout(fixSize,300));
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)setTimeout(fixSize,100)});
@@ -1011,7 +1011,7 @@ map.on('touchstart',()=>{$('prof').classList.remove('on');$('pbtn').setAttribute
 // ── inbox와 주고받기 ──
 const post=m=>{try{if(window.parent!==window)window.parent.postMessage(m,location.origin)}catch(_){}};
 addEventListener('message',e=>{if(e.origin!==location.origin)return;const d=e.data||{};
- if(d.type==='muffin:shown'){try{map.resize()}catch(_){}}
+ if(d.type==='muffin:shown'){try{map.resize()}catch(_){}focusMeFirst()}
 });
 const pinEl=(c,op,cf)=>{const d=document.createElement('div');d.className='pin';if(op)d.style.opacity=op;d.innerHTML=`<svg width="22" height="30" viewBox="0 0 22 30"><ellipse cx="11" cy="29" rx="4" ry="1.4" fill="rgba(0,0,0,.28)"/><path d="M11 29C11 29 2 17 2 11a9 9 0 0 1 18 0c0 6-9 18-9 18z" fill="${esc(c)}" stroke="#fff" stroke-width="1.5"/><circle cx="11" cy="11" r="3.4" fill="#fff"/><ellipse cx="7.6" cy="6.6" rx="2.6" ry="1.5" fill="rgba(255,255,255,.75)" transform="rotate(-30 7.6 6.6)"/></svg>${cf?'<i class="cfdot" aria-label="친한 친구">★</i>':''}`;return d};
 const coarse=matchMedia('(pointer:coarse)').matches;
@@ -1104,6 +1104,21 @@ $('lbtn').onclick=()=>{
    const{latitude:a,longitude:o}=p.coords;showMe(o,a);startWatch();goMe(o,a)},()=>{clearTimeout(t);fail()},{enableHighAccuracy:true,timeout:8000,maximumAge:10000})}
  catch(_){clearTimeout(t);fail()}
 };
+// 머핀을 처음 열면 첫 화면을 내 위치로 맞춤 (앱을 켤 때 한 번만)
+// - 위치를 이미 알고 있으면 바로 내 위치에서 시작, 아직 모르면 위치를 받는 대로 날아감
+// - 기다리는 동안 손으로 지도를 움직였으면 억지로 끌고 가지 않음
+var firstFocusDone=false,movedByHand=false;
+map.on('movestart',e=>{if(e&&e.originalEvent)movedByHand=true});
+function focusMeFirst(){
+ if(firstFocusDone)return;firstFocusDone=true;movedByHand=false;
+ const goNow=(lng,lat,anim)=>{if(movedByHand)return;window.__mfFocused=true;const o={center:[lng,lat],zoom:Math.max(map.getZoom(),13)};
+  try{anim?map.flyTo({...o,speed:1.4,curve:1.4,essential:true}):map.jumpTo(o)}catch(_){}};
+ if(meMarker){const p=meMarker.getLngLat();goNow(p.lng,p.lat,false);return}
+ if(!navigator.geolocation)return;
+ const b=$('lbtn');b.classList.add('busy');
+ try{navigator.geolocation.getCurrentPosition(p=>{b.classList.remove('busy');const{latitude:a,longitude:o}=p.coords;showMe(o,a);startWatch();goNow(o,a,true)},
+   ()=>b.classList.remove('busy'),{enableHighAccuracy:true,timeout:10000,maximumAge:60000})}catch(_){b.classList.remove('busy')}
+}
 $('txt').addEventListener('input',()=>{$('cnt').textContent=`${$('txt').value.length} / 100`;$('save').disabled=!$('txt').value.trim()});
 $('compose').addEventListener('submit',async e=>{
  e.preventDefault();const text=$('txt').value.trim();if(!text||!draft)return;
