@@ -570,10 +570,11 @@ map.on('load',async()=>{
 }
  if(kr){geo=kr;map.addSource('kr',{type:'geojson',data:kr,tolerance:.4,maxzoom:11});
   map.addLayer({id:'kr-f',type:'fill',source:'kr',paint:{'fill-color':c.land}});
-  map.addLayer({id:'kr-l',type:'line',source:'kr',paint:{'line-color':c.line,'line-width':['interpolate',['linear'],['zoom'],5,.5,10,1.2]}})}
+  // 시군구 경계선: 멀리서 보면 한국만 회색 선으로 빽빽해 보이므로 축소했을 땐 숨기고, 확대하면 서서히 나타남
+  map.addLayer({id:'kr-l',type:'line',source:'kr',paint:{'line-color':c.line,'line-width':['interpolate',['linear'],['zoom'],5,.5,10,1.2],'line-opacity':['interpolate',['linear'],['zoom'],7,0,8,1]}})}
  if(rd){map.addSource('rd',{type:'geojson',data:rd,tolerance:.4,maxzoom:11});
   const lay={'line-cap':'round','line-join':'round'};
-  map.addLayer({id:'rd-s',type:'line',source:'rd',filter:['!=',['get','t'],'m'],layout:lay,paint:{'line-color':c.road,'line-width':['interpolate',['exponential',1.6],['zoom'],5,.6,9,1.6,13,4]}});
+  map.addLayer({id:'rd-s',type:'line',source:'rd',filter:['!=',['get','t'],'m'],layout:lay,paint:{'line-color':c.road,'line-width':['interpolate',['exponential',1.6],['zoom'],5,.6,9,1.6,13,4],'line-opacity':['interpolate',['linear'],['zoom'],7,0,8,1]}});
   map.addLayer({id:'rd-m',type:'line',source:'rd',filter:['==',['get','t'],'m'],layout:lay,paint:{'line-color':'#f29d00','line-width':['interpolate',['exponential',1.6],['zoom'],5,1,9,2.4,13,5.5]}})}
  // 지역 이름: GPU가 직접 그리고 겹침도 매 프레임 알아서 정리함 (시도 → 시군구 → 읍면동, 큰 지역 우선)
  try{
@@ -1104,13 +1105,14 @@ $('lbtn').onclick=()=>{
    const{latitude:a,longitude:o}=p.coords;showMe(o,a);startWatch();goMe(o,a)},()=>{clearTimeout(t);fail()},{enableHighAccuracy:true,timeout:8000,maximumAge:10000})}
  catch(_){clearTimeout(t);fail()}
 };
-// 머핀을 처음 열면 첫 화면을 내 위치로 맞춤 (앱을 켤 때 한 번만)
+// 머핀(지도 탭)을 열 때마다 화면을 내 위치로 맞춤
 // - 위치를 이미 알고 있으면 바로 내 위치에서 시작, 아직 모르면 위치를 받는 대로 날아감
 // - 기다리는 동안 손으로 지도를 움직였으면 억지로 끌고 가지 않음
-var firstFocusDone=false,movedByHand=false;
+// - 다른 탭에 갔다가 지도 탭으로 돌아올 때마다 다시 내 위치로 맞춤
+var movedByHand=false;
 map.on('movestart',e=>{if(e&&e.originalEvent)movedByHand=true});
 function focusMeFirst(){
- if(firstFocusDone)return;firstFocusDone=true;movedByHand=false;
+ movedByHand=false;
  const goNow=(lng,lat,anim)=>{if(movedByHand)return;window.__mfFocused=true;const o={center:[lng,lat],zoom:Math.max(map.getZoom(),13)};
   try{anim?map.flyTo({...o,speed:1.4,curve:1.4,essential:true}):map.jumpTo(o)}catch(_){}};
  if(meMarker){const p=meMarker.getLngLat();goNow(p.lng,p.lat,false);return}
