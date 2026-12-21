@@ -2252,6 +2252,7 @@ html[data-ui="y2k"] .iab { border: 1.5px solid rgba(255,255,255,.7); }
 .wh-lbl i { position: absolute; right: 12px; top: 0; transform: translateY(-50%); max-width: 68px; font-style: normal; font-size: 13px; font-weight: 800; color: #1f2937; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; text-shadow: 0 0 3px rgba(255,255,255,.85); }
 .wh-ptr { position: absolute; left: 50%; top: -8px; transform: translateX(-50%); width: 0; height: 0; border-left: 11px solid transparent; border-right: 11px solid transparent; border-top: 20px solid #e11d48; z-index: 2; filter: drop-shadow(0 2px 2px rgba(0,0,0,.25)); }
 .wh-hub { position: absolute; left: 50%; top: 50%; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.3); z-index: 2; }
+@keyframes whSpin { from { transform: rotate(0deg); } to { transform: rotate(var(--wh-final, 2160deg)); } }
 .wh-res { text-align: center; font-size: 17px; font-weight: 800; margin-top: 8px; overflow-wrap: anywhere; }
 .wh-res.wait { color: var(--fg2); font-size: 14px; font-weight: 600; }
 /* 제비뽑기 */
@@ -2280,3 +2281,35 @@ html[data-ui="y2k"] .iab { border: 1.5px solid rgba(255,255,255,.7); }
 /* 메시지함 상단 고정 */
 .pin-ic { display: grid; color: var(--fg2); flex-shrink: 0; margin-left: 6px; transform: rotate(-20deg); }
 .pin-ic svg { width: 15px; height: 15px; }
+
+
+/* ---------- 나에게 메모 (채팅방 모양) ---------- */
+.memo-screen .messages { padding-top: 12px; }
+.memo-row { align-items: flex-end; }
+.memo-t { font-size: 11px; color: var(--fg2); margin: 0 6px 2px 0; white-space: nowrap; flex-shrink: 0; }
+.memo-row .col { max-width: 78%; }
+.memo-row .bubble { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; transition: transform .15s ease; cursor: pointer; }
+.memo-row .bubble.pressing { transform: scale(.96); }
+.memo-intro { margin: auto 0; }
+.memo-intro-ic { width: 52px; height: 52px; margin: 0 auto 4px; color: var(--fg2); }
+.memo-intro-ic svg { width: 100%; height: 100%; }
+.memo-sheet { padding: 8px 12px max(12px, var(--safe-bottom)); }
+.memo-prev { padding: 12px 8px; font-size: 14px; color: var(--fg2); white-space: pre-wrap; overflow-wrap: anywhere; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.memo-act { display: block; width: 100%; padding: 14px 8px; font-size: 16px; text-align: center; border-radius: 12px; }
+.memo-act:active { background: var(--fill-ghost-hover, rgba(128,128,128,.12)); }
+.memo-act.danger { color: #e5484d; font-weight: 600; }
+/* 나에게 메모 아이콘 (메시지함 줄 · 메모 화면 위쪽) */
+.memo-av { flex-shrink: 0; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; }
+.memo-av svg { width: 50%; height: 50%; }
+.memo-av svg path:last-child { stroke: var(--accent) !important; }
+
+/* ---------- 지도 탭 ---------- */
+.map-screen { background: #a3f6f9; }
+.map-layer { position: absolute; z-index: 55; left: 0; top: 0; width: 100%; height: 100%;
+  transform: translate3d(-100%,0,0); visibility: hidden; will-change: transform; background: #a3f6f9; touch-action: none; }
+.map-layer.on { visibility: visible; }
+.map-layer iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; background: transparent; }
+.map-layer .mf-wait { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; transition: opacity .3s; }
+.map-layer .mf-wait i { width: 34px; height: 34px; border-radius: 50%; border: 3px solid rgba(255,255,255,.7); border-top-color: #e6261f; animation: mfspin .9s linear infinite; }
+.map-layer.ready .mf-wait { opacity: 0; }
+@keyframes mfspin { to { transform: rotate(360deg); } }

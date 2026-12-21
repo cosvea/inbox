@@ -1,13 +1,12 @@
 // 서비스 워커: 앱 화면 파일을 저장해 두어 빨리 열리게 하고, "홈 화면에 추가"를 가능하게 해요.
 // 파일을 고쳐서 다시 올릴 때는 아래 버전 숫자를 올려 주세요. (예: v2 → v3)
-const CACHE = 'dm-shell-v162';
+const CACHE = 'dm-shell-v163';
 const SHELL = [
   './',
   './index.html',
   './style.css',
   './app.js',
   './firebase-config.js',
-  './muffin-bridge.js',
   './manifest.webmanifest',
   './manifest-tablet.webmanifest',
   './icons/icon-192.png',
@@ -112,7 +111,9 @@ self.addEventListener('notificationclick', (e) => {
   const url = (e.notification.data && e.notification.data.url) || '#/';
   e.waitUntil((async () => {
     const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    const win = wins.find((w) => w.url.startsWith(self.registration.scope)) || wins[0];
+    // 지도(map.html)는 앱 안에 들어 있는 창이라, 알림을 누르면 앱 창 쪽으로 보내야 해요
+    const appWins = wins.filter((w) => !/map\.html/.test(w.url));
+    const win = appWins.find((w) => w.url.startsWith(self.registration.scope)) || appWins[0];
     if (win) {
       win.postMessage({ type: 'open', url });
       try { await win.focus(); } catch { /* 무시 */ }

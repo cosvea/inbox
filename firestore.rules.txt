@@ -10,6 +10,9 @@ service cloud.firestore {
     function signedIn() { return request.auth != null; }
     function userPath(uid) { return /databases/$(database)/documents/users/$(uid); }
     function isPrivate(uid) { return get(userPath(uid)).data.get('isPrivate', false) == true; }
+    // 차단: blocks/{차단한사람}_{차단당한사람}
+    function blockPath(blocker, blocked) { return /databases/$(database)/documents/blocks/$(blocker + '_' + blocked); }
+    function blockedBy(other) { return exists(blockPath(other, request.auth.uid)); }
     function acceptedFollower(follower, followee) {
       let p = /databases/$(database)/documents/follows/$(follower + '_' + followee);
       return exists(p) && get(p).data.status == 'accepted';
@@ -21,19 +24,60 @@ service cloud.firestore {
       allow list: if false;
       allow create: if signedIn()
         && name.matches('^[a-z0-9._]{3,20}$')
-        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.keys().hasOnly(['uid', 'email'])
         && request.resource.data.uid == request.auth.uid
+        // 로그인용 이메일은 본인 계정의 것만 적을 수 있음
+        && (!('email' in request.resource.data) || request.resource.data.email == request.auth.token.email)
         && getAfter(userPath(request.auth.uid)).data.usernameLower == name;
-      allow update, delete: if false;
+      // 이메일 인증을 마치면 공개된 아이디 문서에서 로그인용 이메일을 지울 수 있음
+      allow update: if signedIn() && resource.data.uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == request.auth.uid;
+      // 계정 탈퇴: 내 아이디만 지울 수 있음 (지우면 다른 사람이 그 아이디로 가입 가능)
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
     }
 
     // ---------------- 프로필 ----------------
     function validProfile(d) {
-      return d.keys().hasOnly(['username', 'usernameLower', 'displayName', 'bio', 'photo', 'isPrivate', 'createdAt'])
+      return d.keys().hasOnly(['username', 'usernameLower', 'displayName', 'bio', 'photo', 'isPrivate', 'createdAt', 'usernameChangedAt', 'focusUntil', 'nameKeys', 'activeAt', 'showActivity'])
+        // 활동 상태: 마지막 활동 시각(지금보다 미래는 안 됨), 표시 여부
+        && (!('activeAt' in d) || (d.activeAt is timestamp && d.activeAt <= request.time + duration.value(1, 'm')))
+        && (!('showActivity' in d) || d.showActivity is bool)
         && d.displayName is string && d.displayName.size() <= 30
+        // 이름 검색용 조각 (1~3글자)
+        && (!('nameKeys' in d) || (d.nameKeys is list && d.nameKeys.size() <= 100))
         && d.bio is string && d.bio.size() <= 150
         && d.photo is string && d.photo.size() <= 150000
         && d.isPrivate is bool;
+    }
+
+    // 집중모드: 켤 때는 지금부터 24시간 안쪽까지, 켜져 있는 동안에는 끄거나 줄일 수 없음 (늘리는 건 가능)
+    function validFocus() {
+      let n = request.resource.data;
+      let o = resource.data;
+      return n.get('focusUntil', null) == o.get('focusUntil', null)
+        || ('focusUntil' in n && n.focusUntil is timestamp
+            && n.focusUntil > request.time && n.focusUntil <= request.time + duration.value(24, 'h')
+            && (o.get('focusUntil', null) == null || o.focusUntil <= request.time || n.focusUntil >= o.focusUntil));
+    }
+
+    // 아이디를 안 바꾸는 수정
+    function sameUsername() {
+      return request.resource.data.username == resource.data.username
+        && request.resource.data.usernameLower == resource.data.usernameLower
+        && request.resource.data.get('usernameChangedAt', null) == resource.data.get('usernameChangedAt', null);
+    }
+    // 아이디 변경: 2주에 한 번, 새 아이디를 내 것으로 등록하고 예전 아이디는 놓아줘야 함
+    function validUsernameChange(uid) {
+      let n = request.resource.data;
+      let o = resource.data;
+      return n.usernameLower.matches('^[a-z0-9._]{3,20}$')
+        && n.username == n.usernameLower
+        && n.usernameLower != o.usernameLower
+        && n.usernameChangedAt == request.time
+        && (o.get('usernameChangedAt', null) == null || request.time > o.usernameChangedAt + duration.value(14, 'd'))
+        && getAfter(/databases/$(database)/documents/usernames/$(n.usernameLower)).data.uid == uid
+        && !existsAfter(/databases/$(database)/documents/usernames/$(o.usernameLower));
     }
 
     match /users/{uid} {
@@ -42,15 +86,16 @@ service cloud.firestore {
         && validProfile(request.resource.data)
         && request.resource.data.username == request.resource.data.usernameLower
         && request.resource.data.createdAt == request.time
-        // app.js의 ID_DOMAIN을 바꾸면 여기도 똑같이 바꿔야 해요
-        && request.auth.token.email == request.resource.data.usernameLower + '@users.dmapp.example'
+        && !('usernameChangedAt' in request.resource.data)
+        && !('focusUntil' in request.resource.data)
         && getAfter(/databases/$(database)/documents/usernames/$(request.resource.data.usernameLower)).data.uid == uid;
       allow update: if signedIn() && request.auth.uid == uid
         && validProfile(request.resource.data)
-        && request.resource.data.username == resource.data.username
-        && request.resource.data.usernameLower == resource.data.usernameLower
-        && request.resource.data.createdAt == resource.data.createdAt;
-      allow delete: if false;
+        && request.resource.data.createdAt == resource.data.createdAt
+        && validFocus()
+        && (sameUsername() || validUsernameChange(uid));
+      // 계정 탈퇴: 내 프로필만 지울 수 있음
+      allow delete: if signedIn() && request.auth.uid == uid;
     }
 
     // ---------------- 팔로우 ----------------
@@ -63,6 +108,9 @@ service cloud.firestore {
         && request.resource.data.followee != request.auth.uid
         && fid == request.auth.uid + '_' + request.resource.data.followee
         && exists(userPath(request.resource.data.followee))
+        // 서로 한쪽이라도 차단했으면 팔로우 불가
+        && !blockedBy(request.resource.data.followee)
+        && !exists(blockPath(request.auth.uid, request.resource.data.followee))
         && ((isPrivate(request.resource.data.followee) && request.resource.data.status == 'pending')
             || (!isPrivate(request.resource.data.followee) && request.resource.data.status == 'accepted'));
       // 비공개 계정 주인이 요청을 수락
@@ -74,6 +122,382 @@ service cloud.firestore {
       // 언팔로우(내가) 또는 팔로워 삭제/요청 거절(상대가)
       allow delete: if signedIn()
         && (resource.data.follower == request.auth.uid || resource.data.followee == request.auth.uid);
+    }
+
+    // ---------------- 스토리 (24시간) ----------------
+    // public = 공개 계정의 일반 스토리 → 누구나 볼 수 있음
+    // audience = 올릴 때의 팔로워(또는 친한 친구) 목록 → 그 사람들은 항상 볼 수 있음
+    function storyPath(sid) { return /databases/$(database)/documents/stories/$(sid); }
+    function canSeeStory(st) {
+      return request.auth.uid == st.author
+        || (st.public == true && st.closeFriends == false)
+        || request.auth.uid in st.audience;
+    }
+    function validOpt(p, i) { return p.o.size() <= i || (p.o[i] is string && p.o[i].size() > 0 && p.o[i].size() <= 24); }
+    function validPoll(p) {
+      return p is map && p.keys().hasOnly(['q', 'o', 'x', 'y', 's', 'r'])
+        && p.q is string && p.q.size() <= 80
+        && p.o is list && p.o.size() >= 2 && p.o.size() <= 4
+        && validOpt(p, 0) && validOpt(p, 1) && validOpt(p, 2) && validOpt(p, 3)
+        && p.x is number && p.x >= 0 && p.x <= 1 && p.y is number && p.y >= 0 && p.y <= 1
+        && p.s is number && p.s >= 0.2 && p.s <= 1 && p.r is number && p.r >= -4 && p.r <= 4;
+    }
+    match /stories/{sid} {
+      allow read: if signedIn() && canSeeStory(resource.data);
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['author', 'caption', 'closeFriends', 'public', 'audience', 'createdAt', 'expiresAt', 'w', 'h', 'capX', 'capY', 'poll'])
+        // 투표 스티커 (질문·답 두 개·위치)
+        && (!('poll' in request.resource.data) || validPoll(request.resource.data.poll))
+        // 글자 위치 (사진 기준 0~1)
+        && request.resource.data.get('capX', 0.5) is number && request.resource.data.get('capX', 0.5) >= 0 && request.resource.data.get('capX', 0.5) <= 1
+        && request.resource.data.get('capY', 0.5) is number && request.resource.data.get('capY', 0.5) >= 0 && request.resource.data.get('capY', 0.5) <= 1
+        && request.resource.data.author == request.auth.uid
+        // 공개 계정의 일반 스토리만 public
+        && request.resource.data.public == (!isPrivate(request.auth.uid) && request.resource.data.closeFriends == false)
+        && request.resource.data.caption is string && request.resource.data.caption.size() <= 200
+        && request.resource.data.closeFriends is bool
+        && request.resource.data.audience is list && request.resource.data.audience.size() <= 1000
+        && request.resource.data.createdAt == request.time
+        // 24시간 뒤 (폰 시계가 조금 틀려도 되도록 23~25시간 허용)
+        && request.resource.data.expiresAt is timestamp
+        && request.resource.data.expiresAt > request.time + duration.value(23, 'h')
+        && request.resource.data.expiresAt < request.time + duration.value(25, 'h');
+      // 비공개 계정으로 바꾸면 올려 둔 스토리를 팔로워 전용으로 돌릴 수 있음
+      allow update: if signedIn() && resource.data.author == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['public'])
+        && request.resource.data.public == false;
+      allow delete: if signedIn() && resource.data.author == request.auth.uid;
+
+      // 스토리 사진 (목록을 빠르게 불러오도록 따로 저장)
+      match /media/{mid} {
+        allow read: if signedIn() && canSeeStory(get(storyPath(sid)).data);
+        allow create: if signedIn()
+          && getAfter(storyPath(sid)).data.author == request.auth.uid
+          && request.resource.data.keys().hasOnly(['image'])
+          && request.resource.data.image is string && request.resource.data.image.size() <= 900000;
+        allow update: if false;
+        allow delete: if signedIn() && get(storyPath(sid)).data.author == request.auth.uid;
+      }
+      // 투표 수(선택지별 c0~c3): 올린 사람이 0으로 만들고, 투표한 사람은 자기 표와 함께 정확히 1만 올릴 수 있음
+      match /poll/{pid} {
+        allow read: if signedIn() && pid == 'tally'
+          && (get(storyPath(sid)).data.author == request.auth.uid || canSeeStory(get(storyPath(sid)).data));
+        allow create: if signedIn() && pid == 'tally'
+          && getAfter(storyPath(sid)).data.author == request.auth.uid
+          && request.resource.data.keys().hasOnly(['c0', 'c1', 'c2', 'c3'])
+          && request.resource.data.c0 == 0 && request.resource.data.c1 == 0 && request.resource.data.c2 == 0 && request.resource.data.c3 == 0;
+        allow update: if signedIn() && pid == 'tally'
+          && canSeeStory(get(storyPath(sid)).data)
+          && get(storyPath(sid)).data.author != request.auth.uid
+          && !exists(/databases/$(database)/documents/stories/$(sid)/votes/$(request.auth.uid))
+          && existsAfter(/databases/$(database)/documents/stories/$(sid)/votes/$(request.auth.uid))
+          && (
+            (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['c0']) && request.resource.data.c0 == resource.data.c0 + 1
+              && getAfter(/databases/$(database)/documents/stories/$(sid)/votes/$(request.auth.uid)).data.c == 0) || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['c1']) && request.resource.data.c1 == resource.data.c1 + 1
+              && getAfter(/databases/$(database)/documents/stories/$(sid)/votes/$(request.auth.uid)).data.c == 1) || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['c2']) && request.resource.data.c2 == resource.data.c2 + 1
+              && getAfter(/databases/$(database)/documents/stories/$(sid)/votes/$(request.auth.uid)).data.c == 2) || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['c3']) && request.resource.data.c3 == resource.data.c3 + 1
+              && getAfter(/databases/$(database)/documents/stories/$(sid)/votes/$(request.auth.uid)).data.c == 3)
+          );
+        allow delete: if signedIn() && get(storyPath(sid)).data.author == request.auth.uid;
+      }
+      // 내 표: 한 번만, 바꾸거나 지울 수 없음. 올린 사람과 나만 볼 수 있음
+      match /votes/{voter} {
+        allow read: if signedIn() && (voter == request.auth.uid || get(storyPath(sid)).data.author == request.auth.uid);
+        allow create: if signedIn() && voter == request.auth.uid
+          && canSeeStory(get(storyPath(sid)).data)
+          && get(storyPath(sid)).data.author != request.auth.uid
+          && request.resource.data.keys().hasOnly(['c', 'at'])
+          && request.resource.data.c is int && request.resource.data.c >= 0 && request.resource.data.c <= 3
+          && request.resource.data.c < get(storyPath(sid)).data.poll.o.size()  // 있는 선택지에만
+          && request.resource.data.at == request.time
+          // 투표 수도 같이 1 올렸는지
+          && (
+            (request.resource.data.c == 0
+              && getAfter(/databases/$(database)/documents/stories/$(sid)/poll/tally).data.c0 == get(/databases/$(database)/documents/stories/$(sid)/poll/tally).data.c0 + 1) || (request.resource.data.c == 1
+              && getAfter(/databases/$(database)/documents/stories/$(sid)/poll/tally).data.c1 == get(/databases/$(database)/documents/stories/$(sid)/poll/tally).data.c1 + 1) || (request.resource.data.c == 2
+              && getAfter(/databases/$(database)/documents/stories/$(sid)/poll/tally).data.c2 == get(/databases/$(database)/documents/stories/$(sid)/poll/tally).data.c2 + 1) || (request.resource.data.c == 3
+              && getAfter(/databases/$(database)/documents/stories/$(sid)/poll/tally).data.c3 == get(/databases/$(database)/documents/stories/$(sid)/poll/tally).data.c3 + 1)
+          );
+        allow update, delete: if false;
+      }
+      // 본 사람: 볼 수 있는 사람만 기록, 올린 사람만 목록 확인 (+ 하트 liked)
+      match /views/{viewer} {
+        allow create: if signedIn() && viewer == request.auth.uid
+          && canSeeStory(get(storyPath(sid)).data)
+          && get(storyPath(sid)).data.author != request.auth.uid
+          && request.resource.data.keys().hasOnly(['at', 'liked']) && request.resource.data.at == request.time
+          && (!('liked' in request.resource.data) || request.resource.data.liked is bool);
+        // 내 기록은 나도 읽을 수 있음 (하트 눌렀는지 확인)
+        allow read: if signedIn() && (viewer == request.auth.uid || get(storyPath(sid)).data.author == request.auth.uid);
+        // 하트만 켜고 끌 수 있음
+        allow update: if signedIn() && viewer == request.auth.uid
+          && canSeeStory(get(storyPath(sid)).data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['liked'])
+          && request.resource.data.liked is bool;
+        allow delete: if false;
+      }
+    }
+
+    // 친한 친구 목록: 나만 보고 고칠 수 있어요
+    match /closeFriends/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow write: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['uids'])
+        && request.resource.data.uids is list && request.resource.data.uids.size() <= 500;
+    }
+
+    // ---------------- 담벼락 (프로필 타임라인) ----------------
+    // 보기: 주인 / 공개 계정이면 누구나 / 비공개면 팔로워
+    // 쓰기: 주인 / 서로 팔로우하는 친구
+    match /walls/{owner}/posts/{pid} {
+      function canReadWall() {
+        return request.auth.uid == owner
+          || ((!isPrivate(owner) || acceptedFollower(request.auth.uid, owner)) && !blockedBy(owner));
+      }
+      function canWriteWall() {
+        return request.auth.uid == owner
+          || (acceptedFollower(request.auth.uid, owner) && acceptedFollower(owner, request.auth.uid));
+      }
+      function postPath() { return /databases/$(database)/documents/walls/$(owner)/posts/$(pid); }
+
+      allow read: if signedIn() && canReadWall();
+      allow create: if signedIn() && canWriteWall()
+        && request.resource.data.keys().hasOnly(['author', 'text', 'createdAt', 'likes', 'commentCount'])
+        && request.resource.data.author == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.likes == []
+        && request.resource.data.commentCount == 0
+        // 글만 (사진 없음)
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 2000;
+      // 좋아요(나만 넣고 빼기) 또는 댓글 수(1씩)
+      allow update: if signedIn() && canReadWall() && (
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes'])
+          && ((request.resource.data.likes.hasAll(resource.data.likes)
+               && request.resource.data.likes.removeAll(resource.data.likes) == [request.auth.uid])
+            || (resource.data.likes.hasAll(request.resource.data.likes)
+               && resource.data.likes.removeAll(request.resource.data.likes) == [request.auth.uid])))
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['commentCount'])
+          && (request.resource.data.commentCount == resource.data.commentCount + 1
+              || request.resource.data.commentCount == resource.data.commentCount - 1))
+      );
+      allow delete: if signedIn() && (resource.data.author == request.auth.uid || request.auth.uid == owner);
+
+      match /comments/{cid} {
+        allow read: if signedIn() && canReadWall();
+        allow create: if signedIn() && canReadWall()
+          && request.resource.data.keys().hasOnly(['author', 'text', 'createdAt'])
+          && request.resource.data.author == request.auth.uid
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 500;
+        allow update: if false;
+        allow delete: if signedIn() && (resource.data.author == request.auth.uid
+          || request.auth.uid == owner
+          || get(postPath()).data.author == request.auth.uid);
+      }
+    }
+
+    // ---------------- Q&A (Asked처럼 질문·답변) ----------------
+    // 질문: 볼 수 있는 사람(공개 계정은 누구나, 비공개는 팔로워)이 보냄
+    // 답변 전 질문: 주인과 보낸 사람만 / 답변한 질문: 볼 수 있는 사람 모두
+    // 익명 질문은 보낸 사람을 private/meta에 따로 저장해서 보낸 사람만 볼 수 있음
+    // ---------------- 스토리 보관함 (기한 지난 내 스토리 · 나만) ----------------
+    function validStoryMeta(d) {
+      return d.caption is string && d.caption.size() <= 200
+        && d.capX is number && d.capX >= 0 && d.capX <= 1
+        && d.capY is number && d.capY >= 0 && d.capY <= 1
+        && d.w is number && d.h is number && d.at is timestamp;
+    }
+    match /storyArchive/{owner}/items/{sid} {
+      allow read, delete: if signedIn() && request.auth.uid == owner;
+      allow create: if signedIn() && request.auth.uid == owner
+        && request.resource.data.keys().hasOnly(['caption', 'capX', 'capY', 'w', 'h', 'at', 'thumb'])
+        && validStoryMeta(request.resource.data)
+        && request.resource.data.thumb is string && request.resource.data.thumb.size() <= 30000;
+      allow update: if false;
+      match /media/{mid} {
+        allow read, delete: if signedIn() && request.auth.uid == owner;
+        allow create: if signedIn() && request.auth.uid == owner
+          && request.resource.data.keys().hasOnly(['image'])
+          && request.resource.data.image is string && request.resource.data.image.size() <= 900000;
+        allow update: if false;
+      }
+    }
+
+    // ---------------- 하이라이트 (프로필을 볼 수 있는 사람이 봄) ----------------
+    function canSeeProfileOf(owner) {
+      return request.auth.uid == owner
+        || ((!isPrivate(owner) || acceptedFollower(request.auth.uid, owner)) && !blockedBy(owner));
+    }
+    match /highlights/{owner}/list/{hid} {
+      function validHl(d) {
+        return d.keys().hasOnly(['title', 'cover', 'count', 'createdAt', 'updatedAt'])
+          && d.title is string && d.title.size() > 0 && d.title.size() <= 20
+          && d.cover is string && d.cover.size() <= 30000
+          && d.count is int && d.count >= 0 && d.count <= 100
+          && d.updatedAt == request.time;
+      }
+      allow read: if signedIn() && canSeeProfileOf(owner);
+      allow create: if signedIn() && request.auth.uid == owner
+        && validHl(request.resource.data) && request.resource.data.createdAt == request.time;
+      allow update: if signedIn() && request.auth.uid == owner
+        && validHl(request.resource.data) && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if signedIn() && request.auth.uid == owner;
+
+      match /items/{iid} {
+        allow read: if signedIn() && canSeeProfileOf(owner);
+        allow create: if signedIn() && request.auth.uid == owner
+          && request.resource.data.keys().hasOnly(['caption', 'capX', 'capY', 'w', 'h', 'at', 'addedAt'])
+          && validStoryMeta(request.resource.data)
+          && request.resource.data.addedAt == request.time;
+        allow update: if false;
+        allow delete: if signedIn() && request.auth.uid == owner;
+        match /media/{mid} {
+          allow read: if signedIn() && canSeeProfileOf(owner);
+          allow create: if signedIn() && request.auth.uid == owner
+            && request.resource.data.keys().hasOnly(['image'])
+            && request.resource.data.image is string && request.resource.data.image.size() <= 900000;
+          allow update: if false;
+          allow delete: if signedIn() && request.auth.uid == owner;
+        }
+      }
+    }
+
+    // ---------------- 집중 기록 (나만) ----------------
+    match /focusLog/{uid} {
+      allow read, delete: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['sessions'])
+        && request.resource.data.sessions is list && request.resource.data.sessions.size() <= 40;
+    }
+
+    match /qna/{owner}/questions/{qid} {
+      function canSeeOwner() {
+        return request.auth.uid == owner
+          || ((!isPrivate(owner) || acceptedFollower(request.auth.uid, owner)) && !blockedBy(owner));
+      }
+      function metaPath() { return /databases/$(database)/documents/qna/$(owner)/questions/$(qid)/private/meta; }
+
+      allow get: if signedIn() && (request.auth.uid == owner
+        || (resource.data.answered == true && canSeeOwner())
+        || (exists(metaPath()) && get(metaPath()).data.author == request.auth.uid));
+      allow list: if signedIn() && (request.auth.uid == owner
+        || (resource.data.answered == true && canSeeOwner()));
+      allow create: if signedIn() && request.auth.uid != owner && canSeeOwner()
+        && request.resource.data.keys().hasOnly(['text', 'anonymous', 'author', 'createdAt', 'answered', 'answer'])
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 300
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.answered == false && request.resource.data.answer == ''
+        && request.resource.data.anonymous is bool
+        && ((request.resource.data.anonymous == true && !('author' in request.resource.data))
+            || (request.resource.data.anonymous == false && request.resource.data.author == request.auth.uid))
+        && getAfter(metaPath()).data.author == request.auth.uid;
+      // 답변: 주인만
+      allow update: if signedIn() && request.auth.uid == owner
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['answer', 'answered', 'answeredAt'])
+        && request.resource.data.answered == true
+        && request.resource.data.answer is string
+        && request.resource.data.answer.size() > 0 && request.resource.data.answer.size() <= 1000;
+      // 삭제: 주인, 또는 보낸 사람
+      allow delete: if signedIn() && (request.auth.uid == owner
+        || (exists(metaPath()) && get(metaPath()).data.author == request.auth.uid));
+
+      match /private/{docId} {
+        allow read: if signedIn() && resource.data.author == request.auth.uid;
+        allow create: if signedIn() && docId == 'meta'
+          && request.resource.data.keys().hasOnly(['author'])
+          && request.resource.data.author == request.auth.uid;
+        allow update: if false;
+        allow delete: if signedIn() && (resource.data.author == request.auth.uid || request.auth.uid == owner);
+      }
+    }
+
+    // ---------------- 인증된 이메일 목록 (주소 대신 해시) ----------------
+    // 같은 이메일을 두 계정에서 인증하려 할 때 미리 안내하기 위한 것
+    match /emails/{h} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if signedIn()
+        && request.auth.token.email_verified == true
+        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == request.auth.uid
+        && h.size() == 64;
+      allow update: if false;
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+
+    // ---------------- 차단 ----------------
+    // 신고: 쓰기만 가능 (읽기·수정·삭제는 운영자가 Firebase 콘솔에서만)
+    match /reports/{rid} {
+      allow read, update, delete: if false;
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['reporter', 'target', 'kind', 'reason', 'detail', 'convId', 'msgId', 'storyId', 'excerpt', 'createdAt'])
+        && request.resource.data.reporter == request.auth.uid
+        && request.resource.data.target is string && request.resource.data.target.size() > 0 && request.resource.data.target.size() <= 128
+        && request.resource.data.kind in ['user', 'message', 'story']
+        && request.resource.data.reason is string && request.resource.data.reason.size() > 0 && request.resource.data.reason.size() <= 40
+        && (!('detail' in request.resource.data) || (request.resource.data.detail is string && request.resource.data.detail.size() <= 500))
+        && (!('excerpt' in request.resource.data) || (request.resource.data.excerpt is string && request.resource.data.excerpt.size() <= 1000))
+        && (!('convId' in request.resource.data) || (request.resource.data.convId is string && request.resource.data.convId.size() <= 200))
+        && (!('msgId' in request.resource.data) || (request.resource.data.msgId is string && request.resource.data.msgId.size() <= 200))
+        && (!('storyId' in request.resource.data) || (request.resource.data.storyId is string && request.resource.data.storyId.size() <= 200))
+        && request.resource.data.createdAt == request.time;
+    }
+
+    match /blocks/{bid} {
+      // 확인용: 내가 한 차단, 또는 나를 차단했는지(앱이 화면을 바꾸기 위해)
+      allow get: if signedIn() && (resource == null
+        || resource.data.blocker == request.auth.uid || resource.data.blocked == request.auth.uid);
+      allow list: if signedIn() && resource.data.blocker == request.auth.uid;
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['blocker', 'blocked', 'createdAt'])
+        && request.resource.data.blocker == request.auth.uid
+        && request.resource.data.blocked != request.auth.uid
+        && bid == request.auth.uid + '_' + request.resource.data.blocked
+        && request.resource.data.createdAt == request.time;
+      allow update: if false;
+      allow delete: if signedIn() && resource.data.blocker == request.auth.uid;
+    }
+
+    // ---------------- 전화 (음성·영상) ----------------
+    // 연결 정보만 주고받고, 목소리·영상은 폰끼리 직접 오가요.
+    match /calls/{callId} {
+      function isParty() {
+        return request.auth.uid == resource.data.caller || request.auth.uid == resource.data.callee;
+      }
+      allow read: if signedIn() && isParty();
+      // 비공개 계정에는 그 계정을 팔로우(수락됨)한 사람만 전화할 수 있어요
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['caller', 'callee', 'video', 'status', 'offer', 'createdAt'])
+        && request.resource.data.caller == request.auth.uid
+        && request.resource.data.callee != request.auth.uid
+        && request.resource.data.status == 'ringing'
+        && request.resource.data.video is bool
+        && request.resource.data.offer is map
+        && request.resource.data.createdAt == request.time
+        && exists(userPath(request.resource.data.callee))
+        && !blockedBy(request.resource.data.callee)
+        && (!isPrivate(request.resource.data.callee) || acceptedFollower(request.auth.uid, request.resource.data.callee));
+      allow update: if signedIn() && isParty()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'answer', 'acceptedAt', 'endedAt', 'endedBy'])
+        && request.resource.data.status in ['ringing', 'accepted', 'declined', 'ended', 'missed', 'canceled', 'busy']
+        // 전화를 받는(answer) 건 받는 사람만
+        && (!('answer' in request.resource.data.diff(resource.data).affectedKeys()) || request.auth.uid == resource.data.callee);
+      allow delete: if false;
+
+      // 연결 후보(ICE) 정보
+      match /{side}/{candId} {
+        function callData() { return get(/databases/$(database)/documents/calls/$(callId)).data; }
+        allow read: if signedIn()
+          && (side == 'callerCandidates' || side == 'calleeCandidates')
+          && (request.auth.uid == callData().caller || request.auth.uid == callData().callee);
+        allow create: if signedIn()
+          && ((side == 'callerCandidates' && request.auth.uid == callData().caller)
+              || (side == 'calleeCandidates' && request.auth.uid == callData().callee));
+        allow update, delete: if false;
+      }
     }
 
     // ---------------- 대화방 ----------------
@@ -88,8 +512,8 @@ service cloud.firestore {
       return d.members.size() == 2
         && d.members[0] < d.members[1]
         && cid == 'dm_' + d.members[0] + '_' + d.members[1]
-        && ((d.members[0] == request.auth.uid && requestOk(d.members[1], d.requestFor))
-            || (d.members[1] == request.auth.uid && requestOk(d.members[0], d.requestFor)));
+        && ((d.members[0] == request.auth.uid && requestOk(d.members[1], d.requestFor) && !blockedBy(d.members[1]))
+            || (d.members[1] == request.auth.uid && requestOk(d.members[0], d.requestFor) && !blockedBy(d.members[0])));
     }
     function validNewConv(cid, d) {
       return d.keys().hasOnly(['members', 'isGroup', 'name', 'createdBy', 'requestFor', 'createdAt', 'updatedAt', 'lastRead', 'lastMessage'])
@@ -104,7 +528,26 @@ service cloud.firestore {
     function validConvUpdate() {
       let d = request.resource.data;
       let o = resource.data;
-      return d.diff(o).affectedKeys().hasOnly(['lastRead', 'lastMessage', 'updatedAt', 'requestFor', 'name', 'members'])
+      return d.diff(o).affectedKeys().hasOnly(['lastRead', 'lastMessage', 'updatedAt', 'requestFor', 'name', 'members', 'pins', 'viewing', 'typing', 'theme', 'nicknames', 'cover', 'quick', 'muted', 'deletedAt', 'pinnedAt'])
+        // 알림 끄기·나에게서 삭제: 내 칸만
+        && (!('muted' in d) || d.muted.diff(o.get('muted', {})).affectedKeys().hasOnly([request.auth.uid]))
+        && (!('deletedAt' in d) || d.deletedAt.diff(o.get('deletedAt', {})).affectedKeys().hasOnly([request.auth.uid]))
+        // 상단 고정: 내 칸만
+        && (!('pinnedAt' in d) || d.pinnedAt.diff(o.get('pinnedAt', {})).affectedKeys().hasOnly([request.auth.uid]))
+        && (!('quick' in d) || d.quick in ['knock', 'plane'])
+        // 테마: 정해진 이름 중 하나
+        && (!('theme' in d) || d.theme in ['green', 'ocean', 'lavender', 'sunset', 'cherry', 'lemon', 'aqua', 'mono', 'candy'])
+        // 별명: 이 방 멤버에게만 붙일 수 있음
+        && (!('nicknames' in d) || (d.nicknames is map && d.nicknames.size() <= 50
+            && d.nicknames.diff(o.get('nicknames', {})).affectedKeys().hasOnly(d.members)))
+        // 표지: 단체방만, 작은 사진만
+        && (d.get('cover', '') == o.get('cover', '')
+            || (o.isGroup == true && (!('cover' in d) || (d.cover is string && d.cover.size() <= 100000 && d.cover.matches('data:image/jpeg;base64,.*')))))
+        // '지금 보는 중', '입력 중' 표시: 내 칸만
+        && (!('viewing' in d) || d.viewing.diff(o.get('viewing', {})).affectedKeys().hasOnly([request.auth.uid]))
+        && (!('typing' in d) || d.typing.diff(o.get('typing', {})).affectedKeys().hasOnly([request.auth.uid]))
+        // 고정 메시지는 최대 3개
+        && (!('pins' in d) || (d.pins is list && d.pins.size() <= 3))
         // 1:1 대화는 멤버·이름 변경 불가
         && (o.isGroup == true || (d.members == o.members && d.name == o.name))
         // 그룹: 다른 사람을 내보낼 수는 없고, 추가하거나 내가 나가는 것만 가능
@@ -126,18 +569,257 @@ service cloud.firestore {
       allow delete: if signedIn() && resource.data.isGroup == false && request.auth.uid in resource.data.requestFor;
 
       match /messages/{mid} {
+        function validHideForMe() {
+          return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['hiddenFor'])
+            && request.resource.data.hiddenFor is list
+            && request.resource.data.hiddenFor.hasAll(resource.data.get('hiddenFor', []))
+            && request.resource.data.hiddenFor.hasAll([request.auth.uid])
+            && request.resource.data.hiddenFor.size() <= resource.data.get('hiddenFor', []).size() + 1;
+        }
+        function validReaction() {
+          return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+            && request.resource.data.reactions is map
+            && request.resource.data.reactions.diff(resource.data.get('reactions', {})).affectedKeys().hasOnly([request.auth.uid])
+            && (!(request.auth.uid in request.resource.data.reactions)
+                || (request.resource.data.reactions[request.auth.uid] is string
+                    && request.resource.data.reactions[request.auth.uid].size() <= 16));
+        }
+        function validMsgFile(f) {
+          return f is map && f.keys().hasOnly(['id', 'name', 'size', 'type', 'n'])
+            && f.id is string && f.id.size() > 0 && f.id.size() <= 40
+            && f.name is string && f.name.size() > 0 && f.name.size() <= 200
+            && f.size is int && f.size > 0 && f.size <= 10485760
+            && f.type is string && f.type.size() <= 120
+            && f.n is int && f.n >= 1 && f.n <= 18;
+        }
+        function validMsgPoll(p) {
+          return p is map && p.keys().hasOnly(['q', 'o', 'multi'])
+            && p.q is string && p.q.size() > 0 && p.q.size() <= 100
+            && p.o is list && p.o.size() >= 2 && p.o.size() <= 6
+            && p.multi is bool;
+        }
+        function validMsgWheel(w) {
+          return w is map && w.keys().hasOnly(['t', 'o', 'r'])
+            && w.t is string && w.t.size() <= 40
+            && w.o is list && w.o.size() >= 2 && w.o.size() <= 12
+            && w.r is int && w.r >= 0 && w.r < w.o.size();
+        }
+        function validMsgLots(l) {
+          return l is map && l.keys().hasOnly(['title', 'out', 'win'])
+            && l.title is string && l.title.size() <= 40
+            && l.out is list && l.out.size() >= 2 && l.out.size() <= 20
+            && l.win is string && l.win.size() > 0 && l.win.size() <= 20;
+        }
+        // 설문 투표: 내 칸(votes.내uid)만, 고른 번호 목록 (선택지 수 이하)
+        function validVote() {
+          return 'poll' in resource.data
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['votes'])
+            && request.resource.data.votes is map
+            && request.resource.data.votes.diff(resource.data.get('votes', {})).affectedKeys().hasOnly([request.auth.uid])
+            && (!(request.auth.uid in request.resource.data.votes)
+                || (request.resource.data.votes[request.auth.uid] is list
+                    && request.resource.data.votes[request.auth.uid].size() >= 1
+                    && request.resource.data.votes[request.auth.uid].size() <= resource.data.poll.o.size()
+                    && (resource.data.poll.multi == true || request.resource.data.votes[request.auth.uid].size() == 1)));
+        }
+        // 제비뽑기: 한 사람 한 번, 아직 아무도 안 뽑은 제비만
+        function validDraw() {
+          return 'lots' in resource.data
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['draws'])
+            && request.resource.data.draws is map
+            && request.resource.data.draws.diff(resource.data.get('draws', {})).affectedKeys().hasOnly([request.auth.uid])
+            && !(request.auth.uid in resource.data.get('draws', {}))
+            && request.resource.data.draws[request.auth.uid] is int
+            && request.resource.data.draws[request.auth.uid] >= 0
+            && request.resource.data.draws[request.auth.uid] < resource.data.lots.out.size()
+            && !(request.resource.data.draws[request.auth.uid] in resource.data.get('draws', {}).values());
+        }
+        // 내 메시지 수정: 보낸 지 15분 안, 글자 메시지만, 글자와 수정 시각만 바꿀 수 있음
+        function validEdit() {
+          return resource.data.senderId == request.auth.uid
+            && resource.data.get('system', false) != true
+            && !('quick' in resource.data) && !('audio' in resource.data)
+            && !('file' in resource.data) && !('poll' in resource.data) && !('wheel' in resource.data) && !('lots' in resource.data)
+            && resource.data.get('image', '') == ''
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'editedAt'])
+            && request.resource.data.text is string
+            && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 2000
+            && request.resource.data.editedAt == request.time
+            && request.time < resource.data.createdAt + duration.value(15, 'm');
+        }
         allow read: if signedIn()
           && request.auth.uid in get(/databases/$(database)/documents/conversations/$(cid)).data.members;
         allow create: if signedIn()
           && request.auth.uid in getAfter(/databases/$(database)/documents/conversations/$(cid)).data.members
-          && request.resource.data.keys().hasOnly(['senderId', 'text', 'image', 'w', 'h', 'system', 'createdAt'])
+          && (getAfter(/databases/$(database)/documents/conversations/$(cid)).data.isGroup == true
+              || (!blockedBy(getAfter(/databases/$(database)/documents/conversations/$(cid)).data.members[0])
+                  && !blockedBy(getAfter(/databases/$(database)/documents/conversations/$(cid)).data.members[1])))
+          && request.resource.data.keys().hasOnly(['senderId', 'text', 'image', 'w', 'h', 'system', 'createdAt', 'replyTo', 'quick', 'level', 'story', 'audio', 'dur', 'wave', 'file', 'poll', 'wheel', 'lots'])
+          // + 메뉴: 파일 · 설문 · 돌림판 · 제비뽑기 (투표·뽑기 결과는 처음엔 비어 있어야 함)
+          && (!('file' in request.resource.data) || validMsgFile(request.resource.data.file))
+          && (!('poll' in request.resource.data) || validMsgPoll(request.resource.data.poll))
+          && (!('wheel' in request.resource.data) || validMsgWheel(request.resource.data.wheel))
+          && (!('lots' in request.resource.data) || validMsgLots(request.resource.data.lots))
+          // 음성 메시지: 오디오만, 60초 정도까지
+          && (!('audio' in request.resource.data)
+              || (request.resource.data.audio is string && request.resource.data.audio.size() <= 700000
+                  && request.resource.data.audio.matches('data:audio/.*')
+                  && request.resource.data.get('dur', 0) is number && request.resource.data.get('dur', 0) <= 62
+                  && request.resource.data.get('wave', '') is string && request.resource.data.get('wave', '').size() <= 64))
+          // 스토리 답장: 어떤 스토리인지 + 작은 사진
+          && (!('story' in request.resource.data)
+              || (request.resource.data.story is map
+                  && request.resource.data.story.keys().hasOnly(['id', 'owner', 'thumb', 'exp'])
+                  && request.resource.data.story.thumb is string && request.resource.data.story.thumb.size() <= 30000))
+          // 빠른 버튼(노크·종이비행기): 정해진 종류, 세기 1~3
+          && (!('quick' in request.resource.data)
+              || (request.resource.data.quick in ['knock', 'plane'] && request.resource.data.get('level', 1) in [1, 2, 3]))
+          && (!('replyTo' in request.resource.data)
+              || (request.resource.data.replyTo is map
+                  && request.resource.data.replyTo.keys().hasOnly(['id', 'senderId', 'text', 'image'])
+                  && request.resource.data.replyTo.get('text', '').size() <= 120))
           && request.resource.data.senderId == request.auth.uid
           && request.resource.data.createdAt == request.time
           && request.resource.data.get('text', '') is string
           && request.resource.data.get('text', '').size() <= 2000
           && request.resource.data.get('image', '').size() <= 750000;
-        allow update, delete: if false;
+        // 나에게서만 삭제(hiddenFor에 나만 추가) 또는 공감(reactions에서 내 칸만 바꾸기)
+        allow update: if signedIn()
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(cid)).data.members
+          && (validHideForMe() || validReaction() || validEdit() || validVote() || validDraw());
+        // 모두에게서 삭제(보내기 취소): 내가 보낸 일반 메시지만
+        allow delete: if signedIn()
+          && resource.data.senderId == request.auth.uid
+          && resource.data.get('system', false) != true;
       }
+      // 채팅 파일 조각: {파일id}_{번호} = { by: 올린 사람, d: base64 } — 방 멤버만 읽기, 올린 사람만 지우기
+      match /files/{chunk} {
+        allow read: if signedIn()
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(cid)).data.members;
+        allow create: if signedIn()
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(cid)).data.members
+          && request.resource.data.keys().hasOnly(['by', 'd'])
+          && request.resource.data.by == request.auth.uid
+          && request.resource.data.d is string && request.resource.data.d.size() <= 830000;
+        allow delete: if signedIn() && resource.data.by == request.auth.uid;
+      }
+    }
+      // =================================================================
+    //  머핀 지도 (아래 내용을 기존 규칙의 맨 마지막 "}" 두 개 바로 위에 붙여 넣으세요)
+    //  mapPosts  : 지도에 꽂은 글 (로그인한 사람만 읽기, 자기 이름으로만 쓰기, 자기 글만 지우기)
+    //  mapPosts/{글}/likes/{사람} : 하트 (한 사람 한 번, 자기 글에는 못 누름)
+    //  mapUsers  : 나만 읽고 쓰는 지도 기록 (노란 핀, 내가 하트 누른 글)
+    // =================================================================
+    match /mapPosts/{postId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['uid','lat','lng','cell','place','text','color','at','hearts'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 100
+        && request.resource.data.lat is number && request.resource.data.lng is number
+        && request.resource.data.cell is string && request.resource.data.place is string
+        && request.resource.data.at is number
+        && request.resource.data.color in ['#e6261f', '#ffb400']
+        && request.resource.data.hearts == 0;
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+      allow update: if signedIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['hearts'])
+        && resource.data.uid != request.auth.uid
+        && (
+          (request.resource.data.hearts == resource.data.hearts + 1
+            && !exists(/databases/$(database)/documents/mapPosts/$(postId)/likes/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/mapPosts/$(postId)/likes/$(request.auth.uid)))
+          ||
+          (request.resource.data.hearts == resource.data.hearts - 1
+            && exists(/databases/$(database)/documents/mapPosts/$(postId)/likes/$(request.auth.uid))
+            && !existsAfter(/databases/$(database)/documents/mapPosts/$(postId)/likes/$(request.auth.uid)))
+        );
+      match /likes/{uid} {
+        allow read: if signedIn();
+        allow create, delete: if signedIn() && request.auth.uid == uid
+          && get(/databases/$(database)/documents/mapPosts/$(postId)).data.uid != uid;
+      }
+    }
+    match /mapUsers/{uid} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
+    // =================================================================
+    //  머핀 댓글 · 친한 친구 핀 (v160)
+    //  mapPosts/{글}/comments/{댓글}   : 전체 공개 핀의 댓글 (로그인한 사람 누구나 읽고 쓰기)
+    //  mapPostsCF/{글}                 : 친한 친구 핀 (쓴 사람 + aud 목록에 있는 사람만 보기)
+    //  mapPostsCF/{글}/comments/{댓글} : 친한 친구 핀의 댓글 (그 핀을 볼 수 있는 사람만)
+    //  댓글 지우기: 댓글 쓴 사람 또는 핀 주인
+    // =================================================================
+    function validMapComment() {
+      return request.resource.data.keys().hasOnly(['uid', 'text', 'at'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 100
+        && request.resource.data.at is number;
+    }
+    match /mapPosts/{postId}/comments/{cid} {
+      allow read: if signedIn();
+      allow create: if signedIn() && validMapComment()
+        && exists(/databases/$(database)/documents/mapPosts/$(postId));
+      allow delete: if signedIn() && (resource.data.uid == request.auth.uid
+        || get(/databases/$(database)/documents/mapPosts/$(postId)).data.uid == request.auth.uid);
+    }
+    function canSeeMapCF(d) { return request.auth.uid == d.uid || request.auth.uid in d.aud; }
+    function mapCF(postId) { return get(/databases/$(database)/documents/mapPostsCF/$(postId)).data; }
+    match /mapPostsCF/{postId} {
+      allow read: if signedIn() && canSeeMapCF(resource.data);
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['uid','lat','lng','cell','place','text','color','at','hearts','aud'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 100
+        && request.resource.data.lat is number && request.resource.data.lng is number
+        && request.resource.data.cell is string && request.resource.data.place is string
+        && request.resource.data.at is number
+        && request.resource.data.color in ['#e6261f', '#ffb400']
+        && request.resource.data.hearts == 0
+        && request.resource.data.aud is list
+        && request.resource.data.aud.size() > 0 && request.resource.data.aud.size() <= 1000;
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+      allow update: if signedIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['hearts'])
+        && resource.data.uid != request.auth.uid
+        && request.auth.uid in resource.data.aud
+        && (
+          (request.resource.data.hearts == resource.data.hearts + 1
+            && !exists(/databases/$(database)/documents/mapPostsCF/$(postId)/likes/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/mapPostsCF/$(postId)/likes/$(request.auth.uid)))
+          ||
+          (request.resource.data.hearts == resource.data.hearts - 1
+            && exists(/databases/$(database)/documents/mapPostsCF/$(postId)/likes/$(request.auth.uid))
+            && !existsAfter(/databases/$(database)/documents/mapPostsCF/$(postId)/likes/$(request.auth.uid)))
+        );
+      match /likes/{uid} {
+        allow read: if signedIn() && (request.auth.uid == uid || mapCF(postId).uid == request.auth.uid);
+        allow create, delete: if signedIn() && request.auth.uid == uid
+          && mapCF(postId).uid != uid && uid in mapCF(postId).aud;
+      }
+      match /comments/{cid} {
+        allow read: if signedIn() && canSeeMapCF(mapCF(postId));
+        allow create: if signedIn() && validMapComment() && canSeeMapCF(mapCF(postId));
+        allow delete: if signedIn() && (resource.data.uid == request.auth.uid || mapCF(postId).uid == request.auth.uid);
+      }
+    }
+
+    // =================================================================
+    //  나에게 메모 (v163)
+    //  memos/{내 uid}/items/{메모} : 나에게 보내는 메모. 나만 읽고, 쓰고, 지울 수 있어요. (수정은 없음)
+    // =================================================================
+    match /memos/{owner}/items/{mid} {
+      allow read, delete: if signedIn() && request.auth.uid == owner;
+      allow create: if signedIn() && request.auth.uid == owner
+        && request.resource.data.keys().hasOnly(['text', 'createdAt'])
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 2000
+        && request.resource.data.createdAt == request.time;
+      allow update: if false;
     }
   }
 }

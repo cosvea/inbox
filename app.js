@@ -232,6 +232,11 @@ const ICON = {
   heart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 20s-7.5-4.6-9.3-9.2C1.5 7.6 3.6 4.5 7 4.5c2 0 3.5 1.1 5 3 1.5-1.9 3-3 5-3 3.4 0 5.5 3.1 4.3 6.3C19.5 15.4 12 20 12 20z"/></svg>',
   heartFill: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 20s-7.5-4.6-9.3-9.2C1.5 7.6 3.6 4.5 7 4.5c2 0 3.5 1.1 5 3 1.5-1.9 3-3 5-3 3.4 0 5.5 3.1 4.3 6.3C19.5 15.4 12 20 12 20z"/></svg>',
   photo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><rect x="3" y="5" width="18" height="15" rx="3"/><circle cx="12" cy="12.5" r="3.5"/><path d="M8 5l1.5-2h5L16 5"/></svg>',
+  // 지도 탭 (평소: 테두리 / 선택됨: 채움)
+  map: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"><path d="M3 6.5l6-2.5 6 2.5 6-2.5v13.5l-6 2.5-6-2.5-6 2.5z"/><path d="M9 4v13.5M15 6.5V20"/></svg>',
+  mapFill: '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"><path d="M3 6.5l6-2.5 6 2.5 6-2.5v13.5l-6 2.5-6-2.5-6 2.5z"/><path d="M9 4v13.5M15 6.5V20" fill="none" style="stroke:var(--bg)" stroke-width="1.6"/></svg>',
+  memo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"><path d="M5 4.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-6.5L8 21v-3.5H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2z"/><path d="M7.5 9.5h9M7.5 13h5.5"/></svg>',
+  memoFill: '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"><path d="M5 4.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-6.5L8 21v-3.5H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2z"/><path d="M7.5 9.5h9M7.5 13h5.5" fill="none" style="stroke:var(--bg)"/></svg>',
   // 기록 탭: 막대 그래프 (평소: 테두리 / 선택됨: 채움)
   records: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><rect x="3.5" y="12" width="4" height="8" rx="1.2"/><rect x="10" y="5" width="4" height="15" rx="1.2"/><rect x="16.5" y="9" width="4" height="11" rx="1.2"/></svg>',
   recordsFill: '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3.5" y="12" width="4" height="8" rx="1.2"/><rect x="10" y="5" width="4" height="15" rx="1.2"/><rect x="16.5" y="9" width="4" height="11" rx="1.2"/></svg>',
@@ -344,7 +349,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = 'v162';
+const APP_VERSION = 'v163';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -1483,6 +1488,7 @@ function renderShell() {
     h('div', { id: 'side' }), // 가로 넓은 화면: 왼쪽 1/3 메시지 목록
     h('div', { id: 'view' }),
     h('nav', { class: 'tabs', id: 'tabs' },
+      h('a', { class: 'tab', href: '#/map', 'data-tab': 'map', 'aria-label': '지도' }, h('span', { class: 'ic' })),
       h('a', { class: 'tab', href: '#/', 'data-tab': 'inbox', 'aria-label': '메시지' }, h('span', { class: 'ic' }), h('span', { class: 'badge count', id: 'badge-inbox' })),
       h('a', { class: 'tab', href: '#/search', 'data-tab': 'search', 'aria-label': '검색' }, h('span', { class: 'ic' })),
       h('a', { class: 'tab', href: '#/records', 'data-tab': 'records', 'aria-label': '기록' }, h('span', { class: 'ic' })),
@@ -1516,13 +1522,13 @@ function onProfileTabTap(e) {
 let currentTab = null;
 function setTabs(active) {
   if (sideRendering || offTarget) return; // 왼쪽 메시지 목록·미리 그리기 중에는 탭 상태를 건드리지 않음
-  if (isSplit() && !active && /^#\/(c\/|requests|new)/.test(location.hash)) active = 'inbox';
+  if (isSplit() && !active && /^#\/(c\/|requests|new|memo$)/.test(location.hash)) active = 'inbox';
   currentTab = active || null;
   document.getElementById('view')?.classList.toggle('tab-view', !!active);
   const tabs = document.getElementById('tabs');
   if (!tabs) return;
   tabs.classList.toggle('hidden', !active);
-  const icons = { inbox: ['chat', 'chatFill'], search: ['search', 'searchBold'], activity: ['heart', 'heartFill'], records: ['records', 'recordsFill'] };
+  const icons = { map: ['map', 'mapFill'], inbox: ['chat', 'chatFill'], search: ['search', 'searchBold'], activity: ['heart', 'heartFill'], records: ['records', 'recordsFill'] };
   tabs.querySelectorAll('.tab').forEach((t) => {
     const name = t.dataset.tab;
     const on = name === active;
@@ -1650,6 +1656,8 @@ const ROUTES = [
   [/^#\/new$/, () => viewNew()],
   [/^#\/c\/([\w-]+)$/, (m) => viewChat(m[1])],
   [/^#\/c\/([\w-]+)\/info$/, (m) => viewChatInfo(m[1])],
+  [/^#\/memo$/, () => viewMemo()],
+  [/^#\/map$/, () => viewMap()],
   [/^#\/search$/, () => viewSearch()],
   [/^#\/activity$/, () => viewActivity()],
   [/^#\/records$/, () => viewRecords()],
@@ -1674,8 +1682,9 @@ function fmtLeft(msLeft) {
   return hh ? `${hh}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}` : `${mm}:${String(ss).padStart(2, '0')}`;
 }
 // 집중모드에서도 쓸 수 있는 화면: 메시지함, 채팅, 채팅방 설정, 새 메시지, 요청함
-const FOCUS_OK = [/^#\/search$/, /^#\/records$/, /^$|^#?\/?$/, /^#\/requests$/, /^#\/new$/, /^#\/c\/[\w-]+$/, /^#\/c\/[\w-]+\/info$/];
+const FOCUS_OK = [/^#\/memo$/, /^#\/search$/, /^#\/records$/, /^$|^#?\/?$/, /^#\/requests$/, /^#\/new$/, /^#\/c\/[\w-]+$/, /^#\/c\/[\w-]+\/info$/];
 function focusTabFor(hash) {
+  if (/^#\/map$/.test(hash)) return 'map';
   if (/^#\/search/.test(hash)) return 'search';
   if (/^#\/records/.test(hash)) return 'records';
   if (/^#\/u\/(me|[\w-]+)$/.test(hash) && (hash === '#/u/me' || hash === `#/u/${me.uid}`)) return 'me';
@@ -1686,7 +1695,7 @@ function viewFocusLock(hash) {
   setTabs(tab);
   const left = h('div', { class: 'focus-left' }, fmtLeft(focusLeft()));
   mount(h('div', { class: 'screen' },
-    header(tab ? { title: tab === 'me' ? me.username : tab === 'search' ? '검색' : '알림', big: true } : { back: '#/', title: '집중모드' }),
+    header(tab ? { title: tab === 'me' ? me.username : tab === 'search' ? '검색' : tab === 'map' ? '지도' : '알림', big: true } : { back: '#/', title: '집중모드' }),
     h('div', { class: 'scroll focus-lock' },
       h('div', { class: 'focus-ic', html: FOCUS_ICON }),
       h('div', { class: 'focus-title' }, '집중모드 사용중'),
@@ -1729,6 +1738,246 @@ function fmtDur(msv, withSec = false) {
   const t = Math.floor(msv / 1000), hh = Math.floor(t / 3600), mm = Math.floor((t % 3600) / 60), ss = t % 60;
   if (withSec) return hh ? `${hh}시간 ${mm}분 ${ss}초` : mm ? `${mm}분 ${ss}초` : `${ss}초`;
   return hh ? (mm ? `${hh}시간 ${mm}분` : `${hh}시간`) : `${mm}분`;
+}
+
+// =====================================================================
+//  지도 탭 (map.html): 아래 탭 바 맨 왼쪽
+//  - 지도는 한 번 불러오면 계속 켜 둬요 (탭을 오갈 때마다 다시 불러오지 않게)
+//  - 메시지 탭에서 오른쪽으로 밀면 다른 탭처럼 지도가 왼쪽에서 손가락을 따라 들어와요
+//  - 지도에서 나갈 때는 아래 탭 버튼으로만 (지도를 움직이는 손가락과 겹치지 않게 밀기로는 안 나가요)
+// =====================================================================
+const MAP_SKY = '#a3f6f9';
+let mapLayer = null, mapFrame = null, mapShown = false, mapSwipeIn = false, mapTintSaved = null;
+function mapEls() {
+  if (mapLayer && mapLayer.isConnected) return mapLayer;
+  mapFrame = null; mapShown = false;
+  mapLayer = h('div', { id: 'muffin', class: 'map-layer', 'aria-hidden': 'true' }, h('div', { class: 'mf-wait' }, h('i')));
+  document.getElementById('app').append(mapLayer);
+  return mapLayer;
+}
+function loadMap() {
+  mapEls();
+  if (mapFrame) return;
+  mapFrame = document.createElement('iframe');
+  mapFrame.src = 'map.html'; mapFrame.title = '지도'; mapFrame.allow = 'geolocation';
+  mapLayer.append(mapFrame);
+}
+// 지도를 화면(#view) 자리에 맞춰 놓기. 아래 탭 바는 가리지 않아요.
+function fitMapLayer() {
+  if (!mapLayer) return;
+  const app = document.getElementById('app'), view = document.getElementById('view'), tabs = document.getElementById('tabs');
+  if (!app || !view) return;
+  const ar = app.getBoundingClientRect(), vr = view.getBoundingClientRect();
+  let bottom = vr.bottom;
+  // 떠 있는 탭 바(리퀴드 글래스)가 지도 아래를 덮지 않게. 넓은 화면에선 탭 바가 왼쪽 칸에 있어서 자르지 않음
+  if (!isSplit() && tabs && !tabs.classList.contains('hidden')) bottom = Math.min(bottom, tabs.getBoundingClientRect().top);
+  Object.assign(mapLayer.style, { left: `${vr.left - ar.left}px`, top: `${vr.top - ar.top}px`, width: `${vr.width}px`, height: `${Math.max(0, bottom - vr.top)}px` });
+}
+function setMapX(x, dur) {
+  if (!mapLayer) return;
+  mapLayer.style.transition = dur ? `transform ${dur}ms cubic-bezier(.2,.8,.25,1)` : 'none';
+  mapLayer.style.transform = `translate3d(${x}px,0,0)`;
+}
+// 지도가 보이는 동안: 아이폰 맨 위(시계·배터리 줄) 색을 지도 하늘색으로
+function mapTint(on) {
+  const de = document.documentElement, metas = [...document.querySelectorAll('meta[name="theme-color"]')];
+  if (on && !mapTintSaved) {
+    mapTintSaved = { metas: metas.map((m) => [m, m.content]), html: de.style.backgroundColor, body: document.body.style.backgroundColor };
+    metas.forEach((m) => { m.content = MAP_SKY; });
+    de.style.backgroundColor = MAP_SKY; document.body.style.backgroundColor = MAP_SKY;
+  } else if (!on && mapTintSaved) {
+    mapTintSaved.metas.forEach(([m, c]) => { m.content = c; });
+    de.style.backgroundColor = mapTintSaved.html; document.body.style.backgroundColor = mapTintSaved.body;
+    mapTintSaved = null;
+    window.__syncTopTint?.();
+  }
+}
+const mapReduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+function showMapLayer(animate) {
+  loadMap(); fitMapLayer();
+  if (mapShown && mapLayer.classList.contains('on')) { setMapX(0, 0); return; } // 이미 떠 있음 (같은 화면을 다시 그리는 경우)
+  const w = mapLayer.offsetWidth || innerWidth;
+  mapShown = true;
+  mapLayer.classList.add('on'); mapLayer.setAttribute('aria-hidden', 'false');
+  mapTint(true);
+  if (animate && !mapReduce()) {
+    // 탭 버튼으로 들어올 때: 다른 탭처럼 옆(왼쪽)에서 미끄러져 들어옴
+    setMapX(-w, 0);
+    requestAnimationFrame(() => requestAnimationFrame(() => setMapX(0, 260)));
+  } else setMapX(0, 0);
+  setTimeout(() => mapFrame?.contentWindow?.postMessage({ type: 'muffin:shown' }, location.origin), animate ? 300 : 30);
+}
+function hideMapLayer(animate) {
+  if (!mapLayer || !mapShown) return;
+  mapShown = false;
+  mapLayer.setAttribute('aria-hidden', 'true');
+  const w = mapLayer.offsetWidth || innerWidth;
+  const done = () => { if (!mapShown) { mapLayer.classList.remove('on'); mapLayer.style.transform = ''; mapTint(false); } };
+  // 다른 탭으로 갈 때: 지도가 왼쪽으로 미끄러져 나감
+  if (animate && !mapReduce()) { setMapX(-w, 260); setTimeout(done, 280); } else done();
+}
+function viewMap() {
+  if (offTarget) { mount(h('div', { class: 'screen map-screen' })); return null; }
+  setTabs('map');
+  const fromSwipe = mapSwipeIn; mapSwipeIn = false;
+  mount(h('div', { class: 'screen map-screen' }));
+  showMapLayer(!fromSwipe);
+  // 다른 화면으로 갔을 때만 닫음 (지도 화면을 다시 그리는 경우엔 그대로)
+  // (로그아웃 등으로 앱이 닫힐 때도 닫음)
+  return () => setTimeout(() => { if (location.hash !== '#/map' || !me) hideMapLayer(!!me); }, 0);
+}
+addEventListener('resize', () => { if (mapShown) fitMapLayer(); });
+addEventListener('message', (e) => {
+  if (e.origin !== location.origin || !mapFrame || e.source !== mapFrame.contentWindow) return;
+  const d = e.data || {};
+  if (d.type === 'muffin:ready') mapLayer?.classList.add('ready');
+  else if (d.type === 'muffin:close') go('#/');
+  else if (d.type === 'muffin:profile' && typeof d.uid === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(d.uid)) go(`#/u/${d.uid}`);
+});
+// 컴퓨터: Alt+M 으로 지도 탭 ↔ 메시지 탭
+addEventListener('keydown', (e) => {
+  if (!me || !e.altKey || (e.key !== 'm' && e.key !== 'M')) return;
+  e.preventDefault();
+  go(location.hash === '#/map' ? '#/' : '#/map');
+});
+
+// =====================================================================
+//  나에게 메모 (카카오톡 '나와의 채팅'처럼): 나에게만 보내는 채팅방 모양의 메모
+//  memos/{내 uid}/items/{id} = { text, createdAt } — 나만 읽고 쓰고 지울 수 있어요.
+// =====================================================================
+function memoAvatar(size) {
+  return h('div', { class: 'memo-av', style: `width:${size}px;height:${size}px`, html: ICON.memoFill });
+}
+// 메시지함 '메시지' 바로 위: 나에게 메모 (대화방처럼 한 줄)
+function memoRow(last) {
+  const l2 = last
+    ? `${last.text.split('\n')[0]} · ${timeAgo(last.createdAt)}`
+    : '나에게 메모를 보내 보세요';
+  const row = h('a', { class: 'row conv-row memo-conv' + (isSplit() && location.hash === '#/memo' ? ' current' : ''), href: '#/memo' },
+    memoAvatar(56),
+    h('div', { class: 'main' }, h('div', { class: 'l1' }, '나에게 메모'), h('div', { class: 'l2' }, l2)));
+  row.addEventListener('click', (e) => { if (!e.defaultPrevented && !isSplit()) zoomFrom = { r: row.getBoundingClientRect(), at: Date.now(), href: '#/memo' }; });
+  return row;
+}
+function viewMemo() {
+  setTabs(null);
+  const col = collection(db, 'memos', me.uid, 'items');
+  const msgBox = h('div', { class: 'messages memo-msgs' });
+  const ta = h('textarea', { rows: '1', placeholder: '나에게 메모 보내기...', maxlength: String(MAX_TEXT), 'aria-label': '메모 입력' });
+  const sendBtn = h('button', { class: 'send-btn', type: 'button', disabled: true }, '보내기');
+  const composer = h('div', { class: 'composer' }, h('div', { class: 'composer-inner' }, ta, sendBtn));
+  const scr = h('div', { class: 'screen memo-screen' },
+    header({ back: '#/', titleEl: h('div', { class: 'header-user' }, memoAvatar(36), h('div', { class: 'names' }, h('div', { class: 'n1' }, '나에게 메모'), h('div', { class: 'n2' }, '나만 볼 수 있어요'))) }),
+    msgBox, composer);
+  mount(scr);
+  enableSwipeBack(scr, () => go('#/', { replace: true }));
+
+  let items = [];
+  const fmtT = (t) => new Date(t).toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' });
+  const fmtD = (t) => new Date(t).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' });
+  const dayKey = (t) => new Date(t).toDateString();
+  const minKey = (t) => Math.floor(t / 60000);
+  const toBottom = () => { msgBox.scrollTop = msgBox.scrollHeight; };
+
+  function copyMemo(text) {
+    const done = () => toast('복사했어요');
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(done, () => toast('복사하지 못했어요'));
+    else { const t = h('textarea', { style: 'position:fixed;opacity:0' }); t.value = text; document.body.append(t); t.select(); try { document.execCommand('copy'); done(); } catch { toast('복사하지 못했어요'); } t.remove(); }
+  }
+  function memoSheet(m) {
+    if (document.querySelector('.memo-sheet-back')) return;
+    const back = h('div', { class: 'sheet-back fixed memo-sheet-back' });
+    const close = () => back.remove();
+    // 꾹 누르던 손가락을 뗄 때의 '탭'으로 바로 닫히지 않게: 메뉴가 뜬 뒤 새로 누른 것만 인정
+    let armed = false;
+    back.addEventListener('pointerdown', () => { armed = true; }, true);
+    back.addEventListener('click', (e) => { if (!armed) { e.stopPropagation(); e.preventDefault(); return; } if (e.target === back) close(); }, true);
+    const btn = (label, cls, fn) => h('button', { class: `memo-act ${cls}`, type: 'button', onclick: () => { close(); fn(); } }, label);
+    back.append(h('div', { class: 'sheet memo-sheet' },
+      h('div', { class: 'memo-prev' }, m.text.length > 80 ? `${m.text.slice(0, 80)}…` : m.text),
+      btn('복사', '', () => copyMemo(m.text)),
+      btn('삭제', 'danger', async () => {
+        try { await deleteDoc(doc(db, 'memos', me.uid, 'items', m.id)); } catch (e) { console.error(e); toast('삭제하지 못했어요'); }
+      }),
+      btn('취소', '', () => {})));
+    document.body.append(back);
+  }
+  // 말풍선 꾹 누르기(또는 마우스 오른쪽 버튼) → 복사 / 삭제
+  function bindPress(el, fn) {
+    let t = null, sx = 0, sy = 0;
+    const cancel = () => { clearTimeout(t); t = null; el.classList.remove('pressing'); };
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button > 0) return;
+      sx = e.clientX; sy = e.clientY; el.classList.add('pressing');
+      t = setTimeout(() => { t = null; el.classList.remove('pressing'); if (navigator.vibrate) navigator.vibrate(10); fn(); }, 450);
+    });
+    el.addEventListener('pointermove', (e) => { if (t && Math.hypot(e.clientX - sx, e.clientY - sy) > 8) cancel(); });
+    el.addEventListener('pointerup', cancel);
+    el.addEventListener('pointercancel', cancel);
+    el.addEventListener('contextmenu', (e) => { e.preventDefault(); cancel(); fn(); });
+  }
+
+  function paint(stick) {
+    const near = msgBox.scrollHeight - msgBox.scrollTop - msgBox.clientHeight < 120;
+    msgBox.replaceChildren();
+    if (!items.length) {
+      msgBox.append(h('div', { class: 'chat-intro memo-intro' },
+        h('div', { class: 'memo-intro-ic', html: ICON.memo }),
+        h('div', { class: 'n1' }, '나에게 메모'),
+        h('div', { class: 'n2' }, '여기에 보낸 글은 나만 볼 수 있어요.', h('br'), '채팅하듯이 적어 두세요.')));
+      return;
+    }
+    items.forEach((m, i) => {
+      const t = ms(m.createdAt) || Date.now();
+      const prev = items[i - 1], next = items[i + 1];
+      const pt = prev ? (ms(prev.createdAt) || Date.now()) : 0;
+      const nt = next ? (ms(next.createdAt) || Date.now()) : 0;
+      if (!prev || dayKey(pt) !== dayKey(t)) msgBox.append(h('div', { class: 'time-sep' }, fmtD(t)));
+      const bubble = h('div', { class: 'bubble' }, m.text);
+      bindPress(bubble, () => memoSheet(m));
+      // 같은 분에 연달아 보낸 글은 마지막에만 시간 표시
+      const showTime = !next || dayKey(nt) !== dayKey(t) || minKey(nt) !== minKey(t);
+      msgBox.append(h('div', { class: 'msg me memo-row' + (prev && dayKey(pt) === dayKey(t) ? '' : ' gap-top') },
+        showTime ? h('span', { class: 'memo-t' }, fmtT(t)) : null,
+        h('div', { class: 'col' }, bubble)));
+    });
+    if (stick || near) toBottom();
+  }
+
+  const unsub = onSnapshot(query(col, orderBy('createdAt'), limitToLast(300)),
+    (s) => {
+      const first = !items.length;
+      items = s.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) })).filter((m) => typeof m.text === 'string');
+      paint(first);
+    },
+    (e) => { console.error('메모', e); toast('메모를 불러오지 못했어요'); });
+  paint(true);
+
+  // 입력창
+  const fit = () => { ta.style.height = 'auto'; ta.style.height = `${Math.min(ta.scrollHeight, 120)}px`; };
+  const upd = () => { sendBtn.disabled = !ta.value.trim(); fit(); };
+  ta.addEventListener('input', upd);
+  async function sendMemo() {
+    const text = ta.value.trim();
+    if (!text) return;
+    ta.value = ''; upd();
+    try {
+      await setDoc(doc(col), { text: text.slice(0, MAX_TEXT), createdAt: serverTimestamp() });
+      toBottom();
+    } catch (e) {
+      console.error(e);
+      toast('메모를 보내지 못했어요');
+      if (!ta.value) { ta.value = text; upd(); }
+    }
+  }
+  sendBtn.addEventListener('pointerdown', (e) => e.preventDefault()); // 키보드가 내려가지 않게
+  sendBtn.addEventListener('click', sendMemo);
+  ta.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); sendMemo(); }
+  });
+  ta.addEventListener('focus', () => setTimeout(toBottom, 250));
+
+  return () => { try { unsub(); } catch { /* 무시 */ } };
 }
 
 function viewRecords() {
@@ -1937,13 +2186,13 @@ function mount(el) {
 // ---------------------------------------------------------------------
 //  탭 화면을 좌우로 밀면 옆 탭으로 (최신 인스타그램처럼, 화면 가장자리는 제외)
 // ---------------------------------------------------------------------
-const TAB_ORDER = ['inbox', 'search', 'records', 'me'];
+const TAB_ORDER = ['map', 'inbox', 'search', 'records', 'me'];
 let tabEnterDir = 0;
 let lastTabSwipeAt = 0;
 let tabSwipeActive = false;
 
 // ---- 옆 탭을 미리 그려 두기 (인스타처럼 밀 때 옆 화면이 바로 따라 들어옴) ----
-const TAB_HASH = { inbox: '#/', search: '#/search', records: '#/records', me: '#/u/me' };
+const TAB_HASH = { map: '#/map', inbox: '#/', search: '#/search', records: '#/records', me: '#/u/me' };
 const tabSnaps = new Map(); // 탭 이름 → { node, at, pre }
 let offTarget = null;       // 화면 밖에 그리는 중이면 그릴 곳
 let shownTab = null;        // 지금 #view에 떠 있는 탭
@@ -1971,7 +2220,7 @@ function snapClone(name) {
   return c;
 }
 function prerenderTab(name) {
-  if (!me || isSplit() || name === shownTab) return;
+  if (!me || isSplit() || name === shownTab || name === 'map') return;
   const hash = TAB_HASH[name];
   const r = ROUTES.find(([re]) => re.test(hash));
   if (!r) return;
@@ -2006,8 +2255,10 @@ function enableTabSwipe() {
   const EDGE = 24;
   let sx = 0, sy = 0, st = 0, mode = null, dx = 0, el = null, idx = -1;
   let snap = null, snapDir = 0, w = 0;
+  let mapDrag = false; // 옆 탭이 지도면: 그림 대신 진짜 지도를 같이 끌고 옴
   const reset = () => { mode = null; tabSwipeActive = false; };
-  const dropSnap = () => { snap?.remove(); snap = null; snapDir = 0; };
+  const dropMapDrag = () => { if (!mapDrag) return; mapDrag = false; if (!mapShown && mapLayer) { mapLayer.classList.remove('on'); mapLayer.style.transform = ''; } };
+  const dropSnap = () => { snap?.remove(); snap = null; snapDir = 0; dropMapDrag(); };
   view.addEventListener('touchstart', (e) => {
     if (isSplit()) { mode = 'off'; return; }
     reset();
@@ -2042,14 +2293,19 @@ function enableTabSwipe() {
     // 미는 방향의 옆 탭 그림을 붙여서 같이 움직임
     if (hasNext && snapDir !== dir) {
       dropSnap();
-      snap = snapClone(TAB_ORDER[nIdx]);
-      snap.style.transition = 'none';
-      view.append(snap);
+      if (TAB_ORDER[nIdx] === 'map' && !inFocus()) {
+        loadMap(); fitMapLayer(); mapLayer.classList.add('on'); mapDrag = true;
+      } else {
+        snap = snapClone(TAB_ORDER[nIdx]);
+        snap.style.transition = 'none';
+        view.append(snap);
+      }
       snapDir = dir;
-    } else if (!hasNext && snap) dropSnap();
+    } else if (!hasNext && (snap || mapDrag)) dropSnap();
     const shown = hasNext ? dx : dx * 0.25; // 더 갈 탭이 없으면 고무줄처럼
     el.style.transform = `translate3d(${shown}px,0,0)`;
     if (snap) snap.style.transform = `translate3d(${dir * w + shown}px,0,0)`;
+    if (mapDrag) setMapX(dir * w + shown, 0);
   }, { passive: false });
   const end = () => {
     if (mode !== 'h' || !el) { reset(); return; }
@@ -2057,14 +2313,18 @@ function enableTabSwipe() {
     const dir = dx < 0 ? 1 : -1; // 1: 오른쪽 탭으로
     const nextIdx = idx + dir;
     const go2 = nextIdx >= 0 && nextIdx < TAB_ORDER.length && (Math.abs(dx) > w * 0.22 || (v > 0.45 && Math.abs(dx) > 30));
-    const cur = el, sn = snap;
-    snap = null; snapDir = 0;
+    const cur = el, sn = snap, md = mapDrag;
+    snap = null; snapDir = 0; mapDrag = false;
     reset();
     if (!go2) {
       const ease = 'transform .24s cubic-bezier(.2,.8,.3,1)';
       cur.style.transition = ease; cur.style.transform = '';
       if (sn) { sn.style.transition = ease; sn.style.transform = `translate3d(${dir * w}px,0,0)`; }
-      setTimeout(() => { cur.style.transition = ''; sn?.remove(); }, 270);
+      if (md) setMapX(dir * w, 240);
+      setTimeout(() => {
+        cur.style.transition = ''; sn?.remove();
+        if (md && !mapShown && mapLayer) { mapLayer.classList.remove('on'); mapLayer.style.transform = ''; }
+      }, 270);
       return;
     }
     // 남은 거리에 맞춰 빠르기를 정함 (빨리 밀었으면 더 빨리)
@@ -2073,6 +2333,7 @@ function enableTabSwipe() {
     const ease = `transform ${dur}ms cubic-bezier(.2,.75,.25,1)`;
     cur.style.transition = ease; cur.style.transform = `translate3d(${-dir * w}px,0,0)`;
     if (sn) { sn.style.transition = ease; sn.style.transform = 'translate3d(0,0,0)'; }
+    if (md) setMapX(0, dur);
     lastTabSwipeAt = Date.now();
     if (navigator.vibrate) navigator.vibrate(6);
     setTimeout(() => {
@@ -2080,6 +2341,7 @@ function enableTabSwipe() {
       if (!link) { sn?.remove(); cur.style.transition = ''; cur.style.transform = ''; return; }
       swipeCover = sn;
       tabEnterDir = 0;
+      if (md) mapSwipeIn = true; // 지도는 이미 제자리에 와 있음
       link.click();
       setTimeout(() => { if (swipeCover === sn) { swipeCover = null; sn?.remove(); } }, 1200);
     }, dur);
@@ -2336,6 +2598,19 @@ function viewInbox() {
 
   const norm = (t) => (t || '').toLowerCase().replace(/\s/g, '');
 
+  // 지도를 미리 불러 둬서 처음 밀 때도 바로 보이게
+  if (!offTarget) setTimeout(() => { if (currentTab === 'inbox' && !mapFrame) (window.requestIdleCallback || setTimeout)(loadMap, { timeout: 4000 }); }, 5000);
+
+  // 나에게 메모: 가장 최근 메모 한 개만 지켜봄 (목록 줄의 미리보기용)
+  let lastMemo = null;
+  const unwatchMemo = onSnapshot(query(collection(db, 'memos', me.uid, 'items'), orderBy('createdAt'), limitToLast(1)), (s) => {
+    const d = s.docs[0];
+    lastMemo = d ? { id: d.id, ...d.data({ serverTimestamps: 'estimate' }) } : null;
+    if (typeof lastMemo?.text !== 'string') lastMemo = null;
+    const old = listBody.querySelector(':scope > .memo-conv');
+    if (old) old.replaceWith(memoRow(lastMemo));
+  }, (e) => console.warn('메모 미리보기', e));
+
   // 평소 메시지함
   function renderNormal() {
     listBody.replaceChildren();
@@ -2353,6 +2628,7 @@ function viewInbox() {
     // 고정한 채팅(최대 2개)은 맨 위에, 먼저 고정한 것부터
     const pinnedList = normal.filter(isConvPinned).sort((a, b) => ms(a.pinnedAt[me.uid]) - ms(b.pinnedAt[me.uid])).slice(0, MAX_CONV_PINS);
     normal.splice(0, normal.length, ...pinnedList, ...normal.filter((c) => !pinnedList.includes(c)));
+    listBody.append(memoRow(lastMemo));
     listBody.append(h('div', { class: 'req-link' },
       h('span', { style: 'color:var(--fg)' }, '메시지'),
       h('a', { href: '#/requests' }, reqs.length ? `요청 ${reqs.length}개` : '요청'),
@@ -2445,7 +2721,7 @@ function viewInbox() {
     convs.filter((c) => !c.isGroup).forEach((c) => { const o = c.members.find((u) => u !== me.uid); if (o) userCache.delete(o); });
     render();
   }, 60000);
-  return () => { unwatch(); clearTimeout(timer); clearInterval(typingTick); clearInterval(focusTimer); clearInterval(presenceTick); };
+  return () => { unwatch(); unwatchMemo(); clearTimeout(timer); clearInterval(typingTick); clearInterval(focusTimer); clearInterval(presenceTick); };
 }
 
 function viewRequests() {
@@ -3113,32 +3389,38 @@ function viewChat(cid) {
       send({ ext: { data: { wheel }, preview: `🎡 돌림판${wheel.t ? ` (${wheel.t})` : ''}: ${o[r]}` } }).catch((e) => { console.error(e); toast('돌림판을 보내지 못했어요'); });
     });
   }
-  const spunWheels = new Set(); // 이 화면에서 이미 돌아간 돌림판
-  const wheelEls = new Map(); // 돌아가는 중에 화면을 다시 그려도 같은 돌림판을 그대로 씀
+  const WHEEL_SPIN_MS = 4200;
+  const wheelSpin = new Map(); // 돌림판 id → 돌기 시작한 시각 (화면이 다시 그려져도 돌던 자리에서 이어가려고)
+  const wheelDone = new Set(); // 이미 다 돌고 결과를 보여 준 돌림판
   function wheelBubble(m) {
-    if (!m.pending && wheelEls.has(m.id)) return wheelEls.get(m.id);
     const w = m.wheel || {}, o = w.o || [], n = Math.max(1, o.length), seg = 360 / n;
     const grad = o.map((_, i) => `${WHEEL_COLORS[i % WHEEL_COLORS.length]} ${i * seg}deg ${(i + 1) * seg}deg`).join(',');
     const disc = h('div', { class: 'wh-disc', style: `background:conic-gradient(${grad})` },
       ...o.map((t, i) => h('span', { class: 'wh-lbl', style: `transform:rotate(${(i + 0.5) * seg - 90}deg)` }, h('i', {}, t))));
     const final = 360 * 6 - (((w.r ?? 0) + 0.5) * seg);
-    const result = h('div', { class: 'wh-res' }, `🎉 ${o[w.r] ?? ''}`);
-    const fresh = !m.pending && !spunWheels.has(m.id) && (Date.now() - ms(m.createdAt) < 20000);
+    const resText = `🎉 ${o[w.r] ?? ''}`;
+    const result = h('div', { class: 'wh-res' }, resText);
+    if (!m.pending) result.dataset.wid = m.id;
+    // 새로 온(보낸 지 20초 안) 돌림판은 처음 한 번만 돌아가요
+    if (!m.pending && !wheelSpin.has(m.id) && !wheelDone.has(m.id) && (Date.now() - ms(m.createdAt) < 20000)) wheelSpin.set(m.id, Date.now());
+    const elapsed = wheelSpin.has(m.id) ? Date.now() - wheelSpin.get(m.id) : Infinity;
+    const finish = () => {
+      wheelSpin.delete(m.id); wheelDone.add(m.id);
+      document.querySelectorAll(`.wh-res[data-wid="${m.id}"]`).forEach((r) => { r.classList.remove('wait'); r.textContent = resText; });
+      if (navigator.vibrate) navigator.vibrate(30);
+    };
     if (m.pending) { disc.style.transform = 'rotate(0deg)'; result.textContent = '돌리는 중…'; result.classList.add('wait'); }
-    else if (fresh) {
-      spunWheels.add(m.id);
-      disc.style.transform = 'rotate(0deg)'; result.classList.add('wait'); result.textContent = '두구두구…';
-      requestAnimationFrame(() => requestAnimationFrame(() => {
-        disc.style.transition = 'transform 4.2s cubic-bezier(.12,.72,.12,1)';
-        disc.style.transform = `rotate(${final}deg)`;
-      }));
-      disc.addEventListener('transitionend', () => { result.classList.remove('wait'); result.textContent = `🎉 ${o[w.r] ?? ''}`; if (navigator.vibrate) navigator.vibrate(30); }, { once: true });
-    } else { spunWheels.add(m.id); disc.style.transform = `rotate(${final}deg)`; }
-    const el = h('div', { class: 'bubble rich wheel' },
+    else if (elapsed < WHEEL_SPIN_MS) {
+      // 화면이 다시 그려져도 지금까지 돈 만큼 건너뛰고 이어서 돌아요
+      disc.style.setProperty('--wh-final', `${final}deg`);
+      disc.style.animation = `whSpin ${WHEEL_SPIN_MS}ms cubic-bezier(.12,.72,.12,1) both`;
+      disc.style.animationDelay = `-${elapsed}ms`;
+      result.classList.add('wait'); result.textContent = '두구두구…';
+      if (!wheelSpin.get(`t:${m.id}`)) { wheelSpin.set(`t:${m.id}`, 1); setTimeout(() => { wheelSpin.delete(`t:${m.id}`); finish(); }, WHEEL_SPIN_MS - elapsed + 30); }
+    } else { wheelDone.add(m.id); disc.style.transform = `rotate(${final}deg)`; }
+    return h('div', { class: 'bubble rich wheel' },
       h('div', { class: 'rc-kind' }, '🎡 돌림판'), w.t ? h('div', { class: 'rc-title' }, w.t) : null,
       h('div', { class: 'wh-wrap' }, h('div', { class: 'wh-ptr' }), disc, h('div', { class: 'wh-hub' })), result);
-    if (!m.pending) wheelEls.set(m.id, el);
-    return el;
   }
 
   // ----- 제비뽑기 -----
@@ -3726,6 +4008,8 @@ function viewChat(cid) {
     if (m.audio) items.push(item('저장', 'save', '', () => saveMedia(m.audio, 'voice', m.createdAt)));
     if (m.file) items.push(item('저장', 'save', '', () => downloadChatFile(m)));
     if (mine && canEditMessage(m)) items.push(item('수정', 'edit', '', () => startEdit(m)));
+    // 상대가 보낸 메시지도 내 화면에서만 지울 수 있어요 (상대 화면에는 그대로 남아요)
+    if (!mine && !m.system) items.push(item('나에게서만 삭제', 'hide', '', () => hideMessageForMe(m)));
     if (!mine && m.senderId && m.senderId !== me.uid && !m.system) {
       items.push(item('신고', 'report', 'danger', async () => {
         const u = await getUser(m.senderId).catch(() => null);
@@ -5697,13 +5981,7 @@ function showInAppBanner({ av, title, body, onTap }) {
 }
 // 머핀 지도(muffin-bridge.js)가 열려 있으면 먼저 닫고 이동 (지도는 '뒤로 가기'로 닫혀요)
 function goClosingMap(hash) {
-  const mf = document.getElementById('muffin');
-  if (mf && mf.classList.contains('on') && history.state && history.state.muffin) {
-    svBackPending = true;            // 뒤로 가기가 끝난 뒤에 이동하도록 잠깐 기다림
-    history.back();
-    setTimeout(svFlush, 500);
-  }
-  go(hash);
+  go(hash); // 지도는 이제 탭이라, 다른 화면으로 가면 저절로 닫혀요
 }
 // 새 메시지 → 상단 알림 (지금 보고 있는 방·알림 끈 방·집중모드·화면 꺼짐이면 안 띄움)
 const IAB_QUICK = { knock: ['똑똑 🚪 노크했어요', '쾅쾅 🚪 노크했어요', '쾅쾅쾅! 🚪 세게 노크했어요'], plane: ['✈️ 종이비행기가 나에게 꽂혔어요!', '✈️ 종이비행기가 나에게 꽂혔어요!', '✈️ 커다란 종이비행기가 나에게 꽂혔어요!'] };
@@ -5960,6 +6238,7 @@ async function deleteAccount(password, onProgress = () => {}) {
   // 4-2) 인증 이메일 목록에서 빼기 (다른 계정이 이 이메일을 쓸 수 있게)
   try { if (user.email) await deleteDoc(doc(db, 'emails', await emailHash(user.email))); } catch { /* 무시 */ }
   try { await deleteDoc(doc(db, 'focusLog', uid)); } catch { /* 무시 */ }
+  try { const mm = await getDocs(collection(db, 'memos', uid, 'items')); await runInBatches(mm.docs.map((d) => (b) => b.delete(d.ref))); } catch { /* 무시 */ }
 
   // 5) 프로필과 아이디 삭제
   onProgress('계정 삭제 중...');

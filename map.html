@@ -496,7 +496,9 @@ html.lg .write:active{transform:translateX(-50%) scale(.95)}
 .mbtn:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
 html.lg .mbtn{-webkit-backdrop-filter:blur(16px) saturate(185%);backdrop-filter:blur(16px) saturate(185%);background:rgba(255,255,255,.22);border:1px solid rgba(255,255,255,.6)}
 /* 맨 위: 검색 · 그 아래: 메시지로 돌아가기 · 그 아래: 나침반 */
-.cbtn{top:calc(max(14px,env(safe-area-inset-top)) + 128px)!important}
+/* 지도는 아래 탭 바로만 나가요: '메시지로 돌아가기' 버튼은 숨기고 나침반을 그 자리로 */
+.mbtn{display:none!important}
+.cbtn{top:calc(max(14px,env(safe-area-inset-top)) + 64px)!important}
 .pop .who{display:flex;align-items:center;gap:8px;border:0;background:none;padding:0 0 6px;cursor:pointer;color:inherit;font:inherit;max-width:100%}
 .pop .who:disabled{cursor:default}
 .pop .who b{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
