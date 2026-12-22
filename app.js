@@ -349,7 +349,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = 'v165';
+const APP_VERSION = '16.6';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -1523,6 +1523,7 @@ let currentTab = null;
 function setTabs(active) {
   if (sideRendering || offTarget) return; // 왼쪽 메시지 목록·미리 그리기 중에는 탭 상태를 건드리지 않음
   if (isSplit() && !active && /^#\/(c\/|requests|new|memo$)/.test(location.hash)) active = 'inbox';
+  if (isSplit() && !active && /^#\/app\//.test(location.hash)) active = 'search';
   currentTab = active || null;
   document.getElementById('view')?.classList.toggle('tab-view', !!active);
   const tabs = document.getElementById('tabs');
@@ -1659,6 +1660,8 @@ const ROUTES = [
   [/^#\/memo$/, () => viewMemo()],
   [/^#\/map$/, () => viewMap()],
   [/^#\/search$/, () => viewSearch()],
+  [/^#\/app\/(weather|calc|dutch|salary)$/, (m) => viewMiniApp(m[1])],
+  [/^#\/app\/solve(?:\/(new|wallet|admin|q)(?:\/([\w-]+))?)?$/, (m) => viewQA(m[1], m[2])],
   [/^#\/activity$/, () => viewActivity()],
   [/^#\/records$/, () => viewRecords()],
   [/^#\/u\/([\w-]+)$/, (m) => viewProfile(m[1])],
@@ -4803,7 +4806,14 @@ function viewSearch() {
     list.replaceChildren();
     // 집중모드 중에는 프로필(담벼락·Q&A) 대신 바로 그 사람과의 채팅으로
     const target = (u) => (inFocus() ? `#/c/${dmId(me.uid, u.uid)}` : `#/u/${u.uid}`);
-    if (!q) { renderRecentSearches(list, target, () => render([], '')); return; }
+    if (!q) {
+      // 검색어가 없을 땐: 미니앱 바둑판(집중모드 중엔 숨김) + 최근 검색
+      const recent = h('div', {});
+      if (!inFocus()) list.append(miniAppGrid());
+      list.append(recent);
+      renderRecentSearches(recent, target, () => render([], ''));
+      return;
+    }
     if (!users.length) { list.append(h('div', { class: 'empty' }, '검색 결과가 없어요.')); return; }
     users.forEach((u) => list.append(h('a', { class: 'row', href: target(u), onclick: () => addRecentSearch(u.uid) }, avatar(u, 44),
       h('div', { class: 'main' }, h('div', { class: 'l1' }, u.username), h('div', { class: 'l2' }, u.displayName || '')))));
@@ -4820,8 +4830,955 @@ function viewSearch() {
   } else {
     render([], '');
   }
-  if (!justRefreshed && Date.now() - lastTabSwipeAt > 800) setTimeout(() => input.focus(), 50); // 밀어서 넘어왔으면 키보드 안 띄움
+  const back = miniBack; if (!offTarget) miniBack = false;
+  if (!back && !justRefreshed && Date.now() - lastTabSwipeAt > 800) setTimeout(() => input.focus(), 50); // 밀어서 넘어왔으면 키보드 안 띄움
   return () => clearTimeout(timer);
+}
+
+// =====================================================================
+//  미니앱 (검색 탭): 날씨 · 계산기(단위·환율 변환) · 더치페이 · 월급 계산기 · 문제 풀이(아래 따로)
+//  - 검색창 아래 바둑판에서 열고, < 버튼이나 오른쪽으로 밀면 검색 탭으로 돌아가요.
+//  - 날씨: Open-Meteo(무료, 키 없음) + 위치 이름은 BigDataCloud(무료, 키 없음)
+//  - 환율: open.er-api.com(무료, 키 없음), 6시간마다 새로 받아요.
+// =====================================================================
+const MINI_APPS = [
+  { id: 'weather', name: '날씨', emoji: '🌤️', bg: 'linear-gradient(160deg,#dff1ff,#b9e0ff)' },
+  { id: 'calc', name: '계산기', emoji: '🧮', bg: 'linear-gradient(160deg,#fff2d9,#ffd99a)' },
+  { id: 'dutch', name: '더치페이', emoji: '💸', bg: 'linear-gradient(160deg,#e3f8e8,#b8ecc6)' },
+  { id: 'salary', name: '월급 계산기', emoji: '💰', bg: 'linear-gradient(160deg,#fff7d6,#ffe58a)' },
+  { id: 'solve', name: '문제 풀이', emoji: '✏️', bg: 'linear-gradient(160deg,#e3f8e8,#a9e8bb)' },
+];
+function miniAppGrid() {
+  return h('div', { class: 'mini-sec' },
+    h('div', { class: 'section-title', style: 'padding:0 0 10px' }, '미니앱'),
+    h('div', { class: 'mini-grid' }, MINI_APPS.map((a) => h('a', { class: 'mini-tile', href: `#/app/${a.id}` },
+      h('div', { class: 'mini-ic', style: `background:${a.bg}` }, a.emoji),
+      h('div', { class: 'mini-name' }, a.name)))));
+}
+function viewMiniApp(id) {
+  setTabs(null);
+  const app = MINI_APPS.find((a) => a.id === id);
+  const body = h('div', { class: 'scroll mini-body' });
+  const right = h('div', { class: 'hdr-btns' });
+  const scr = h('div', { class: `screen mini-screen mini-${id}` }, header({ back: '#/search', title: app.name, right }), body);
+  mount(scr);
+  enableSwipeBack(scr, () => go('#/search', { replace: true }));
+  const stop = id === 'weather' ? miniWeather(body, right) : id === 'calc' ? miniCalc(body) : id === 'salary' ? miniSalary(body) : miniDutch(body);
+  return () => { miniBack = location.hash === '#/search'; stop?.(); };
+}
+let miniBack = false; // 미니앱에서 검색 탭으로 돌아올 땐 키보드를 띄우지 않음
+const fmtNum = (n, max = 10) => (Number.isFinite(n) ? Number(n.toPrecision(12)).toLocaleString('ko-KR', { maximumFractionDigits: max }) : '—');
+const fmtWon = (n) => `${Math.round(n).toLocaleString('ko-KR')}원`;
+function copyText(text) {
+  const done = () => toast('복사했어요');
+  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(done, () => toast('복사하지 못했어요'));
+  else { const t = h('textarea', { style: 'position:fixed;opacity:0' }); t.value = text; document.body.append(t); t.select(); try { document.execCommand('copy'); done(); } catch { toast('복사하지 못했어요'); } t.remove(); }
+}
+async function fetchJSON(url, ms = 8000) {
+  const ac = new AbortController(); const t = setTimeout(() => ac.abort(), ms);
+  try { const r = await fetch(url, { signal: ac.signal }); if (!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); }
+  finally { clearTimeout(t); }
+}
+
+// ── 날씨 ────────────────────────────────────────────────────────────
+const WMO = (c, day = 1) => {
+  if (c === 0) return [day ? '☀️' : '🌙', '맑음'];
+  if (c === 1) return [day ? '🌤️' : '🌙', '대체로 맑음'];
+  if (c === 2) return ['⛅', '구름 조금'];
+  if (c === 3) return ['☁️', '흐림'];
+  if (c === 45 || c === 48) return ['🌫️', '안개'];
+  if (c >= 51 && c <= 57) return ['🌦️', '이슬비'];
+  if (c >= 61 && c <= 67) return ['🌧️', '비'];
+  if (c >= 71 && c <= 77) return ['🌨️', '눈'];
+  if (c >= 80 && c <= 82) return ['🌦️', '소나기'];
+  if (c === 85 || c === 86) return ['🌨️', '눈 소나기'];
+  if (c >= 95) return ['⛈️', '뇌우'];
+  return ['🌡️', '—'];
+};
+const WX_KEY = 'mini.weather';
+function miniWeather(body, right) {
+  let alive = true, busy = false;
+  const refresh = h('button', { class: 'icon-btn mini-refresh', 'aria-label': '새로고침', onclick: () => load(true) }, '↻');
+  right.append(refresh);
+  const draw = (d) => {
+    if (!alive) return;
+    const cur = d.w.current, dl = d.w.daily, hr = d.w.hourly;
+    const [em, txt] = WMO(cur.weather_code, cur.is_day);
+    const night = !cur.is_day, rainy = cur.weather_code >= 51, cloudy = cur.weather_code === 3 || cur.weather_code === 45 || cur.weather_code === 48;
+    const tone = night ? 'night' : rainy ? 'rain' : cloudy ? 'cloud' : 'sun';
+    // 지금 시각부터 24시간
+    const now = Date.now();
+    let i0 = hr.time.findIndex((t) => new Date(t).getTime() > now - 3600e3); if (i0 < 0) i0 = 0;
+    const hours = hr.time.slice(i0, i0 + 24).map((t, k) => {
+      const i = i0 + k, d8 = new Date(t), hh = d8.getHours();
+      const isDay = hh >= 6 && hh < 19;
+      return h('div', { class: 'wx-h' },
+        h('div', { class: 'wx-h-t' }, k === 0 ? '지금' : `${hh < 12 ? '오전' : '오후'} ${hh % 12 || 12}시`),
+        h('div', { class: 'wx-h-e' }, WMO(hr.weather_code[i], isDay)[0]),
+        h('div', { class: 'wx-h-v' }, `${Math.round(hr.temperature_2m[i])}°`),
+        h('div', { class: 'wx-h-p' + (hr.precipitation_probability[i] >= 30 ? ' on' : '') }, `${hr.precipitation_probability[i] ?? 0}%`));
+    });
+    const lo = Math.min(...dl.temperature_2m_min), hi = Math.max(...dl.temperature_2m_max), span = Math.max(1, hi - lo);
+    const days = dl.time.map((t, i) => {
+      const d8 = new Date(t + 'T00:00');
+      const name = i === 0 ? '오늘' : i === 1 ? '내일' : d8.toLocaleDateString('ko-KR', { weekday: 'short' });
+      const a = dl.temperature_2m_min[i], b = dl.temperature_2m_max[i];
+      return h('div', { class: 'wx-d' },
+        h('div', { class: 'wx-d-n' }, name),
+        h('div', { class: 'wx-d-e' }, WMO(dl.weather_code[i])[0]),
+        h('div', { class: 'wx-d-p' + (dl.precipitation_probability_max[i] >= 30 ? ' on' : '') }, `${dl.precipitation_probability_max[i] ?? 0}%`),
+        h('div', { class: 'wx-d-lo' }, `${Math.round(a)}°`),
+        h('div', { class: 'wx-bar' }, h('i', { style: `left:${((a - lo) / span) * 100}%;right:${((hi - b) / span) * 100}%` })),
+        h('div', { class: 'wx-d-hi' }, `${Math.round(b)}°`));
+    });
+    body.replaceChildren(
+      h('div', { class: `wx-hero ${tone}` },
+        h('div', { class: 'wx-place' }, d.place + (d.fallback ? '' : ' 📍')),
+        h('div', { class: 'wx-emoji' }, em),
+        h('div', { class: 'wx-temp' }, `${Math.round(cur.temperature_2m)}°`),
+        h('div', { class: 'wx-txt' }, txt),
+        h('div', { class: 'wx-hl' }, `최고 ${Math.round(dl.temperature_2m_max[0])}° · 최저 ${Math.round(dl.temperature_2m_min[0])}°`),
+        h('div', { class: 'wx-meta' },
+          h('span', {}, `체감 ${Math.round(cur.apparent_temperature)}°`),
+          h('span', {}, `습도 ${Math.round(cur.relative_humidity_2m)}%`),
+          h('span', {}, `바람 ${(cur.wind_speed_10m / 3.6).toFixed(1)}m/s`))),
+      d.fallback ? h('div', { class: 'wx-note' }, '위치를 알 수 없어 서울 날씨를 보여줘요. 위치 권한을 켜면 내 위치 날씨가 보여요.') : '',
+      h('div', { class: 'mini-card' }, h('div', { class: 'mini-card-t' }, '시간별 날씨'), h('div', { class: 'wx-hours no-swipe-back' }, hours)),
+      h('div', { class: 'mini-card' }, h('div', { class: 'mini-card-t' }, '7일 날씨'), days),
+      h('div', { class: 'mini-foot' }, `${new Date(d.at).toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' })} 기준 · 날씨 정보 Open-Meteo`));
+  };
+  const showErr = () => {
+    if (!alive || body.querySelector('.wx-hero')) return;
+    body.replaceChildren(h('div', { class: 'empty' }, h('div', { class: 'big' }, '날씨를 불러오지 못했어요'), '인터넷 연결을 확인하고 다시 시도해 주세요.', h('br'), h('br'),
+      h('button', { class: 'btn primary', onclick: () => load(true) }, '다시 시도')));
+  };
+  const getPos = () => new Promise((ok) => {
+    if (!navigator.geolocation) return ok(null);
+    try { navigator.geolocation.getCurrentPosition((p) => ok(p.coords), () => ok(null), { timeout: 8000, maximumAge: 600000 }); } catch { ok(null); }
+  });
+  async function load(force) {
+    if (busy) return; busy = true; refresh.classList.add('spin');
+    try {
+      const c = await getPos();
+      const fallback = !c;
+      const lat = c ? +c.latitude.toFixed(3) : 37.5665, lon = c ? +c.longitude.toFixed(3) : 126.978;
+      const w = await fetchJSON(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}`
+        + '&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day,wind_speed_10m'
+        + '&hourly=temperature_2m,weather_code,precipitation_probability'
+        + '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max'
+        + '&timezone=auto&forecast_days=7');
+      let place = fallback ? '서울' : '내 위치';
+      if (!fallback) {
+        try {
+          const g = await fetchJSON(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=ko`, 5000);
+          place = [g.city || g.principalSubdivision, g.locality].filter((x, i, a) => x && a.indexOf(x) === i).join(' ') || place;
+        } catch { /* 이름 없이 */ }
+      }
+      const d = { w, place, fallback, at: Date.now() };
+      lsSet(WX_KEY, JSON.stringify(d));
+      draw(d);
+      if (force) toast('날씨를 새로 불러왔어요', 1400);
+    } catch { if (force && body.querySelector('.wx-hero')) toast('날씨를 불러오지 못했어요'); showErr(); }
+    finally { busy = false; refresh.classList.remove('spin'); }
+  }
+  // 최근 것(10분 안)이 있으면 바로 보여주고, 뒤에서 새로 받아요
+  let cached = null; try { cached = JSON.parse(lsGet(WX_KEY) || 'null'); } catch { /* 없음 */ }
+  if (cached?.w) draw(cached);
+  else body.append(h('div', { class: 'mini-loading' }, h('div', { class: 'spinner' }), '날씨를 불러오는 중...'));
+  if (!cached || Date.now() - cached.at > 600000 || !cached.w) load(false);
+  return () => { alive = false; };
+}
+
+// ── 계산기 · 단위 변환 · 환율 ─────────────────────────────────────
+let miniCalcTab = 'calc';
+function miniCalc(body) {
+  const panes = { calc: '계산기', unit: '단위 변환', fx: '환율' };
+  const seg = h('div', { class: 'mini-seg' });
+  const pane = h('div', { class: 'mini-pane' });
+  let cleanup = null;
+  const show = (k) => {
+    miniCalcTab = k; cleanup?.(); cleanup = null;
+    seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.k === k));
+    pane.replaceChildren();
+    cleanup = k === 'calc' ? calcPad(pane) : k === 'unit' ? unitConv(pane) : fxConv(pane);
+  };
+  for (const k in panes) seg.append(h('button', { type: 'button', 'data-k': k, onclick: () => show(k) }, panes[k]));
+  body.append(seg, pane);
+  show(miniCalcTab);
+  return () => cleanup?.();
+}
+function calcPad(pane) {
+  // 식은 [숫자, 기호, 숫자, ...] 로 들고 있다가 '=' 때 ×÷ 먼저 계산
+  let tk = [], done = false;
+  const exprEl = h('div', { class: 'calc-expr' }), outEl = h('div', { class: 'calc-out' }, '0');
+  const isOp = (t) => ['+', '−', '×', '÷'].includes(t);
+  const evalTk = (arr) => {
+    const a = [...arr]; if (isOp(a[a.length - 1])) a.pop(); if (!a.length) return 0;
+    const nums = [parseFloat(a[0])], ops = [];
+    for (let i = 1; i < a.length; i += 2) {
+      const op = a[i], n = parseFloat(a[i + 1]);
+      if (op === '×') nums.push(nums.pop() * n); else if (op === '÷') nums.push(nums.pop() / n); else { ops.push(op); nums.push(n); }
+    }
+    return ops.reduce((v, op, i) => (op === '+' ? v + nums[i + 1] : v - nums[i + 1]), nums[0]);
+  };
+  const showNum = (t) => { if (isOp(t)) return ` ${t} `; const [i, f] = t.split('.'); const neg = i.startsWith('-'); const n = Number(neg ? i.slice(1) : i || '0').toLocaleString('ko-KR'); return (neg ? '-' : '') + n + (f !== undefined ? '.' + f : ''); };
+  const paint = () => {
+    exprEl.textContent = tk.map(showNum).join('') || '';
+    const v = evalTk(tk);
+    outEl.textContent = Number.isFinite(v) ? fmtNum(v) : '정의되지 않음';
+    outEl.classList.toggle('final', done);
+  };
+  const last = () => tk[tk.length - 1];
+  const press = (k) => {
+    if (navigator.vibrate) try { navigator.vibrate(5); } catch { /* 무시 */ }
+    if (k === 'C') { tk = []; done = false; return paint(); }
+    if (k === '=') { const v = evalTk(tk); if (!tk.length) return; tk = Number.isFinite(v) ? [String(Number(v.toPrecision(12)))] : []; done = true; paint(); if (!Number.isFinite(v)) outEl.textContent = '정의되지 않음'; return; }
+    if (/^[0-9]$/.test(k) || k === '.') {
+      if (done) { tk = []; done = false; }
+      if (!tk.length || isOp(last())) tk.push(k === '.' ? '0.' : k);
+      else {
+        const cur = last();
+        if (k === '.' && cur.includes('.')) return;
+        if (cur.replace(/[-.]/g, '').length >= 15) return;
+        tk[tk.length - 1] = cur === '0' && k !== '.' ? k : cur === '-0' && k !== '.' ? '-' + k : cur + k;
+      }
+      return paint();
+    }
+    done = false;
+    if (isOp(k)) { if (!tk.length) return; if (isOp(last())) tk[tk.length - 1] = k; else tk.push(k); return paint(); }
+    if (k === '⌫') { if (!tk.length) return; const cur = last(); if (isOp(cur) || cur.length <= 1 || cur === '-0') tk.pop(); else tk[tk.length - 1] = cur.slice(0, -1); if (last() === '-') tk.pop(); return paint(); }
+    if ((k === '±' || k === '%') && tk.length && !isOp(last())) {
+      const cur = last();
+      tk[tk.length - 1] = k === '±' ? (cur.startsWith('-') ? cur.slice(1) : '-' + cur) : String(Number((parseFloat(cur) / 100).toPrecision(12)));
+      return paint();
+    }
+  };
+  const KEYS = [['C', 'fn'], ['±', 'fn'], ['%', 'fn'], ['÷', 'op'], ['7'], ['8'], ['9'], ['×', 'op'], ['4'], ['5'], ['6'], ['−', 'op'], ['1'], ['2'], ['3'], ['+', 'op'], ['0'], ['.'], ['⌫', 'fn'], ['=', 'eq']];
+  const pad = h('div', { class: 'calc-pad' }, KEYS.map(([k, c]) => h('button', { type: 'button', class: 'calc-k' + (c ? ' ' + c : ''), onclick: () => press(k) }, k)));
+  pane.append(h('div', { class: 'calc-disp' }, exprEl, outEl), pad);
+  // 키보드로도 (컴퓨터)
+  const onKey = (e) => {
+    if (e.target.closest?.('input, textarea')) return;
+    const map = { '*': '×', '/': '÷', '-': '−', '+': '+', Enter: '=', '=': '=', Backspace: '⌫', Escape: 'C', '%': '%', '.': '.' };
+    const k = /^[0-9]$/.test(e.key) ? e.key : map[e.key];
+    if (k) { e.preventDefault(); press(k); }
+  };
+  document.addEventListener('keydown', onKey);
+  paint();
+  return () => document.removeEventListener('keydown', onKey);
+}
+const UNITS = {
+  길이: [['mm', .001], ['cm', .01], ['m', 1], ['km', 1000], ['in', .0254], ['ft', .3048], ['yd', .9144], ['mi', 1609.344]],
+  무게: [['g', 1], ['kg', 1000], ['t', 1e6], ['근', 600], ['돈', 3.75], ['oz', 28.349523125], ['lb', 453.59237]],
+  넓이: [['㎡', 1], ['평', 400 / 121], ['㎢', 1e6], ['ha', 1e4], ['ft²', .09290304], ['에이커', 4046.8564224]],
+  부피: [['mL', 1], ['L', 1000], ['컵(200mL)', 200], ['fl oz', 29.5735295625], ['gal', 3785.411784]],
+  온도: [['°C'], ['°F'], ['K']],
+  속도: [['km/h', 1 / 3.6], ['m/s', 1], ['mph', .44704], ['노트', 1852 / 3600]],
+};
+let unitCat = '길이', unitFrom = {};
+function unitConv(pane) {
+  const cats = h('div', { class: 'mini-chips no-swipe-back' });
+  const inp = h('input', { class: 'field mini-amt', inputmode: 'decimal', placeholder: '숫자 입력', value: '1' });
+  const sel = h('select', { class: 'field mini-sel' });
+  const list = h('div', { class: 'mini-card conv-list' });
+  const toC = (v, u) => (u === '°C' ? v : u === '°F' ? (v - 32) * 5 / 9 : v - 273.15);
+  const fromC = (c, u) => (u === '°C' ? c : u === '°F' ? c * 9 / 5 + 32 : c + 273.15);
+  const calc = () => {
+    const units = UNITS[unitCat], from = sel.value, v = parseFloat(inp.value.replace(/,/g, ''));
+    unitFrom[unitCat] = from;
+    list.replaceChildren(...units.filter(([u]) => u !== from).map(([u, f]) => {
+      let out;
+      if (!Number.isFinite(v)) out = '—';
+      else if (unitCat === '온도') out = fmtNum(fromC(toC(v, from), u), 2);
+      else out = fmtNum(v * units.find(([x]) => x === from)[1] / f, 6);
+      return h('div', { class: 'conv-row' }, h('span', { class: 'conv-v' }, out), h('span', { class: 'conv-u' }, u));
+    }));
+  };
+  const setCat = (c) => {
+    unitCat = c;
+    cats.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.textContent === c));
+    sel.replaceChildren(...UNITS[c].map(([u]) => h('option', { value: u }, u)));
+    sel.value = unitFrom[c] || (c === '길이' ? 'm' : c === '무게' ? 'kg' : c === '넓이' ? '평' : c === '부피' ? 'L' : c === '온도' ? '°C' : 'km/h');
+    calc();
+  };
+  for (const c in UNITS) cats.append(h('button', { type: 'button', onclick: () => setCat(c) }, c));
+  inp.addEventListener('input', calc); sel.addEventListener('change', calc);
+  pane.append(cats, h('div', { class: 'mini-inrow' }, inp, sel), h('div', { class: 'mini-eq' }, '='), list);
+  setCat(unitCat);
+}
+const FX = [['KRW', '🇰🇷', '대한민국 원'], ['USD', '🇺🇸', '미국 달러'], ['JPY', '🇯🇵', '일본 엔'], ['EUR', '🇪🇺', '유로'], ['CNY', '🇨🇳', '중국 위안'], ['GBP', '🇬🇧', '영국 파운드'],
+  ['HKD', '🇭🇰', '홍콩 달러'], ['TWD', '🇹🇼', '대만 달러'], ['VND', '🇻🇳', '베트남 동'], ['THB', '🇹🇭', '태국 바트'], ['PHP', '🇵🇭', '필리핀 페소'], ['SGD', '🇸🇬', '싱가포르 달러'], ['AUD', '🇦🇺', '호주 달러'], ['CAD', '🇨🇦', '캐나다 달러']];
+const FX_KEY = 'mini.fx';
+let fxFrom = 'USD';
+function fxConv(pane) {
+  let alive = true, rates = null, at = 0;
+  const inp = h('input', { class: 'field mini-amt', inputmode: 'decimal', placeholder: '금액 입력', value: '1' });
+  const sel = h('select', { class: 'field mini-sel' }, FX.map(([c, f]) => h('option', { value: c }, `${f} ${c}`)));
+  sel.value = fxFrom;
+  const list = h('div', { class: 'mini-card conv-list' });
+  const foot = h('div', { class: 'mini-foot' });
+  const calc = () => {
+    fxFrom = sel.value;
+    if (!rates) return;
+    const v = parseFloat(inp.value.replace(/,/g, ''));
+    list.replaceChildren(...FX.filter(([c]) => c !== fxFrom && rates[c]).map(([c, f, n]) => {
+      const out = Number.isFinite(v) ? v / rates[fxFrom] * rates[c] : NaN;
+      return h('div', { class: 'conv-row fx' }, h('span', { class: 'conv-flag' }, f),
+        h('span', { class: 'conv-n' }, n), h('span', { class: 'conv-v' }, fmtNum(out, c === 'KRW' || c === 'JPY' || c === 'VND' ? 0 : 2)), h('span', { class: 'conv-u' }, c));
+    }));
+    foot.textContent = `${new Date(at).toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })} 기준 · 참고용 환율이에요 (실제 환전 금액과 다를 수 있어요)`;
+  };
+  inp.addEventListener('input', calc); sel.addEventListener('change', calc);
+  pane.append(h('div', { class: 'mini-inrow' }, inp, sel), h('div', { class: 'mini-eq' }, '='), list, foot);
+  let cached = null; try { cached = JSON.parse(lsGet(FX_KEY) || 'null'); } catch { /* 없음 */ }
+  if (cached?.rates) { rates = cached.rates; at = cached.at; calc(); }
+  else list.append(h('div', { class: 'mini-loading' }, h('div', { class: 'spinner' }), '환율을 불러오는 중...'));
+  if (!cached || Date.now() - cached.fetched > 6 * 3600e3) {
+    fetchJSON('https://open.er-api.com/v6/latest/KRW').then((j) => {
+      if (j.result !== 'success' || !j.rates) throw new Error('bad');
+      const d = { rates: j.rates, at: (j.time_last_update_unix || Date.now() / 1000) * 1000, fetched: Date.now() };
+      lsSet(FX_KEY, JSON.stringify(d));
+      if (!alive) return; rates = d.rates; at = d.at; calc();
+    }).catch(() => { if (alive && !rates) list.replaceChildren(h('div', { class: 'empty' }, '환율을 불러오지 못했어요.', h('br'), '인터넷 연결을 확인해 주세요.')); });
+  }
+  return () => { alive = false; };
+}
+
+// ── 더치페이 ─────────────────────────────────────────────────────────
+function miniDutch(body) {
+  let people = 2, unit = 100;
+  const what = h('input', { class: 'field', placeholder: '어디에 쓴 돈인가요? (선택)', maxlength: '30' });
+  const amt = h('input', { class: 'field dutch-amt', inputmode: 'numeric', placeholder: '0' });
+  const cnt = h('div', { class: 'dutch-cnt' });
+  const units = h('div', { class: 'mini-chips' });
+  const res = h('div', { class: 'dutch-res' });
+  const total = () => parseInt(amt.value.replace(/[^0-9]/g, ''), 10) || 0;
+  let text = '';
+  const calc = () => {
+    cnt.textContent = `${people}명`;
+    units.querySelectorAll('button').forEach((b) => b.classList.toggle('on', +b.dataset.u === unit));
+    const t = total();
+    if (!t) { res.replaceChildren(h('div', { class: 'dutch-hint' }, '금액을 넣으면 1인당 금액을 계산해 드려요.')); text = ''; return; }
+    // 나머지는 다른 사람들 몫을 단위로 올리고, 총무(결제한 사람)가 남은 만큼만 내요
+    let each = Math.ceil(t / people / unit) * unit, payer = t - each * (people - 1);
+    if (payer < 0) { each = Math.floor(t / people / unit) * unit; payer = t - each * (people - 1); }
+    const even = payer === each;
+    res.replaceChildren(
+      h('div', { class: 'dutch-big' }, h('span', {}, '1인당'), h('b', {}, fmtWon(each))),
+      even ? h('div', { class: 'dutch-sub' }, `${people}명이 똑같이 ${fmtWon(each)}씩 내면 돼요.`)
+        : h('div', { class: 'dutch-sub' }, `${people - 1}명은 ${fmtWon(each)}, 결제한 사람은 ${fmtWon(payer)}만 내면 딱 맞아요.`),
+      h('div', { class: 'dutch-btns' },
+        h('button', { class: 'btn', onclick: () => copyText(text) }, '복사하기'),
+        navigator.share ? h('button', { class: 'btn primary', onclick: () => navigator.share({ text }).catch(() => {}) }, '공유하기') : null));
+    text = `💸 더치페이${what.value.trim() ? ` · ${what.value.trim()}` : ''}\n총 ${fmtWon(t)} / ${people}명\n1인당 ${fmtWon(each)}` + (even ? '' : `\n(결제한 사람은 ${fmtWon(payer)})`);
+  };
+  amt.addEventListener('input', () => {
+    const t = total();
+    amt.value = t ? t.toLocaleString('ko-KR') : '';
+    calc();
+  });
+  what.addEventListener('input', calc);
+  const step = (d) => { people = Math.min(99, Math.max(2, people + d)); calc(); };
+  for (const u of [1, 10, 100, 1000]) units.append(h('button', { type: 'button', 'data-u': u, onclick: () => { unit = u; calc(); } }, `${u.toLocaleString('ko-KR')}원`));
+  body.append(
+    h('div', { class: 'mini-card' },
+      h('div', { class: 'label', style: 'margin-top:0' }, '총 금액'),
+      h('div', { class: 'dutch-amt-row' }, amt, h('span', {}, '원')),
+      h('div', { class: 'label' }, '인원'),
+      h('div', { class: 'dutch-step' }, h('button', { type: 'button', class: 'dutch-pm', 'aria-label': '한 명 빼기', onclick: () => step(-1) }, '−'), cnt,
+        h('button', { type: 'button', class: 'dutch-pm', 'aria-label': '한 명 더하기', onclick: () => step(1) }, '+')),
+      h('div', { class: 'label' }, '끝자리 맞추기'), units,
+      h('div', { class: 'label' }, '메모'), what),
+    h('div', { class: 'mini-card' }, res));
+  calc();
+}
+
+// ── 월급 계산기 ─────────────────────────────────────────────────────
+//  2026년 7월 기준 근로자 부담 요율. 요율이 바뀌면 SAL 만 고치면 돼요.
+//  소득세는 간이세액표를 흉내 낸 근사치(본인·부양가족 공제, 근로소득공제, 근로소득세액공제, 표준세액공제)예요.
+const SAL = { pension: 0.0475, pMin: 410000, pMax: 6590000, health: 0.03595, care: 0.1314, employ: 0.009 };
+let salMode = 'year', salAmt = 40000000, salFree = 200000, salFam = 1;
+function salaryCalc(monthGross, free, fam) {
+  const base = Math.max(0, monthGross - free); // 비과세(식대 등)는 보험료·세금에서 빠져요
+  const t10 = (n) => Math.floor(n / 10) * 10;
+  const pension = t10(Math.min(SAL.pMax, Math.max(SAL.pMin, base)) * SAL.pension * (base > 0));
+  const health = t10(base * SAL.health), care = t10(health * SAL.care), employ = t10(base * SAL.employ);
+  const A = base * 12; // 연 총급여
+  const ded = A <= 5e6 ? A * 0.7 : A <= 15e6 ? 3.5e6 + (A - 5e6) * 0.4 : A <= 45e6 ? 7.5e6 + (A - 15e6) * 0.15 : A <= 1e8 ? 12e6 + (A - 45e6) * 0.05 : Math.min(2e7, 14.75e6 + (A - 1e8) * 0.02);
+  const taxBase = Math.max(0, A - ded - 1.5e6 * fam - pension * 12 - (health + care + employ) * 12);
+  const BR = [[14e6, 0.06, 0], [5e7, 0.15, 1.26e6], [8.8e7, 0.24, 5.76e6], [1.5e8, 0.35, 15.44e6], [3e8, 0.38, 19.94e6], [5e8, 0.4, 25.94e6], [1e9, 0.42, 35.94e6], [Infinity, 0.45, 65.94e6]];
+  const [, r, k] = BR.find(([lim]) => taxBase <= lim);
+  const calc = Math.max(0, taxBase * r - k);
+  let credit = calc <= 1.3e6 ? calc * 0.55 : 715000 + (calc - 1.3e6) * 0.3;
+  const cap = A <= 3.3e7 ? 740000 : A <= 7e7 ? Math.max(660000, 740000 - (A - 3.3e7) * 0.008) : A <= 1.2e8 ? Math.max(500000, 660000 - (A - 7e7) / 2) : Math.max(200000, 500000 - (A - 1.2e8) / 2);
+  credit = Math.min(credit, cap);
+  const tax = t10(Math.max(0, calc - credit - 130000) / 12), local = t10(tax * 0.1);
+  const total = pension + health + care + employ + tax + local;
+  return { pension, health, care, employ, tax, local, total, net: monthGross - total };
+}
+function miniSalary(body) {
+  const seg = h('div', { class: 'mini-seg' });
+  const amt = h('input', { class: 'field mini-amt', inputmode: 'numeric' });
+  const free = h('input', { class: 'field', inputmode: 'numeric' });
+  const famEl = h('div', { class: 'dutch-cnt' });
+  const res = h('div', {});
+  const num = (el) => parseInt(el.value.replace(/[^0-9]/g, ''), 10) || 0;
+  const fmtIn = (el) => { const v = num(el); el.value = v ? v.toLocaleString('ko-KR') : ''; return v; };
+  const calc = () => {
+    seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.k === salMode));
+    famEl.textContent = `${salFam}명`;
+    const month = salMode === 'year' ? Math.floor(salAmt / 12) : salAmt;
+    if (!month) { res.replaceChildren(h('div', { class: 'mini-card dutch-hint' }, '금액을 넣으면 실수령액을 계산해 드려요.')); return; }
+    const r = salaryCalc(month, Math.min(salFree, month), salFam);
+    const row = (l, v, s) => h('div', { class: 'sal-row' + (s ? ' ' + s : '') }, h('span', {}, l), h('b', {}, `${v < 0 ? '-' : ''}${fmtWon(Math.abs(v))}`));
+    res.replaceChildren(
+      h('div', { class: 'sal-hero' },
+        h('div', { class: 'sal-l' }, '한 달 예상 실수령액'),
+        h('div', { class: 'sal-v' }, fmtWon(r.net)),
+        h('div', { class: 'sal-s' }, `연 ${fmtWon(r.net * 12)} · 세전 월 ${fmtWon(month)}`)),
+      h('div', { class: 'mini-card' }, h('div', { class: 'mini-card-t' }, `공제 내역 (월 ${fmtWon(r.total)})`),
+        row('국민연금 (4.75%)', -r.pension), row('건강보험 (3.595%)', -r.health), row('장기요양 (건강보험의 13.14%)', -r.care), row('고용보험 (0.9%)', -r.employ),
+        row('소득세 (근사치)', -r.tax), row('지방소득세 (소득세의 10%)', -r.local), row('공제 합계', -r.total, 'sum')),
+      h('div', { class: 'mini-foot' }, '2026년 7월 기준 요율이에요. 소득세는 간이세액표에 가깝게 계산한 근사치라 실제 급여명세서와 조금 다를 수 있어요. (자녀·회사별 수당 등은 반영하지 않아요)'));
+  };
+  for (const [k, l] of [['year', '연봉'], ['month', '월급']]) seg.append(h('button', { type: 'button', 'data-k': k, onclick: () => {
+    if (salMode === k) return;
+    salAmt = k === 'month' ? Math.floor(salAmt / 12) : salAmt * 12; salMode = k;
+    amt.value = salAmt.toLocaleString('ko-KR'); calc();
+  } }, l));
+  amt.value = salAmt.toLocaleString('ko-KR'); free.value = salFree.toLocaleString('ko-KR');
+  amt.addEventListener('input', () => { salAmt = fmtIn(amt); calc(); });
+  free.addEventListener('input', () => { salFree = fmtIn(free); calc(); });
+  const step = (d) => { salFam = Math.min(11, Math.max(1, salFam + d)); calc(); };
+  body.append(seg, h('div', { class: 'mini-card' },
+    h('div', { class: 'label', style: 'margin-top:0' }, '세전 금액'), h('div', { class: 'dutch-amt-row' }, amt, h('span', {}, '원')),
+    h('div', { class: 'label' }, '비과세액 (월, 식대 등)'), h('div', { class: 'dutch-amt-row' }, free, h('span', {}, '원')),
+    h('div', { class: 'label' }, '부양가족 수 (본인 포함)'),
+    h('div', { class: 'dutch-step' }, h('button', { type: 'button', class: 'dutch-pm', 'aria-label': '한 명 빼기', onclick: () => step(-1) }, '−'), famEl,
+      h('button', { type: 'button', class: 'dutch-pm', 'aria-label': '한 명 더하기', onclick: () => step(1) }, '+'))), res);
+  calc();
+}
+
+// =====================================================================
+//  문제 풀이 (검색 탭 미니앱) — 사람이 풀어 주는 문제 Q&A
+//  - 질문자가 포인트와 기한을 걸고 문제를 올려요. 걸어 둔 포인트는 바로 빠져요(맡겨 둠).
+//  - 다른 사람이 기한 안에 답변하고, 질문자가 채택하면 답변자가 포인트를 받아요 (수수료 10% 빼고).
+//  - 기한이 끝나면 24시간 채택 기간. 그 안에 안 고르면 첫 답변자에게 자동 지급돼요.
+//  - 기한까지 답변이 하나도 없으면 포인트는 질문자에게 다시 돌아가요(환급).
+//  - 답변이 없으면 기한 전에도 질문을 취소하고 환급받을 수 있어요.
+//  - 포인트(1P = 1원)는 wallets/{uid} 에 있고, 바뀔 때마다 Firestore 규칙이 짝이 맞는지 검사해요.
+//  - 충전(결제)은 준비 중, 기프티콘 교환은 신청을 받아 관리자가 직접 보내요.
+//    관리자: Firebase 콘솔에서 admins/{내 uid} 문서를 만들면 '관리' 화면이 열려요.
+// =====================================================================
+const QA_SUBJECTS = [['수학', '📐'], ['과학', '🔬'], ['영어', '🔤'], ['국어', '📖'], ['사회', '🌏'], ['기타', '💡']];
+const QA_DUE = [[1, '1시간'], [3, '3시간'], [6, '6시간'], [12, '12시간'], [24, '1일'], [72, '3일'], [168, '7일']];
+const QA_CHARGE = [1000, 5000, 10000, 30000, 50000];
+const QA_ITEMS = [ // 규칙(firestore.rules)의 validItem 과 똑같아야 해요
+  { id: 'cvs3000', name: '편의점 상품권 3천원', emoji: '🏪', cost: 3000 },
+  { id: 'coffee', name: '카페 아메리카노', emoji: '☕', cost: 4500 },
+  { id: 'cvs5000', name: '편의점 상품권 5천원', emoji: '🏪', cost: 5000 },
+  { id: 'cvs10000', name: '편의점 상품권 1만원', emoji: '🏪', cost: 10000 },
+  { id: 'culture10000', name: '문화상품권 1만원', emoji: '🎫', cost: 10000 },
+  { id: 'chicken', name: '치킨 기프티콘', emoji: '🍗', cost: 20000 },
+];
+const QA_MIN = 100, QA_MAX = 100000;
+const fmtP = (n) => `${Math.round(n || 0).toLocaleString('ko-KR')}P`;
+const qaPayout = (b) => (b * 9) / 10; // 포인트는 10 단위라 딱 떨어져요
+const qaSubEmoji = (s) => (QA_SUBJECTS.find(([n]) => n === s) || QA_SUBJECTS[5])[1];
+function qaLeft(due) {
+  const m = Math.ceil((ms(due) - Date.now()) / 60000);
+  if (m <= 0) return '기한 종료';
+  if (m < 60) return `${m}분 남음`;
+  const hh = Math.floor(m / 60);
+  if (hh < 24) return `${hh}시간 ${m % 60 ? `${m % 60}분 ` : ''}남음`;
+  return `${Math.floor(hh / 24)}일 ${hh % 24 ? `${hh % 24}시간 ` : ''}남음`;
+}
+// open(답변 받는 중) → 기한 끝 → choosing(채택 기간 24시간) → 안 고르면 auto(첫 답변자에게 자동 지급)
+//   기한까지 답변이 하나도 없으면 expired(환급). 저장된 status: open / done / expired / cancelled
+const QA_PICK_MS = 24 * 3600e3;
+const qaPickEnd = (q) => ms(q.dueAt) + QA_PICK_MS;
+function qaState(q) {
+  if (q.status !== 'open') return q.status;
+  const now = Date.now();
+  if (now < ms(q.dueAt)) return 'open';
+  if (!q.answerCount) return 'expired';
+  return now < qaPickEnd(q) ? 'choosing' : 'auto';
+}
+const QA_BADGE = { done: ['채택 완료', 'done'], auto: ['채택 완료', 'done'], choosing: ['채택 대기', 'pick'], expired: ['기한 종료', 'off'], cancelled: ['취소됨', 'off'] };
+
+async function qaEnsureWallet() {
+  const ref = doc(db, 'wallets', me.uid);
+  const s = await getDoc(ref);
+  if (!s.exists()) await setDoc(ref, { points: 0, updatedAt: serverTimestamp() });
+}
+let qaAdminCache = null;
+async function qaIsAdmin() {
+  if (qaAdminCache === null) qaAdminCache = await getDoc(doc(db, 'admins', me.uid)).then((s) => s.exists(), () => false);
+  return qaAdminCache;
+}
+// 답변 없이 기한이 지난 질문(또는 질문자가 취소) → 환급 (누가 열어 봐도 처리돼요)
+const qaRefunding = new Set();
+async function qaRefund(q, kind) {
+  if (qaRefunding.has(q.id)) return; qaRefunding.add(q.id);
+  try {
+    const b = writeBatch(db);
+    b.update(doc(db, 'qa', q.id), { status: kind, closedAt: serverTimestamp() });
+    b.update(doc(db, 'wallets', q.uid), { points: increment(q.bounty), op: { t: 'refund', ref: q.id }, updatedAt: serverTimestamp() });
+    await b.commit();
+    return true;
+  } catch (e) { console.warn('환급 실패', e); return false; } finally { qaRefunding.delete(q.id); }
+}
+// 채택 기간(기한 후 24시간)이 지나도 안 고르면 → 첫 답변자에게 자동 지급 (누가 열어 봐도 처리돼요)
+async function qaAutoAward(q) {
+  const first = q.answerers?.[0];
+  if (!first || qaRefunding.has(q.id)) return; qaRefunding.add(q.id);
+  try {
+    const b = writeBatch(db);
+    b.update(doc(db, 'qa', q.id), { status: 'done', acceptedUid: first, acceptedAt: serverTimestamp(), auto: true });
+    b.update(doc(db, 'wallets', first), { points: increment(q.payout), op: { t: 'earn', ref: q.id }, updatedAt: serverTimestamp() });
+    await b.commit();
+  } catch (e) { console.warn('자동 채택 실패', e); } finally { qaRefunding.delete(q.id); }
+}
+function qaSettle(list) {
+  list.forEach((q) => {
+    if (q.status !== 'open' || !ms(q.dueAt)) return;
+    const st = qaState(q);
+    if (st === 'expired') qaRefund(q, 'expired'); else if (st === 'auto') qaAutoAward(q);
+  });
+}
+
+function qaHeader(title, back, right) { return header({ back, title, right }); }
+function qaScreen(id, title, back, right) {
+  setTabs(null);
+  const body = h('div', { class: 'scroll qa-body' });
+  const scr = h('div', { class: `screen qa-screen qa-${id}` }, qaHeader(title, back, right), body);
+  mount(scr);
+  enableSwipeBack(scr, () => go(back, { replace: true }));
+  return { scr, body };
+}
+function qaWalletChip(onUnsub) {
+  const chip = h('a', { class: 'qa-chip-p', href: '#/app/solve/wallet' }, h('span', { class: 'qa-p-ic' }, 'P'), h('span', {}, '…'));
+  if (!offTarget) onUnsub(onSnapshot(doc(db, 'wallets', me.uid), (s) => { chip.lastChild.textContent = fmtP(s.data()?.points); }, () => {}));
+  return chip;
+}
+
+function viewQA(sub, id) {
+  if (sub === 'new') return viewQANew();
+  if (sub === 'wallet') return viewQAWallet();
+  if (sub === 'admin') return viewQAAdmin();
+  if (sub && id) return viewQADetail(id);
+  return viewQAList();
+}
+
+// ── 목록 (당근마켓처럼) ─────────────────────────────────────────────
+let qaFilter = 'all';
+function viewQAList() {
+  const unsubs = [];
+  const { scr, body } = qaScreen('list', '문제 풀이', '#/search', qaWalletChip((u) => unsubs.push(u)));
+  const chips = h('div', { class: 'qa-filters mini-chips no-swipe-back' });
+  const list = h('div', { class: 'qa-list' });
+  const fab = h('a', { class: 'qa-fab', href: '#/app/solve/new' }, h('span', { class: 'qa-fab-plus' }, '+'), '질문하기');
+  body.append(chips, list);
+  scr.append(fab);
+  const F = [['all', '전체'], ['open', '답변 받는 중'], ['mine', '내 질문'], ['answered', '내가 답변한']];
+  let all = [], mineAnswered = new Set(), loaded = false;
+  const draw = () => {
+    chips.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.k === qaFilter));
+    let rows = all;
+    if (qaFilter === 'open') rows = rows.filter((q) => qaState(q) === 'open');
+    if (qaFilter === 'mine') rows = rows.filter((q) => q.uid === me.uid);
+    if (qaFilter === 'answered') rows = rows.filter((q) => mineAnswered.has(q.id));
+    if (!loaded) { list.replaceChildren(h('div', { class: 'mini-loading' }, h('div', { class: 'spinner' }))); return; }
+    if (!rows.length) {
+      list.replaceChildren(h('div', { class: 'empty' }, h('div', { class: 'big' }, qaFilter === 'mine' ? '아직 올린 질문이 없어요' : '질문이 없어요'),
+        qaFilter === 'answered' ? '다른 사람의 문제를 풀고 포인트를 받아 보세요.' : '모르는 문제를 포인트를 걸고 물어보세요.'));
+      return;
+    }
+    list.replaceChildren(...rows.map(qaRow));
+  };
+  for (const [k, l] of F) chips.append(h('button', { type: 'button', 'data-k': k, onclick: () => { qaFilter = k; draw(); } }, l));
+  draw();
+  if (offTarget) return () => {};
+  qaEnsureWallet().catch(() => {});
+  unsubs.push(onSnapshot(query(collection(db, 'qa'), orderBy('createdAt', 'desc'), limit(100)), (snap) => {
+    all = snap.docs.map((d) => ({ id: d.id, ...d.data() })); loaded = true;
+    qaSettle(all.filter((q) => q.uid === me.uid || q.answerers?.includes(me.uid)));
+    draw();
+  }, () => { loaded = true; all = []; draw(); }));
+  // 내가 답변한 질문 (답변 문서 id = 내 uid)
+  getDocs(query(collection(db, 'qa'), where('answerers', 'array-contains', me.uid), limit(100)))
+    .then((s) => { mineAnswered = new Set(s.docs.map((d) => d.id)); draw(); }).catch(() => {});
+  const tick = setInterval(draw, 30000);
+  return () => { unsubs.forEach((u) => u()); clearInterval(tick); miniBack = location.hash === '#/search'; };
+}
+function qaRow(q) {
+  const st = qaState(q);
+  const badge = QA_BADGE[st];
+  return h('a', { class: 'qa-row' + (st === 'open' ? '' : ' closed'), href: `#/app/solve/q/${q.id}` },
+    q.image ? h('img', { class: 'qa-thumb', src: q.image, alt: '', loading: 'lazy' }) : h('div', { class: 'qa-thumb qa-thumb-e' }, qaSubEmoji(q.subject)),
+    h('div', { class: 'qa-main' },
+      h('div', { class: 'qa-title' }, q.title),
+      h('div', { class: 'qa-meta' }, `${q.subject} · ${relAgo(q.createdAt)}`, st === 'open' ? h('span', { class: 'qa-due' }, ` · ⏱ ${qaLeft(q.dueAt)}`) : st === 'choosing' ? h('span', { class: 'qa-due' }, ' · 답변 마감') : ''),
+      h('div', { class: 'qa-price' }, badge ? h('span', { class: `qa-badge ${badge[1]}` }, badge[0]) : '', fmtP(q.bounty)),
+      q.answerCount ? h('div', { class: 'qa-cnt' }, `💬 ${q.answerCount}`) : ''));
+}
+
+// ── 질문 올리기 ─────────────────────────────────────────────────────
+function viewQANew() {
+  const unsubs = [];
+  const { body } = qaScreen('new', '질문하기', '#/app/solve');
+  let subject = '수학', bounty = 1000, dueH = 24, image = '', points = null, busy = false;
+  const subj = h('div', { class: 'mini-chips no-swipe-back' });
+  const title = h('input', { class: 'field', maxlength: '80', placeholder: '제목 (예: 이차방정식 근의 공식 문제)' });
+  const text = h('textarea', { class: 'field qa-ta', rows: '6', maxlength: '2000', placeholder: '어떤 부분이 어려운지 자세히 적어 주세요.\n문제 사진을 올리면 더 빨리 답을 받을 수 있어요.' });
+  const pic = h('div', { class: 'qa-pic-slot' });
+  const bIn = h('input', { class: 'field qa-bounty', inputmode: 'numeric', value: '1,000' });
+  const bQuick = h('div', { class: 'mini-chips no-swipe-back' });
+  const dues = h('div', { class: 'mini-chips no-swipe-back' });
+  const info = h('div', { class: 'qa-info' });
+  const submit = h('button', { class: 'btn primary block qa-submit', type: 'button' }, '질문 올리기');
+  const drawPic = () => pic.replaceChildren(image
+    ? h('div', { class: 'qa-pic' }, h('img', { src: image, alt: '' }), h('button', { class: 'qa-pic-x', type: 'button', 'aria-label': '사진 빼기', onclick: () => { image = ''; drawPic(); } }, '✕'))
+    : h('button', { class: 'qa-pic-add', type: 'button', onclick: async () => {
+      const f = await pickImage(); if (!f) return;
+      try { image = (await compressImage(f, 1280, 600_000)).url; drawPic(); } catch { toast('사진을 넣지 못했어요'); }
+    } }, h('span', {}, '📷'), h('span', {}, '문제 사진')));
+  const valid = () => {
+    const errs = [];
+    if (!title.value.trim()) errs.push('제목');
+    if (!(bounty >= QA_MIN && bounty <= QA_MAX && bounty % 10 === 0)) errs.push('포인트');
+    return errs;
+  };
+  const draw = () => {
+    subj.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.k === subject));
+    dues.querySelectorAll('button').forEach((b) => b.classList.toggle('on', +b.dataset.k === dueH));
+    const lack = points != null && bounty > points;
+    info.replaceChildren(
+      h('div', {}, h('span', {}, '내 포인트'), h('b', {}, points == null ? '…' : fmtP(points))),
+      h('div', {}, h('span', {}, '채택 시 답변자가 받는 포인트'), h('b', { class: 'g' }, fmtP(qaPayout(bounty - (bounty % 10))))),
+      h('div', { class: 'qa-info-s' }, `수수료 10%가 빠져요. 기한(${QA_DUE.find(([x]) => x === dueH)[1]})까지 답변이 없으면 ${fmtP(bounty)}가 다시 돌아와요. 답변이 있으면 기한 후 24시간 안에 채택해 주세요. 그때까지 안 고르면 첫 답변자에게 자동으로 지급돼요.`),
+      lack ? h('div', { class: 'qa-info-warn' }, '포인트가 모자라요. ', h('a', { href: '#/app/solve/wallet' }, '충전하러 가기 ›')) : '');
+    submit.disabled = busy || lack || valid().length > 0;
+  };
+  for (const [n, e] of QA_SUBJECTS) subj.append(h('button', { type: 'button', 'data-k': n, onclick: () => { subject = n; draw(); } }, `${e} ${n}`));
+  for (const [hh, l] of QA_DUE) dues.append(h('button', { type: 'button', 'data-k': hh, onclick: () => { dueH = hh; draw(); } }, l));
+  for (const v of [500, 1000, 3000, 5000]) bQuick.append(h('button', { type: 'button', onclick: () => { bounty = v; bIn.value = v.toLocaleString('ko-KR'); draw(); } }, fmtP(v)));
+  bIn.addEventListener('input', () => { const v = parseInt(bIn.value.replace(/[^0-9]/g, ''), 10) || 0; bounty = Math.min(QA_MAX, v); bIn.value = v ? bounty.toLocaleString('ko-KR') : ''; draw(); });
+  bIn.addEventListener('blur', () => { if (bounty % 10) { bounty -= bounty % 10; bIn.value = bounty.toLocaleString('ko-KR'); draw(); } });
+  title.addEventListener('input', draw);
+  submit.addEventListener('click', async () => {
+    if (submit.disabled) return;
+    if (!confirm(`${fmtP(bounty)}를 걸고 질문을 올릴까요?\n기한: ${QA_DUE.find(([x]) => x === dueH)[1]}`)) return;
+    busy = true; draw(); submit.textContent = '올리는 중...';
+    try {
+      await qaEnsureWallet();
+      const ref = doc(collection(db, 'qa'));
+      const b = writeBatch(db);
+      b.set(ref, { uid: me.uid, title: title.value.trim(), body: text.value.trim(), image, subject, bounty, payout: qaPayout(bounty),
+        dueAt: new Date(Date.now() + dueH * 3600e3), status: 'open', answerCount: 0, answerers: [], createdAt: serverTimestamp() });
+      b.update(doc(db, 'wallets', me.uid), { points: increment(-bounty), op: { t: 'ask', ref: ref.id }, updatedAt: serverTimestamp() });
+      await b.commit();
+      toast('질문을 올렸어요');
+      go(`#/app/solve/q/${ref.id}`, { replace: true });
+    } catch (e) {
+      console.warn(e); toast('질문을 올리지 못했어요. 포인트를 확인해 주세요.');
+      busy = false; submit.textContent = '질문 올리기'; draw();
+    }
+  });
+  body.append(
+    h('div', { class: 'label' }, '과목'), subj,
+    h('div', { class: 'label' }, '문제'), title, h('div', { style: 'height:8px' }), text, pic,
+    h('div', { class: 'label' }, '걸 포인트 (100P ~ 100,000P)'), h('div', { class: 'qa-bounty-row' }, bIn, h('span', {}, 'P')), bQuick,
+    h('div', { class: 'label' }, '답변 기한'), dues,
+    info, submit);
+  drawPic(); draw();
+  if (!offTarget) unsubs.push(onSnapshot(doc(db, 'wallets', me.uid), (s) => { points = s.data()?.points ?? 0; draw(); }, () => {}));
+  return () => unsubs.forEach((u) => u());
+}
+
+// ── 질문 보기 · 답변 · 채택 ─────────────────────────────────────────
+function viewQADetail(qid) {
+  const unsubs = [];
+  const { scr, body } = qaScreen('detail', '문제 풀이', '#/app/solve');
+  const bar = h('div', { class: 'qa-bar' });
+  scr.append(bar);
+  let q = null, answers = [], users = new Map();
+  const userOf = (uid) => users.get(uid) || { uid, username: '…' };
+  const loadUsers = async (uids) => {
+    const need = uids.filter((u) => !users.has(u));
+    if (!need.length) return;
+    (await getUsers(need)).forEach((u, i) => users.set(need[i], u));
+    draw();
+  };
+  function draw() {
+    if (!q) return;
+    const st = qaState(q), asker = userOf(q.uid), mine = q.uid === me.uid;
+    const myAns = answers.find((a) => a.uid === me.uid);
+    const canAccept = mine && (st === 'open' || st === 'choosing');
+    body.replaceChildren(
+      h('a', { class: 'qa-asker', href: `#/u/${q.uid}` }, avatar(asker, 40),
+        h('div', { class: 'main' }, h('div', { class: 'l1' }, asker.username), h('div', { class: 'l2' }, `${qaSubEmoji(q.subject)} ${q.subject} · ${relAgo(q.createdAt)}`))),
+      h('div', { class: 'qa-d-title' }, q.title),
+      h('div', { class: 'qa-d-tags' },
+        h('span', { class: 'qa-tag p' }, fmtP(q.bounty)),
+        st === 'open' ? h('span', { class: 'qa-tag due' }, `⏱ ${qaLeft(q.dueAt)}`) : h('span', { class: `qa-tag ${QA_BADGE[st][1]}` }, QA_BADGE[st][0]),
+        st === 'choosing' ? h('span', { class: 'qa-tag due' }, `채택 기간 ${qaLeft(qaPickEnd(q))}`) : ''),
+      q.body ? h('div', { class: 'qa-d-body' }, q.body) : '',
+      q.image ? h('img', { class: 'qa-d-img', src: q.image, alt: '문제 사진', onclick: () => window.open(q.image, '_blank') }) : '',
+      st === 'expired' || st === 'cancelled' ? h('div', { class: 'qa-note' }, mine ? `답변이 없어 ${fmtP(q.bounty)}를 돌려받았어요.` : '답변 없이 기한이 끝나 질문자에게 포인트가 돌아갔어요.') : '',
+      st === 'choosing' ? h('div', { class: 'qa-note pick' }, mine
+        ? `답변 기한이 끝났어요. ${qaLeft(qaPickEnd(q)).replace(' 남음', '')} 안에 채택해 주세요. 안 고르면 첫 답변자에게 자동으로 지급돼요.`
+        : '답변 기한이 끝나 질문자가 채택하는 중이에요. 24시간 안에 안 고르면 첫 답변자에게 자동으로 지급돼요.') : '',
+      h('div', { class: 'qa-ans-h' }, `답변 ${answers.length}`),
+      ...(answers.length ? answers.map((a) => {
+        const u = userOf(a.uid), acc = q.acceptedUid === a.uid;
+        return h('div', { class: 'qa-ans' + (acc ? ' acc' : '') },
+          acc ? h('div', { class: 'qa-acc' }, `✅ ${q.auto ? '자동 채택된 답변 (첫 답변)' : '채택된 답변'} · ${fmtP(q.payout)} 지급`) : '',
+          h('a', { class: 'qa-ans-u', href: `#/u/${a.uid}` }, avatar(u, 32), h('b', {}, u.username), h('span', {}, relAgo(a.createdAt))),
+          h('div', { class: 'qa-ans-t' }, a.text),
+          a.image ? h('img', { class: 'qa-d-img', src: a.image, alt: '답변 사진', onclick: () => window.open(a.image, '_blank') }) : '',
+          canAccept ? h('button', { class: 'btn primary qa-accept', onclick: () => accept(a) }, '이 답변 채택하기') : '');
+      }) : [h('div', { class: 'qa-ans-empty' }, st === 'open' ? '아직 답변이 없어요. 첫 번째로 풀어 보세요!' : '답변이 없었어요.')]));
+    // 아래 고정 막대 (당근마켓처럼: 왼쪽 가격, 오른쪽 버튼)
+    const price = h('div', { class: 'qa-bar-p' }, h('b', {}, fmtP(q.bounty)), h('span', {}, `채택 시 ${fmtP(q.payout)} 지급`));
+    let btn = '';
+    if (mine && st === 'open' && !q.answerCount) btn = h('button', { class: 'btn qa-bar-b ghost', onclick: cancel }, '취소하고 환급');
+    else if (mine && (st === 'open' || st === 'choosing')) btn = h('div', { class: 'qa-bar-s' }, '마음에 드는 답변을 채택해 주세요');
+    else if (!mine && st === 'open' && !myAns) btn = h('button', { class: 'btn primary qa-bar-b', onclick: answerSheet }, '답변하기');
+    else if (myAns) btn = h('div', { class: 'qa-bar-s' }, q.acceptedUid === me.uid ? '🎉 내 답변이 채택됐어요' : st === 'choosing' ? '채택을 기다리는 중이에요' : '답변을 보냈어요');
+    else if (!mine && st === 'choosing') btn = h('div', { class: 'qa-bar-s off' }, '답변 마감');
+    bar.replaceChildren(price, btn);
+  }
+  async function accept(a) {
+    if (!confirm(`이 답변을 채택할까요?\n답변자에게 ${fmtP(q.payout)}가 지급되고, 되돌릴 수 없어요.`)) return;
+    try {
+      const b = writeBatch(db);
+      b.update(doc(db, 'qa', qid), { status: 'done', acceptedUid: a.uid, acceptedAt: serverTimestamp() });
+      b.update(doc(db, 'wallets', a.uid), { points: increment(q.payout), op: { t: 'earn', ref: qid }, updatedAt: serverTimestamp() });
+      await b.commit();
+      toast('답변을 채택했어요');
+    } catch (e) { console.warn(e); toast(['open', 'choosing'].includes(qaState(q)) ? '채택하지 못했어요' : '채택 기간이 지나 채택할 수 없어요'); }
+  }
+  async function cancel() {
+    if (!confirm(`질문을 취소할까요?\n${fmtP(q.bounty)}가 다시 돌아와요.`)) return;
+    if (await qaRefund(q, 'cancelled')) toast('취소하고 포인트를 돌려받았어요'); else toast('취소하지 못했어요');
+  }
+  function answerSheet() {
+    if (document.querySelector('.qa-sheet-back')) return;
+    let image = '', busy = false;
+    const back = h('div', { class: 'sheet-back fixed qa-sheet-back' });
+    const close = () => back.remove();
+    back.addEventListener('click', (e) => { if (e.target === back && !busy) close(); });
+    const ta = h('textarea', { class: 'field qa-ta', rows: '6', maxlength: '3000', placeholder: '풀이 과정을 차근차근 적어 주세요.' });
+    const pic = h('div', { class: 'qa-pic-slot' });
+    const send = h('button', { class: 'btn primary block', disabled: true }, '답변 보내기');
+    const drawPic = () => pic.replaceChildren(image
+      ? h('div', { class: 'qa-pic' }, h('img', { src: image, alt: '' }), h('button', { class: 'qa-pic-x', type: 'button', onclick: () => { image = ''; drawPic(); upd(); } }, '✕'))
+      : h('button', { class: 'qa-pic-add', type: 'button', onclick: async () => {
+        const f = await pickImage(); if (!f) return;
+        try { image = (await compressImage(f, 1280, 600_000)).url; drawPic(); upd(); } catch { toast('사진을 넣지 못했어요'); }
+      } }, h('span', {}, '📷'), h('span', {}, '풀이 사진')));
+    const upd = () => { send.disabled = busy || !(ta.value.trim() || image); };
+    ta.addEventListener('input', upd);
+    send.addEventListener('click', async () => {
+      if (send.disabled) return;
+      busy = true; upd(); send.textContent = '보내는 중...';
+      try {
+        await qaEnsureWallet();
+        const b = writeBatch(db);
+        b.set(doc(db, 'qa', qid, 'answers', me.uid), { uid: me.uid, text: ta.value.trim(), image, createdAt: serverTimestamp() });
+        b.update(doc(db, 'qa', qid), { answerCount: increment(1), answerers: arrayUnion(me.uid) });
+        await b.commit();
+        close(); toast('답변을 보냈어요');
+      } catch (e) { console.warn(e); toast(qaState(q) === 'open' ? '답변을 보내지 못했어요' : '기한이 끝나 답변할 수 없어요'); busy = false; send.textContent = '답변 보내기'; upd(); }
+    });
+    back.append(h('div', { class: 'sheet qa-sheet' },
+      h('div', { class: 'qa-sheet-t' }, '답변하기'),
+      h('div', { class: 'qa-sheet-s' }, `채택되면 ${fmtP(q.payout)}를 받아요 · ${qaLeft(q.dueAt)}`),
+      ta, pic, h('div', { style: 'height:12px' }), send));
+    drawPic();
+    document.body.append(back);
+    setTimeout(() => ta.focus(), 50);
+  }
+  body.append(h('div', { class: 'mini-loading' }, h('div', { class: 'spinner' })));
+  if (offTarget) return () => {};
+  unsubs.push(onSnapshot(doc(db, 'qa', qid), (s) => {
+    if (!s.exists()) { body.replaceChildren(h('div', { class: 'empty' }, '없어진 질문이에요.')); bar.replaceChildren(); return; }
+    q = { id: s.id, ...s.data() };
+    qaSettle([q]);
+    loadUsers([q.uid]); draw();
+  }, () => body.replaceChildren(h('div', { class: 'empty' }, '질문을 불러오지 못했어요.'))));
+  unsubs.push(onSnapshot(query(collection(db, 'qa', qid, 'answers'), orderBy('createdAt', 'asc')), (s) => {
+    answers = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+    loadUsers(answers.map((a) => a.uid)); draw();
+  }, () => {}));
+  // 기한 카운트다운 + 기한이 끝나는 순간 환급
+  const tick = setInterval(() => { if (q) qaSettle([q]); draw(); }, 20000);
+  return () => { unsubs.forEach((u) => u()); clearInterval(tick); document.querySelector('.qa-sheet-back')?.remove(); };
+}
+
+// ── 내 포인트: 충전 · 교환 · 내역 ───────────────────────────────────
+let qaWalletTab = 'exchange';
+function viewQAWallet() {
+  const unsubs = [];
+  const { body } = qaScreen('wallet', '내 포인트', '#/app/solve');
+  let points = null;
+  const bal = h('div', { class: 'qa-bal-v' }, '…');
+  const adminLink = h('div', {});
+  const seg = h('div', { class: 'mini-seg' });
+  const pane = h('div', {});
+  body.append(
+    h('div', { class: 'qa-bal' }, h('div', { class: 'qa-bal-l' }, '내 포인트'), bal, h('div', { class: 'qa-bal-s' }, '1P = 1원 · 문제를 풀어 받은 포인트는 기프티콘으로 바꿀 수 있어요')),
+    adminLink, seg, pane);
+  const tabs = [['charge', '충전'], ['exchange', '교환'], ['history', '내역']];
+  let paneStop = null;
+  const show = (k) => {
+    qaWalletTab = k; paneStop?.(); paneStop = null;
+    seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.k === k));
+    pane.replaceChildren();
+    if (k === 'charge') qaChargePane(pane);
+    else if (k === 'exchange') paneStop = qaExchangePane(pane, () => points);
+    else paneStop = qaHistoryPane(pane);
+  };
+  for (const [k, l] of tabs) seg.append(h('button', { type: 'button', 'data-k': k, onclick: () => show(k) }, l));
+  show(qaWalletTab);
+  if (offTarget) return () => {};
+  qaEnsureWallet().catch(() => {});
+  unsubs.push(onSnapshot(doc(db, 'wallets', me.uid), (s) => { points = s.data()?.points ?? 0; bal.textContent = fmtP(points); }, () => {}));
+  qaIsAdmin().then((ok) => { if (ok) adminLink.replaceChildren(h('a', { class: 'qa-admin-link', href: '#/app/solve/admin' }, '🛠 관리자: 교환 신청 처리 · 포인트 지급 ›')); });
+  return () => { unsubs.forEach((u) => u()); paneStop?.(); };
+}
+function qaChargePane(pane) {
+  pane.append(h('div', { class: 'mini-card' },
+    h('div', { class: 'mini-card-t' }, '포인트 충전'),
+    QA_CHARGE.map((p) => h('button', { class: 'qa-buy', type: 'button', onclick: () => toast('결제 기능은 곧 열려요. 조금만 기다려 주세요!') },
+      h('span', { class: 'qa-p-ic big' }, 'P'), h('b', {}, fmtP(p)), h('span', { class: 'qa-buy-w' }, `${p.toLocaleString('ko-KR')}원`)))),
+  h('div', { class: 'mini-foot' }, '결제(충전)는 준비 중이에요. 열리면 여기서 바로 충전할 수 있어요.'));
+}
+function qaExchangePane(pane, getPoints) {
+  let alive = true;
+  const mine = h('div', {});
+  pane.append(h('div', { class: 'qa-items' }, QA_ITEMS.map((it) => h('button', { class: 'qa-item', type: 'button', onclick: () => request(it) },
+    h('div', { class: 'qa-item-e' }, it.emoji), h('div', { class: 'qa-item-n' }, it.name), h('div', { class: 'qa-item-p' }, fmtP(it.cost))))),
+  h('div', { class: 'mini-foot' }, '교환을 신청하면 포인트가 바로 빠지고, 확인 후 기프티콘을 이 화면으로 보내 드려요. (보통 1~2일)'),
+  mine);
+  async function request(it) {
+    const p = getPoints();
+    if (p != null && p < it.cost) { toast(`포인트가 ${fmtP(it.cost - p)} 모자라요`); return; }
+    if (!confirm(`${it.name}(으)로 교환할까요?\n${fmtP(it.cost)}가 빠져요.`)) return;
+    try {
+      const ref = doc(collection(db, 'exchanges'));
+      const b = writeBatch(db);
+      b.set(ref, { uid: me.uid, item: it.id, cost: it.cost, status: 'requested', createdAt: serverTimestamp() });
+      b.update(doc(db, 'wallets', me.uid), { points: increment(-it.cost), op: { t: 'exchange', ref: ref.id }, updatedAt: serverTimestamp() });
+      await b.commit();
+      toast('교환을 신청했어요');
+    } catch (e) { console.warn(e); toast('신청하지 못했어요. 포인트를 확인해 주세요.'); }
+  }
+  const unsub = onSnapshot(query(collection(db, 'exchanges'), where('uid', '==', me.uid), limit(50)), (s) => {
+    if (!alive) return;
+    const rows = s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => ms(b.createdAt) - ms(a.createdAt));
+    mine.replaceChildren(rows.length ? h('div', { class: 'mini-card' }, h('div', { class: 'mini-card-t' }, '교환 신청 내역'), rows.map((x) => {
+      const it = QA_ITEMS.find((i) => i.id === x.item) || { name: x.item, emoji: '🎁' };
+      const st = { requested: ['처리 중', 'due'], sent: ['전달 완료', 'done'], rejected: ['거절·환급됨', 'off'] }[x.status] || ['', ''];
+      return h('div', { class: 'qa-ex' },
+        h('div', { class: 'qa-ex-top' }, h('span', {}, `${it.emoji} ${it.name}`), h('span', { class: `qa-tag ${st[1]}` }, st[0])),
+        h('div', { class: 'qa-ex-s' }, `${fmtP(x.cost)} · ${relAgo(x.createdAt)}`),
+        x.note ? h('div', { class: 'qa-ex-note' }, h('div', {}, x.note), h('button', { class: 'btn sm', onclick: () => copyText(x.note) }, '복사')) : '');
+    })) : '');
+  }, () => {});
+  return () => { alive = false; unsub(); };
+}
+function qaHistoryPane(pane) {
+  let alive = true;
+  const box = h('div', { class: 'mini-card' }, h('div', { class: 'mini-loading' }, h('div', { class: 'spinner' })));
+  pane.append(box);
+  const Q = (c, ...w) => getDocs(query(collection(db, c), ...w, limit(100))).then((s) => s.docs.map((d) => ({ id: d.id, ...d.data() }))).catch(() => []);
+  Promise.all([Q('qa', where('uid', '==', me.uid)), Q('qa', where('acceptedUid', '==', me.uid)), Q('exchanges', where('uid', '==', me.uid)), Q('grants', where('to', '==', me.uid))])
+    .then(([asked, earned, ex, grants]) => {
+      if (!alive) return;
+      const L = [];
+      asked.forEach((q) => {
+        L.push({ t: ms(q.createdAt), d: -q.bounty, l: `질문 등록 · ${q.title}` });
+        if (q.status === 'expired' || q.status === 'cancelled') L.push({ t: ms(q.closedAt) || ms(q.dueAt), d: q.bounty, l: `${q.status === 'cancelled' ? '질문 취소' : '기한 종료'} 환급 · ${q.title}` });
+      });
+      earned.forEach((q) => L.push({ t: ms(q.acceptedAt), d: q.payout, l: `${q.auto ? '자동 채택' : '답변 채택'} · ${q.title}` }));
+      ex.forEach((x) => {
+        const it = QA_ITEMS.find((i) => i.id === x.item);
+        L.push({ t: ms(x.createdAt), d: -x.cost, l: `교환 · ${it?.name || x.item}` });
+        if (x.status === 'rejected') L.push({ t: ms(x.doneAt), d: x.cost, l: `교환 거절 환급 · ${it?.name || x.item}` });
+      });
+      grants.forEach((g) => L.push({ t: ms(g.at), d: g.amount, l: `지급 · ${g.memo || '관리자 지급'}` }));
+      L.sort((a, b) => b.t - a.t);
+      box.replaceChildren(h('div', { class: 'mini-card-t' }, '포인트 내역'), ...(L.length ? L.map((r) => h('div', { class: 'qa-hist' },
+        h('div', { class: 'main' }, h('div', { class: 'l1' }, r.l), h('div', { class: 'l2' }, r.t ? new Date(r.t).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '')),
+        h('b', { class: r.d > 0 ? 'plus' : 'minus' }, `${r.d > 0 ? '+' : ''}${fmtP(r.d)}`))) : [h('div', { class: 'qa-ans-empty' }, '아직 내역이 없어요.')]));
+    });
+  return () => { alive = false; };
+}
+
+// ── 관리자: 교환 처리 · 포인트 지급 ─────────────────────────────────
+function viewQAAdmin() {
+  const { body } = qaScreen('admin', '관리', '#/app/solve/wallet');
+  if (offTarget) return () => {};
+  let unsub = null;
+  qaIsAdmin().then((ok) => {
+    if (!ok) { body.replaceChildren(h('div', { class: 'empty' }, '관리자만 볼 수 있어요.')); return; }
+    const reqs = h('div', { class: 'mini-card' });
+    const who = h('input', { class: 'field', placeholder: '받을 사람 아이디', autocapitalize: 'none' });
+    const amt = h('input', { class: 'field', inputmode: 'numeric', placeholder: '지급할 포인트 (빼려면 -)' });
+    const memo = h('input', { class: 'field', placeholder: '메모 (예: 이벤트 지급)', maxlength: '40' });
+    const give = h('button', { class: 'btn primary block' }, '포인트 지급');
+    give.addEventListener('click', async () => {
+      const name = who.value.trim().toLowerCase(), n = parseInt(amt.value.replace(/[^0-9-]/g, ''), 10);
+      if (!name || !n) { toast('아이디와 포인트를 넣어 주세요'); return; }
+      const u = await getDoc(doc(db, 'usernames', name)).catch(() => null);
+      const to = u?.data()?.uid;
+      if (!to) { toast('그런 아이디가 없어요'); return; }
+      if (!confirm(`@${name} 에게 ${fmtP(n)}를 지급할까요?`)) return;
+      try {
+        const w = await getDoc(doc(db, 'wallets', to));
+        const g = doc(collection(db, 'grants'));
+        const b = writeBatch(db);
+        if (w.exists()) b.update(w.ref, { points: increment(n), op: { t: 'grant', ref: g.id }, updatedAt: serverTimestamp() });
+        else b.set(w.ref, { points: n, op: { t: 'grant', ref: g.id }, updatedAt: serverTimestamp() });
+        b.set(g, { to, amount: n, memo: memo.value.trim(), by: me.uid, at: serverTimestamp() });
+        await b.commit();
+        toast('지급했어요'); amt.value = ''; memo.value = '';
+      } catch (e) { console.warn(e); toast('지급하지 못했어요 (잔액이 0보다 작아질 수 없어요)'); }
+    });
+    body.replaceChildren(h('div', { class: 'section-title', style: 'padding:6px 0 0' }, '교환 신청'), reqs,
+      h('div', { class: 'section-title', style: 'padding:22px 0 0' }, '포인트 지급'), h('div', { class: 'mini-card qa-grant' }, who, amt, memo, give));
+    unsub = onSnapshot(query(collection(db, 'exchanges'), where('status', '==', 'requested'), limit(100)), async (s) => {
+      const rows = s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => ms(a.createdAt) - ms(b.createdAt));
+      if (!rows.length) { reqs.replaceChildren(h('div', { class: 'qa-ans-empty' }, '처리할 신청이 없어요.')); return; }
+      const us = await getUsers(rows.map((r) => r.uid));
+      reqs.replaceChildren(...rows.map((x, i) => {
+        const it = QA_ITEMS.find((t) => t.id === x.item) || { name: x.item, emoji: '🎁' };
+        const note = h('textarea', { class: 'field', rows: '2', placeholder: '전달 내용 (쿠폰 번호, 사용처 등)' });
+        const sendB = h('button', { class: 'btn primary' }, '전달 완료');
+        const rejB = h('button', { class: 'btn' }, '거절·환급');
+        sendB.onclick = async () => {
+          if (!note.value.trim()) { toast('전달 내용을 넣어 주세요'); return; }
+          try { await updateDoc(doc(db, 'exchanges', x.id), { status: 'sent', note: note.value.trim(), doneAt: serverTimestamp() }); toast('전달했어요'); } catch { toast('처리하지 못했어요'); }
+        };
+        rejB.onclick = async () => {
+          if (!confirm('거절하고 포인트를 돌려줄까요?')) return;
+          try {
+            const b = writeBatch(db);
+            b.update(doc(db, 'exchanges', x.id), { status: 'rejected', doneAt: serverTimestamp() });
+            b.update(doc(db, 'wallets', x.uid), { points: increment(x.cost), op: { t: 'exrefund', ref: x.id }, updatedAt: serverTimestamp() });
+            await b.commit(); toast('거절하고 환급했어요');
+          } catch { toast('처리하지 못했어요'); }
+        };
+        return h('div', { class: 'qa-ex' },
+          h('div', { class: 'qa-ex-top' }, h('span', {}, `${it.emoji} ${it.name}`), h('b', {}, fmtP(x.cost))),
+          h('div', { class: 'qa-ex-s' }, `@${us[i]?.username || x.uid} · ${relAgo(x.createdAt)}`),
+          note, h('div', { class: 'dutch-btns', style: 'margin-top:8px' }, rejB, sendB));
+      }));
+    }, () => reqs.replaceChildren(h('div', { class: 'qa-ans-empty' }, '불러오지 못했어요 (규칙을 확인해 주세요).')));
+  });
+  return () => unsub?.();
 }
 
 // ---------------------------------------------------------------------

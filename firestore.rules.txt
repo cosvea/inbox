@@ -821,5 +821,151 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time;
       allow update: if false;
     }
+
+    // =================================================================
+    //  문제 풀이 미니앱: 포인트(wallets) · 질문(qa) · 답변 · 교환(exchanges) · 관리자 지급(grants)
+    //  흐름: 기한까지 답변 받기 → 기한 후 24시간 채택 기간 → 안 고르면 첫 답변자에게 자동 지급 / 답변이 없으면 환급
+    //  포인트는 '짝이 맞는' 묶음 쓰기에서만 바뀔 수 있어요 (op 로 무슨 일인지 밝히고, 규칙이 확인).
+    //  관리자: Firebase 콘솔에서 admins/{관리자 uid} 문서를 직접 만드세요 (앱에서는 만들 수 없음).
+    // =================================================================
+    function isAdmin() { return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); }
+    function walletPath(u) { return /databases/$(database)/documents/wallets/$(u); }
+    function qaPath(id) { return /databases/$(database)/documents/qa/$(id); }
+    function exPath(id) { return /databases/$(database)/documents/exchanges/$(id); }
+    function walletOp() { return request.resource.data.op; }
+    function walletDelta() { return request.resource.data.points - resource.data.points; }
+    function validItem(i, c) {
+      return (i == 'cvs3000' && c == 3000) || (i == 'coffee' && c == 4500) || (i == 'cvs5000' && c == 5000)
+        || (i == 'cvs10000' && c == 10000) || (i == 'culture10000' && c == 10000) || (i == 'chicken' && c == 20000);
+    }
+    function walletOpOk(uid) {
+      let op = walletOp();
+      let d = walletDelta();
+      return op is map && op.keys().hasOnly(['t', 'ref']) && op.ref is string && (
+        // 질문 올리기: 내 지갑에서 건 포인트만큼 빠짐
+        (op.t == 'ask' && request.auth.uid == uid && !exists(qaPath(op.ref))
+          && getAfter(qaPath(op.ref)).data.uid == uid && d == -getAfter(qaPath(op.ref)).data.bounty)
+        // 환급: 받는 중이던 질문이 취소/기한 종료로 바뀌는 그 순간에만, 질문자 지갑으로
+        || (op.t == 'refund' && get(qaPath(op.ref)).data.status == 'open'
+          && getAfter(qaPath(op.ref)).data.status in ['cancelled', 'expired']
+          && get(qaPath(op.ref)).data.uid == uid && d == get(qaPath(op.ref)).data.bounty)
+        // 채택: 받는 중이던 질문이 채택 완료로 바뀌는 그 순간에만, 채택된 답변자 지갑으로
+        || (op.t == 'earn' && get(qaPath(op.ref)).data.status == 'open'
+          && getAfter(qaPath(op.ref)).data.status == 'done'
+          && getAfter(qaPath(op.ref)).data.acceptedUid == uid && d == get(qaPath(op.ref)).data.payout)
+        // 기프티콘 교환 신청: 내 지갑에서 상품 값만큼 빠짐
+        || (op.t == 'exchange' && request.auth.uid == uid && !exists(exPath(op.ref))
+          && getAfter(exPath(op.ref)).data.uid == uid && d == -getAfter(exPath(op.ref)).data.cost)
+      );
+    }
+    match /admins/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow list, write: if false;
+    }
+    match /wallets/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create: if signedIn()
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.points is int && request.resource.data.points >= 0
+        && ((request.auth.uid == uid && request.resource.data.keys().hasOnly(['points', 'updatedAt']) && request.resource.data.points == 0)
+          || (isAdmin() && request.resource.data.keys().hasOnly(['points', 'op', 'updatedAt'])));
+      allow update: if signedIn()
+        && request.resource.data.keys().hasOnly(['points', 'op', 'updatedAt'])
+        && request.resource.data.points is int && request.resource.data.points >= 0
+        && request.resource.data.updatedAt == request.time
+        && (isAdmin() || walletOpOk(uid));
+      allow delete: if false;
+    }
+    match /qa/{qid} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['uid', 'title', 'body', 'image', 'subject', 'bounty', 'payout', 'dueAt', 'status', 'answerCount', 'answerers', 'createdAt'])
+        && request.resource.data.keys().hasAll(['uid', 'title', 'body', 'image', 'subject', 'bounty', 'payout', 'dueAt', 'status', 'answerCount', 'answerers', 'createdAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 80
+        && request.resource.data.body is string && request.resource.data.body.size() <= 2000
+        && request.resource.data.image is string && request.resource.data.image.size() <= 700000
+        && (request.resource.data.image == '' || request.resource.data.image.matches('^data:image/jpeg;base64,.*'))
+        && request.resource.data.subject in ['수학', '과학', '영어', '국어', '사회', '기타']
+        && request.resource.data.bounty is int && request.resource.data.bounty >= 100 && request.resource.data.bounty <= 100000
+        && request.resource.data.bounty % 10 == 0
+        && request.resource.data.payout is int && request.resource.data.payout * 10 == request.resource.data.bounty * 9
+        && request.resource.data.dueAt is timestamp
+        && request.resource.data.dueAt > request.time + duration.value(50, 'm')
+        && request.resource.data.dueAt <= request.time + duration.value(7 * 24 * 60 + 10, 'm')
+        && request.resource.data.status == 'open' && request.resource.data.answerCount == 0 && request.resource.data.answerers.size() == 0
+        && request.resource.data.createdAt == request.time
+        && getAfter(walletPath(request.auth.uid)).data.op == { 't': 'ask', 'ref': qid };
+      allow update: if signedIn() && resource.data.status == 'open' && (
+        // 답변이 달릴 때: 답변 수 +1, 답변한 사람 목록에 추가 (기한 안에만)
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['answerCount', 'answerers'])
+          && request.time < resource.data.dueAt
+          && request.resource.data.answerCount == resource.data.answerCount + 1
+          && request.resource.data.answerers == resource.data.answerers.concat([request.auth.uid])
+          && !exists(/databases/$(database)/documents/qa/$(qid)/answers/$(request.auth.uid))
+          && existsAfter(/databases/$(database)/documents/qa/$(qid)/answers/$(request.auth.uid)))
+        // 채택: 질문자만, 기한 + 24시간(채택 기간) 안에만, 실제 답변한 사람에게, 같은 묶음에서 지급
+        || (request.auth.uid == resource.data.uid
+          && request.time < resource.data.dueAt + duration.value(24, 'h')
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'acceptedUid', 'acceptedAt'])
+          && request.resource.data.status == 'done'
+          && request.resource.data.acceptedAt == request.time
+          && exists(/databases/$(database)/documents/qa/$(qid)/answers/$(request.resource.data.acceptedUid))
+          && getAfter(walletPath(request.resource.data.acceptedUid)).data.op == { 't': 'earn', 'ref': qid })
+        // 자동 채택: 채택 기간이 지나도 안 고르면 누구나 처리 → 첫 답변자(answerers[0])에게 지급
+        || (request.time >= resource.data.dueAt + duration.value(24, 'h')
+          && resource.data.answerCount > 0
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'acceptedUid', 'acceptedAt', 'auto'])
+          && request.resource.data.status == 'done'
+          && request.resource.data.auto == true
+          && request.resource.data.acceptedAt == request.time
+          && request.resource.data.acceptedUid == resource.data.answerers[0]
+          && getAfter(walletPath(request.resource.data.acceptedUid)).data.op == { 't': 'earn', 'ref': qid })
+        // 취소(답변 없을 때, 질문자) 또는 기한 종료(답변 없을 때, 누구나) → 같은 묶음에서 질문자에게 환급
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'closedAt'])
+          && request.resource.data.closedAt == request.time
+          && ((request.resource.data.status == 'cancelled' && request.auth.uid == resource.data.uid && resource.data.answerCount == 0)
+            || (request.resource.data.status == 'expired' && request.time >= resource.data.dueAt && resource.data.answerCount == 0))
+          && getAfter(walletPath(resource.data.uid)).data.op == { 't': 'refund', 'ref': qid })
+      );
+      allow delete: if false;
+      match /answers/{aid} {
+        allow read: if signedIn();
+        allow create: if signedIn() && aid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['uid', 'text', 'image', 'createdAt'])
+          && request.resource.data.keys().hasAll(['uid', 'text', 'image', 'createdAt'])
+          && request.resource.data.uid == request.auth.uid
+          && get(qaPath(qid)).data.uid != request.auth.uid
+          && get(qaPath(qid)).data.status == 'open'
+          && request.time < get(qaPath(qid)).data.dueAt
+          && request.resource.data.text is string && request.resource.data.text.size() <= 3000
+          && request.resource.data.image is string && request.resource.data.image.size() <= 700000
+          && (request.resource.data.image == '' || request.resource.data.image.matches('^data:image/jpeg;base64,.*'))
+          && (request.resource.data.text.size() > 0 || request.resource.data.image.size() > 0)
+          && request.resource.data.createdAt == request.time
+          && getAfter(qaPath(qid)).data.answerCount == get(qaPath(qid)).data.answerCount + 1;
+        allow update, delete: if false;
+      }
+    }
+    match /exchanges/{id} {
+      allow read: if signedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['uid', 'item', 'cost', 'status', 'createdAt'])
+        && request.resource.data.uid == request.auth.uid
+        && validItem(request.resource.data.item, request.resource.data.cost)
+        && request.resource.data.status == 'requested'
+        && request.resource.data.createdAt == request.time
+        && getAfter(walletPath(request.auth.uid)).data.op == { 't': 'exchange', 'ref': id };
+      // 관리자만: 전달 완료(note) 또는 거절(같은 묶음에서 지갑 환급)
+      allow update: if isAdmin() && resource.data.status == 'requested'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'note', 'doneAt'])
+        && request.resource.data.status in ['sent', 'rejected'];
+      allow delete: if false;
+    }
+    match /grants/{id} {
+      allow read: if signedIn() && (resource.data.to == request.auth.uid || isAdmin());
+      allow create: if isAdmin();
+      allow update, delete: if false;
+    }
   }
 }
