@@ -349,7 +349,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '17.1';
+const APP_VERSION = '17.2';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -1439,6 +1439,7 @@ async function startApp(user) {
     query(collection(db, 'follows'), where('follower', '==', me.uid)),
     (s) => {
       myFollows = new Map(s.docs.map((d) => [d.data().followee, d.data().status]));
+      watchFollowPosts(); // 팔로잉의 새 엽서 알림
       convWatchers.forEach((f) => f());
     },
     (e) => console.error('팔로잉', e),
@@ -7012,7 +7013,7 @@ async function notifyPost(n) {
   if (location.hash.startsWith('#/activity') || document.hidden || inFocus()) return;
   const u = await getUser(n.from);
   if (!u || u.missing) return;
-  showInAppBanner({ av: avatar(u, 40), title: n.type.startsWith('story') ? '스토리 반응' : '엽서 반응', body: `${u.username}${postNotifText(n)}`, onTap: () => go(postNotifHref(n)) });
+  showInAppBanner({ av: avatar(u, 40), title: n.type === 'new_post' ? '새 엽서' : n.type.startsWith('story') ? '스토리 반응' : '엽서 반응', body: `${u.username}${postNotifText(n)}`, onTap: () => go(postNotifHref(n)) });
 }
 const notifDoc = (owner, nid) => doc(db, 'notifs', owner, 'items', nid);
 function sendNotif(owner, type, ref, { nid = '', text = '' } = {}) {
@@ -7021,9 +7022,12 @@ function sendNotif(owner, type, ref, { nid = '', text = '' } = {}) {
   setDoc(nid ? notifDoc(owner, nid) : doc(collection(db, 'notifs', owner, 'items')), data).catch((e) => console.warn('알림', e));
 }
 function dropNotif(owner, nid) { if (!owner || !me || owner === me.uid) return; deleteDoc(notifDoc(owner, nid)).catch(() => {}); }
-const unseenPostNotifs = () => { const seen = getActivitySeen(); return postNotifs.filter((n) => ms(n.at) > seen); };
+// 알림 목록 = 내 활동에 대한 반응 + 팔로잉의 새 엽서 (최신순)
+const allPostNotifs = () => [...postNotifs, ...followPosts].sort((a, b) => ms(b.at) - ms(a.at));
+const unseenPostNotifs = () => { const seen = getActivitySeen(); return allPostNotifs().filter((n) => ms(n.at) > seen); };
 function postNotifText(n) {
   switch (n.type) {
+    case 'new_post': return `님이 새 엽서를 올렸어요${n.text ? `: “${n.text}”` : '.'}`;
     case 'like': return '님이 회원님의 엽서를 좋아해요.';
     case 'reply': return `님이 회원님의 엽서에 답장했어요: “${n.text}”`;
     case 'story_like': return '님이 회원님의 스토리를 좋아해요.';
@@ -7031,7 +7035,52 @@ function postNotifText(n) {
     default: return '님이 반응했어요.';
   }
 }
-const postNotifHref = (n) => (n.type === 'like' || n.type === 'reply' ? `#/t/${n.ref}` : '#/u/me');
+const postNotifHref = (n) => (n.type === 'like' || n.type === 'reply' || n.type === 'new_post' ? `#/t/${n.ref}` : '#/u/me');
+
+// ── 팔로우한 사람의 새 엽서 알림 ─────────────────────────────────────────
+//  서버에 따로 저장하지 않고, 내 앱이 팔로잉의 최근 엽서(3일 안)를 지켜보다가 알림 목록에 끼워 넣어요.
+//  공개 계정: 최근 공개 엽서 40개에서 골라냄 / 비공개 계정(수락됨): 사람마다 최근 3개를 지켜봄 (최대 15명)
+let followPosts = [], followPostsReady = false;
+const fpPub = { list: [], unsub: null }, fpPriv = new Map(); // uid → { list, unsub }
+const FP_DAYS = 3;
+function recomputeFollowPosts() {
+  const fol = new Set([...myFollows].filter(([, s]) => s === 'accepted').map(([u]) => u));
+  const since = Date.now() - FP_DAYS * 86400e3;
+  const all = [...fpPub.list, ...[...fpPriv.values()].flatMap((x) => x.list)];
+  const seen = new Set();
+  const next = all.filter((p) => fol.has(p.uid) && !myBlocks.has(p.uid) && ms(p.createdAt) >= since && !seen.has(p.id) && seen.add(p.id))
+    .map((p) => ({ id: `np_${p.id}`, from: p.uid, type: 'new_post', ref: p.id, text: (p.text || (p.video ? '🎬 동영상' : p.image ? '📷 사진' : '')).slice(0, 60), at: p.createdAt }));
+  // 앱을 쓰는 중에 새로 올라온 팔로잉 엽서는 위에 잠깐 띄워요
+  if (followPostsReady) {
+    const old = new Set(followPosts.map((n) => n.id));
+    next.filter((n) => !old.has(n.id) && Date.now() - ms(n.at) < 5 * 60000).forEach(notifyPost);
+  }
+  followPosts = next;
+  updateBadges(); convWatchers.forEach((f) => f());
+}
+function watchFollowPosts() {
+  if (!me || offTarget) return;
+  if (!fpPub.unsub) {
+    fpPub.unsub = onSnapshot(query(collection(db, 'threads'), where('pub', '==', true), limit(40)), (s) => {
+      fpPub.list = s.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) }));
+      recomputeFollowPosts(); followPostsReady = true;
+    }, () => {});
+    globalUnsubs.push(() => { fpPub.unsub?.(); fpPub.unsub = null; fpPriv.forEach((x) => x.unsub?.()); fpPriv.clear(); followPosts = []; followPostsReady = false; });
+  }
+  // 비공개 계정 팔로잉: 필요한 사람만 지켜보기
+  const fol = [...myFollows].filter(([, s]) => s === 'accepted').map(([u]) => u);
+  getUsers(fol).then((us) => {
+    const priv = fol.filter((u, i) => us[i]?.isPrivate).slice(0, 15);
+    for (const [u, x] of fpPriv) if (!priv.includes(u)) { x.unsub?.(); fpPriv.delete(u); }
+    priv.forEach((u) => {
+      if (fpPriv.has(u)) return;
+      const x = { list: [], unsub: null };
+      x.unsub = onSnapshot(query(collection(db, 'threads'), where('uid', '==', u), limit(3)), (s) => { x.list = s.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) })); recomputeFollowPosts(); }, () => {});
+      fpPriv.set(u, x);
+    });
+    recomputeFollowPosts();
+  }).catch(() => {});
+}
 
 function viewActivity() {
   setTabs(null);
@@ -7080,7 +7129,7 @@ function viewActivity() {
     const ACT_MAX = 20;
     const reqs = followReqs.slice(0, ACT_MAX);
     const recent = followers.slice(0, Math.max(0, ACT_MAX - reqs.length));
-    const pn = postNotifs.slice(0, 30);
+    const pn = allPostNotifs().slice(0, 40);
     const [reqUsers, recentUsers, pnUsers] = await Promise.all([
       getUsers(reqs.map((r) => r.follower)),
       getUsers(recent.map((r) => r.follower)),
@@ -7118,12 +7167,12 @@ function viewActivity() {
 
     // 내 엽서·스토리에 대한 반응
     if (pn.length) {
-      list.append(h('div', { class: 'section-title' }, '내 활동에 대한 반응'));
+      list.append(h('div', { class: 'section-title' }, '엽서 · 스토리'));
       pn.forEach((n, i) => {
         const u = pnUsers[i];
         if (!u || u.missing) return;
         const isNew = ms(n.at) > prevSeen;
-        const ic = { like: '♥', reply: '💬', story_like: '♥', story_vote: '📊' }[n.type] || '•';
+        const ic = { like: '♥', reply: '💬', story_like: '♥', story_vote: '📊', new_post: '✉️' }[n.type] || '•';
         list.append(h('a', { class: 'row pn-row' + (isNew ? ' unread' : ''), href: postNotifHref(n) },
           h('div', { class: 'pn-av' }, avatar(u, 44), h('span', { class: `pn-ic pn-${n.type}` }, ic)),
           h('div', { class: 'main' }, h('div', { class: 'l1', style: 'white-space:normal' }, h('b', {}, u.username), postNotifText(n), ' ',
