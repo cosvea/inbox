@@ -2771,3 +2771,20 @@ html.split.liquid-glass #view.tab-view .th-fab { bottom: 18px; }
 .pn-ic.pn-like, .pn-ic.pn-story_like { color: #fff; background: #ff3040; }
 .pn-ic.pn-reply { background: var(--accent); }
 .pn-ic.pn-story_vote { background: #7b4dff; }
+
+/* ===== 언어 고르기 (17.3) ===== */
+.auth-lang { display: flex; justify-content: flex-end; margin: -8px -4px 6px; }
+.lang-btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; color: var(--fg2); background: var(--bg2, rgba(127,127,127,.1)); }
+.lang-btn .lang-globe { display: inline-flex; width: 16px; height: 16px; }
+.lang-btn .lang-globe svg { width: 16px; height: 16px; }
+.lang-sheet .lang-item { display: flex; align-items: center; justify-content: center; gap: 8px; position: relative; }
+.lang-sheet .lang-item.on { color: var(--accent); font-weight: 700; }
+.lang-sheet .lang-check { position: absolute; right: 18px; display: inline-flex; width: 20px; height: 20px; color: var(--accent); }
+.lang-sheet .lang-check svg { width: 20px; height: 20px; }
+/* 긴 번역(영어·힌디어)에서 줄이 넘치지 않게 */
+.set-val { max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab-bar .tab-label, .tabbar .tab-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+html:lang(hi) body { line-height: 1.45; }
+/* 월급 계산기: 기준 나라 칩 (17.3) */
+.sal-region { margin: 2px 0 8px; }
+.sal-region button { height: 32px; padding: 0 12px; font-size: 13px; }

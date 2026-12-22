@@ -1,11 +1,12 @@
 // 서비스 워커: 앱 화면 파일을 저장해 두어 빨리 열리게 하고, "홈 화면에 추가"를 가능하게 해요.
 // 파일을 고쳐서 다시 올릴 때는 아래 버전 숫자를 올려 주세요. (예: v2 → v3)
-const CACHE = 'dm-shell-17.2';
+const CACHE = 'dm-shell-17.3';
 const SHELL = [
   './',
   './index.html',
   './style.css',
   './app.js',
+  './i18n.js',
   './firebase-config.js',
   './manifest.webmanifest',
   './manifest-tablet.webmanifest',
@@ -61,8 +62,10 @@ self.addEventListener('push', (e) => {
     const ua = self.navigator.userAgent || '';
     const mustShow = data.kind === 'test' || (/Safari/.test(ua) && !/Chrome|Chromium|CriOS|Android|Edg/.test(ua));
     if (!mustShow && await appOnScreen()) return;
-    await self.registration.showNotification(data.title || 'inbox', {
-      body: data.body || '',
+    // 알림 서버는 한국어로 보내요 → 이 기기의 언어로 바꿔서 띄워요
+    const tr = await pushTranslator();
+    await self.registration.showNotification(tr(data.title || 'inbox'), {
+      body: tr(data.body || '', true),
       tag: data.tag || undefined,
       renotify: !!data.tag,
       icon: 'icons/icon-192.png',
@@ -122,3 +125,64 @@ self.addEventListener('notificationclick', (e) => {
     await self.clients.openWindow(self.registration.scope + url);
   })());
 });
+
+// ---------------------------------------------------------------------
+//  알림 글자 번역 (앱이 알려 준 언어 + i18n.js 사전)
+// ---------------------------------------------------------------------
+const PREFS = 'dm-prefs';
+const LANG_IDX = { en: 0, zh: 1, zht: 2, hi: 3 };
+self.addEventListener('message', (e) => {
+  const d = e.data || {};
+  if (d.type === 'lang' && typeof d.lang === 'string') {
+    e.waitUntil(caches.open(PREFS).then((c) => c.put('./__lang', new Response(d.lang))));
+    swDict = null;
+  }
+});
+let swDict = null;
+async function pushTranslator() {
+  const id = (s) => s;
+  try {
+    const r = await (await caches.open(PREFS)).match('./__lang');
+    const lang = r ? await r.text() : 'ko';
+    const idx = LANG_IDX[lang];
+    if (idx === undefined) return id;
+    if (!swDict) {
+      const res = (await caches.match('./i18n.js')) || (await fetch('./i18n.js'));
+      const txt = await res.text();
+      const start = txt.indexOf('export default {') + 15;
+      swDict = JSON.parse(txt.slice(start, txt.lastIndexOf('}') + 1));
+    }
+    const D = swDict;
+    const one = (k) => (D[k] && (D[k][idx] || D[k][0])) || k;
+    const fill = (k, a) => {
+      let s = one(k);
+      if (s.includes('||')) { const [o, m] = s.split('||'); s = Number(a[0]) === 1 ? o : m; }
+      return s.replace(/\{(\d+)\}/g, (m, i) => (a[i] == null ? '' : String(a[i])));
+    };
+    const tpl = Object.keys(D).filter((k) => /\{\d+\}/.test(k) && k.replace(/\{\d+\}/g, '').trim().length >= 4).map((k) => {
+      const order = [];
+      const re = new RegExp('^' + k.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{(\d+)\}/g, (m, i) => { order.push(+i); return '([\\s\\S]+?)'; }) + '$');
+      return { k, re, order };
+    });
+    const tr = (s) => {
+      if (!s) return s;
+      if (D[s]) return one(s);
+      for (const { k, re, order } of tpl) {
+        const m = s.match(re);
+        if (m) { const a = []; order.forEach((i, j) => { const x = m[j + 1]; a[i] = D[x] ? one(x) : /.님$/.test(x) ? fill('{0}님', [x.slice(0, -1)]) : x; }); return fill(k, a); }
+      }
+      const dot = s.indexOf(' · ');
+      if (dot > 0 && D[s.slice(0, dot)]) return one(s.slice(0, dot)) + s.slice(dot);
+      return s;
+    };
+    // 본문: 사람이 쓴 메시지는 그대로, 앱 문구만 번역 ('이름: 내용' 모양이면 내용만)
+    return (s, isBody) => {
+      if (!isBody) return tr(s);
+      const whole = tr(s);
+      if (whole !== s) return whole;
+      const c = s.indexOf(': ');
+      if (c > 0) { const rest = s.slice(c + 2); const t2 = tr(rest); if (t2 !== rest) return s.slice(0, c + 2) + t2; }
+      return s;
+    };
+  } catch { return id; }
+}
