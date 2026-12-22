@@ -26,7 +26,7 @@ function lsSet(k, v) { try { localStorage.setItem(k, v); } catch { /* 무시 */ 
 function lsDel(k) { try { localStorage.removeItem(k); } catch { /* 무시 */ } }
 
 // =====================================================================
-//  다국어: 한국어(기본) · English · 简体中文 · 繁體中文 · हिन्दी
+//  다국어: 한국어(기본) · English · 简体中文 · 繁體中文 · हिन्दी · 日本語
 //  - 화면 문구는 한국어 원문을 열쇠로 t('원문') / tt('원문 {0}', 값) 으로 감싸요.
 //  - 번역은 i18n.js (한국어가 아닐 때만 불러와요). 없는 문구는 영어 → 한국어 순으로 대신 보여줘요.
 //  - 새 문구를 추가하면 i18n.js 에도 4개 언어 번역을 꼭 같이 넣어 주세요.
@@ -37,6 +37,7 @@ const LANGS = [
   { code: 'zh', name: '简体中文', locale: 'zh-CN' },
   { code: 'zht', name: '繁體中文', locale: 'zh-TW' },
   { code: 'hi', name: 'हिन्दी', locale: 'hi-IN' },
+  { code: 'ja', name: '日本語', locale: 'ja-JP' },
 ];
 function detectLang() {
   const saved = lsGet('dm_lang');
@@ -46,14 +47,15 @@ function detectLang() {
     if (l.startsWith('ko')) return 'ko';
     if (l.startsWith('zh')) return /tw|hk|mo|hant/.test(l) ? 'zht' : 'zh';
     if (l.startsWith('hi')) return 'hi';
+    if (l.startsWith('ja')) return 'ja';
     if (l.startsWith('en')) return 'en';
   }
   return 'en';
 }
 const LANG = detectLang();
 const LOCALE = LANGS.find((l) => l.code === LANG).locale;
-const LANG_IDX = { en: 0, zh: 1, zht: 2, hi: 3 }[LANG];
-document.documentElement.lang = { ko: 'ko', en: 'en', zh: 'zh-Hans', zht: 'zh-Hant', hi: 'hi' }[LANG];
+const LANG_IDX = { en: 0, zh: 1, zht: 2, hi: 3, ja: 4 }[LANG];
+document.documentElement.lang = { ko: 'ko', en: 'en', zh: 'zh-Hans', zht: 'zh-Hant', hi: 'hi', ja: 'ja' }[LANG];
 let DICT = null;
 if (LANG !== 'ko') {
   try { DICT = (await import('./i18n.js')).default; } catch (e) { console.warn('번역을 불러오지 못했어요', e); DICT = {}; }
@@ -263,7 +265,7 @@ function openLangPicker() {
   back.addEventListener('click', (e) => { if (e.target === back) close(); });
   back.append(h('div', { class: 'sheet lang-sheet' },
     h('div', { class: 'sheet-title' }, t("언어")),
-    ...LANGS.map((l) => h('button', { class: 'menu-item lang-item' + (l.code === LANG ? ' on' : ''), lang: { ko: 'ko', en: 'en', zh: 'zh-Hans', zht: 'zh-Hant', hi: 'hi' }[l.code],
+    ...LANGS.map((l) => h('button', { class: 'menu-item lang-item' + (l.code === LANG ? ' on' : ''), lang: { ko: 'ko', en: 'en', zh: 'zh-Hans', zht: 'zh-Hant', hi: 'hi', ja: 'ja' }[l.code],
       onclick: () => { close(); if (l.code !== LANG) setLang(l.code); } },
       h('span', {}, l.name), l.code === LANG ? h('span', { class: 'lang-check', html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' }) : null)),
     h('button', { class: 'menu-item cancel', onclick: close }, t("취소"))));
@@ -450,7 +452,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '17.11';
+const APP_VERSION = '17.12';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -6430,7 +6432,7 @@ function wxFetch(force = false) {
     let place = fallback ? t("서울") : t("내 위치");
     if (!fallback) {
       try {
-        const lang = { ko: 'ko', en: 'en', zh: 'zh', zht: 'zh', hi: 'hi' }[LANG] || 'en';
+        const lang = { ko: 'ko', en: 'en', zh: 'zh', zht: 'zh', hi: 'hi', ja: 'ja' }[LANG] || 'en';
         const g = await fetchJSON(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=${lang}`, 5000);
         place = [g.city || g.principalSubdivision, g.locality].filter((x, i, a) => x && a.indexOf(x) === i).join(' ') || place;
       } catch { /* 이름 없이 */ }
@@ -6490,6 +6492,7 @@ function miniCardEl(c) {
 // 메시지함·알림 미리보기 (저장되는 글자라 한국어 원문). 월급은 금액을 넣지 않아요 — 잠금 화면 알림에 보일 수 있어서
 function cardPreview(c) {
   const d = cardData(c);
+  if (c.k === 'dutch' && d.v?.m?.[0] === 'JP') return tk("💸 더치페이{0}: 1인당 {1}엔", d.t ? ` · ${d.t}` : '', Number(d.v.m[1] || 0).toLocaleString('en-US'));
   const dm = d.v?.m; // 한국 밖의 더치페이: 통화 기호를 붙여서
   if (c.k === 'dutch' && dm && dm[0] !== 'KR' && SAL_INTL[dm[0]]) return tk("💸 더치페이{0}, 1인당 {1}", d.t ? ` · ${d.t}` : '', SAL_INTL[dm[0]].sym + Number(dm[1] || 0).toLocaleString('en-US', { minimumFractionDigits: Number(dm[1]) % 1 ? 2 : 0, maximumFractionDigits: 2 }));
   if (c.k === 'dutch') return tk("💸 더치페이{0}: 1인당 {1}원", d.t ? ` · ${d.t}` : '', Number(d.v?.m?.[1] || 0).toLocaleString('en-US'));
@@ -6772,7 +6775,7 @@ function unitConv(pane) {
 const FX = [['KRW', '🇰🇷', t("대한민국 원")], ['USD', '🇺🇸', t("미국 달러")], ['JPY', '🇯🇵', t("일본 엔")], ['EUR', '🇪🇺', t("유로")], ['CNY', '🇨🇳', t("중국 위안")], ['GBP', '🇬🇧', t("영국 파운드")],
   ['HKD', '🇭🇰', t("홍콩 달러")], ['TWD', '🇹🇼', t("대만 달러")], ['VND', '🇻🇳', t("베트남 동")], ['THB', '🇹🇭', t("태국 바트")], ['PHP', '🇵🇭', t("필리핀 페소")], ['SGD', '🇸🇬', t("싱가포르 달러")], ['AUD', '🇦🇺', t("호주 달러")], ['CAD', '🇨🇦', t("캐나다 달러")]];
 const FX_KEY = 'mini.fx';
-let fxFrom = 'USD', fxPick = ['KRW'];
+let fxFrom = 'USD', fxPick = [{ zh: 'CNY', zht: 'TWD', ja: 'JPY' }[LANG] || 'KRW'];
 function fxConv(pane) {
   let alive = true, rates = null, at = 0;
   const inp = h('input', { class: 'field mini-amt', inputmode: 'decimal', placeholder: t("금액 입력"), value: '1' });
@@ -6828,19 +6831,20 @@ function fxConv(pane) {
 
 // ── 더치페이 ─────────────────────────────────────────────────────────
 // 나라마다 다른 점만 여기에 적어요. 금액은 소수점 오차가 없게 가장 작은 단위(센트·펀, 정수 통화는 그대로)의 정수로 바꿔 계산해요.
-//  scale: 1이면 정수 통화, 100이면 소수 둘째 자리까지 / units: 끝자리 맞추기 / extra: 총액에 더하는 것 (미국·인도 팁, 대만 서비스료)
+//  scale: 1이면 정수 통화, 100이면 소수 둘째 자리까지 / units: 끝자리 맞추기 / extra: 총액에 더하는 것 (미국·인도 팁, 대만·일본 서비스료)
 const DUTCH = {
   KR: { scale: 1, units: [1, 10, 100, 1000], unit: 100 },
   US: { scale: 100, units: [0.01, 0.25, 1, 5], unit: 0.01, extra: "팁", rates: [0, 15, 18, 20, 25] },
   CN: { scale: 100, units: [0.01, 0.1, 1, 10], unit: 0.01 },
   TW: { scale: 1, units: [1, 5, 10, 100], unit: 1, extra: "서비스료", rates: [0, 10] },
   IN: { scale: 1, units: [1, 5, 10, 50], unit: 1, extra: "팁", rates: [0, 5, 10, 15] },
+  JP: { scale: 1, units: [1, 10, 100, 500], unit: 100, extra: "서비스료", rates: [0, 10, 15] },
 };
 const DUTCH_REGION_KEY = 'mini.dutchRegion';
 const dutchState = {}; // 나라별 입력값 (화면을 오가도 유지)
 function miniDutch(body) {
   let R = lsGet(DUTCH_REGION_KEY); // 처음엔 사용 언어에 맞는 나라
-  if (!DUTCH[R]) R = { ko: 'KR', en: 'US', zh: 'CN', zht: 'TW', hi: 'IN' }[LANG] || 'KR';
+  if (!DUTCH[R]) R = { ko: 'KR', en: 'US', zh: 'CN', zht: 'TW', hi: 'IN', ja: 'JP' }[LANG] || 'KR';
   const region = h('div', { class: 'mini-chips sal-region' });
   const pane = h('div', {});
   const show = (x) => {
@@ -6908,7 +6912,7 @@ function dutchPane(body, R) {
   body.append(
     h('div', { class: 'mini-card' },
       h('div', { class: 'label', style: 'margin-top:0' }, t(C.extra ? "계산서 금액" : "총 금액")),
-      h('div', { class: 'dutch-amt-row' }, amt, h('span', {}, R === 'KR' ? t("원") : SAL_INTL[R].sym)),
+      h('div', { class: 'dutch-amt-row' }, amt, h('span', {}, curUnit(R))),
       C.extra ? h('div', { class: 'label' }, t(C.extra)) : '', C.extra ? rates : '',
       h('div', { class: 'label' }, t("인원")),
       h('div', { class: 'dutch-step' }, h('button', { type: 'button', class: 'dutch-pm', 'aria-label': t("한 명 빼기"), onclick: () => step(-1) }, '−'), cnt,
@@ -6944,7 +6948,7 @@ function salaryCalc(monthGross, free, fam) {
 }
 let salKind = 'office'; // 직장인 / 알바
 function miniSalary(body) {
-  // 기준 나라: 사용 언어에 맞춰 기본값을 고르고(한국어→한국, English→미국, 简体→중국, 繁體→대만, हिन्दी→인도), 칩으로 바꿀 수 있어요
+  // 기준 나라: 사용 언어에 맞춰 기본값을 고르고(한국어→한국, English→미국, 简体→중국, 繁體→대만, हिन्दी→인도, 日本語→일본), 칩으로 바꿀 수 있어요
   const region = h('div', { class: 'mini-chips sal-region' });
   const kind = h('div', { class: 'mini-seg' });
   const pane = h('div', {});
@@ -7184,7 +7188,7 @@ function miniAlba(body) {
 }
 
 // ── 나라별 월급 계산 (사용 언어에 맞춰 기본 나라를 고르고, 위쪽 칩으로 바꿀 수 있어요) ─────────
-//  한국어 → 한국 · English → 미국 · 简体中文 → 중국(상하이) · 繁體中文 → 대만 · हिन्दी → 인도(델리)
+//  한국어 → 한국 · English → 미국 · 简体中文 → 중국(상하이) · 繁體中文 → 대만 · हिन्दी → 인도(델리) · 日本語 → 일본(도쿄)
 //  기준이 바뀌면 SAL_INTL 의 숫자만 고치면 돼요. (모두 2026년 기준)
 const SAL_INTL = {
   // 미국: 2026 연방 세율(미혼 Single), 표준공제 $16,100, 사회보장세 6.2%(상한 $184,500), 메디케어 1.45%(+$200k 초과분 0.9%)
@@ -7200,21 +7204,59 @@ const SAL_INTL = {
   //       시급 기준: 델리 비숙련 최저임금 하루 ₹710 ÷ 8시간 ≈ ₹89
   IN: { cur: 'INR', sym: '₹', min: 89, std: 75000, epfCap: 15000, pt: 200, esiMax: 21000,
     br: [[400000, 0], [800000, 0.05], [1200000, 0.10], [1600000, 0.15], [2000000, 0.20], [2400000, 0.25], [Infinity, 0.30]] },
+  // 일본: 2026년(令和8年). 협회건보 도쿄 9.85%·육아지원금 0.23%·후생연금 18.3%를 회사와 반씩, 고용보험 0.5%, 도쿄 최저시급 1,280엔(2026.10~)
+  JP: { cur: 'JPY', sym: '¥', min: 1280, health: 0.0985 / 2, child: 0.0023 / 2, pension: 0.183 / 2, emp: 0.005,
+    br: [[1950000, 0.05, 0], [3300000, 0.10, 97500], [6950000, 0.20, 427500], [9000000, 0.23, 636000], [18000000, 0.33, 1536000], [40000000, 0.40, 2796000], [Infinity, 0.45, 4796000]] },
 };
-const SAL_REGIONS = [['KR', '🇰🇷', '한국'], ['US', '🇺🇸', '미국'], ['CN', '🇨🇳', '중국'], ['TW', '🇹🇼', '대만'], ['IN', '🇮🇳', '인도']];
+const SAL_REGIONS = [['KR', '🇰🇷', '한국'], ['US', '🇺🇸', '미국'], ['CN', '🇨🇳', '중국'], ['TW', '🇹🇼', '대만'], ['IN', '🇮🇳', '인도'], ['JP', '🇯🇵', '일본']];
 const SAL_REGION_KEY = 'mini.salRegion';
-let salRegion = lsGet(SAL_REGION_KEY) || ({ ko: 'KR', en: 'US', zh: 'CN', zht: 'TW', hi: 'IN' }[LANG] || 'KR');
+let salRegion = lsGet(SAL_REGION_KEY) || ({ ko: 'KR', en: 'US', zh: 'CN', zht: 'TW', hi: 'IN', ja: 'JP' }[LANG] || 'KR');
 if (!SAL_REGIONS.some(([c]) => c === salRegion)) salRegion = 'KR';
 function fmtCur(R, v, dec) { // dec: 소수 자리 (더치페이처럼 끝자리까지 보여야 할 때)
   if (R === 'KR') return fmtWon(v);
   const P = SAL_INTL[R];
+  if (R === 'JP') return tt("{0}엔", Math.round(v).toLocaleString(LOCALE)); // 엔과 위안은 둘 다 '¥'라 헷갈리지 않게 따로 써요
+  if (R === 'CN' && LANG === 'ja') return `${(dec ? v : Math.round(v)).toLocaleString(LOCALE, { minimumFractionDigits: dec && Math.round(v * 100) % 100 ? 2 : 0, maximumFractionDigits: 2 })}元`;
   if (P.cur === 'TWD') return `${v < 0 ? '-' : ''}NT$${Math.round(Math.abs(v)).toLocaleString(LOCALE)}`; // 대만 달러는 '$'와 헷갈리지 않게 NT$
   try { return new Intl.NumberFormat(LOCALE, { style: 'currency', currency: P.cur, currencyDisplay: 'narrowSymbol', maximumFractionDigits: P.cur === 'USD' || dec ? 2 : 0, minimumFractionDigits: (P.cur === 'USD' || dec) && Math.round(v * 100) % 100 ? 2 : 0 }).format(v); }
   catch { return P.sym + Math.round(v).toLocaleString(LOCALE); }
 }
+// 금액 입력칸 옆에 붙는 단위
+const curUnit = (R) => (R === 'KR' ? t("원") : R === 'JP' ? t("엔") : R === 'CN' && LANG === 'ja' ? '元' : SAL_INTL[R].sym);
 const salProg = (x, br) => { let tax = 0, prev = 0; for (const [lim, r] of br) { if (x <= prev) break; tax += (Math.min(x, lim) - prev) * r; prev = lim; } return tax; };
 const salQuick = (x, br) => { const [, r, k] = br.find(([lim]) => x <= lim); return Math.max(0, x * r - k); };
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+// ── 일본 ──
+// 표준보수월액 등급표 (천 엔). 월급이 속한 등급의 금액으로 건강보험·후생연금을 계산해요 (후생연금은 88~650)
+const JP_STD = [58, 68, 78, 88, 98, 104, 110, 118, 126, 134, 142, 150, 160, 170, 180, 190, 200, 220, 240, 260, 280, 300, 320, 340, 360, 380, 410, 440, 470, 500, 530, 560, 590, 620, 650, 680, 710, 750, 790, 830, 880, 930, 980, 1030, 1090, 1150, 1210, 1270, 1330, 1390];
+function jpStd(m) {
+  let g = JP_STD[0];
+  for (let i = 1; i < JP_STD.length; i++) { const lo = JP_STD[i] >= 1090 ? JP_STD[i] - 35 : (JP_STD[i - 1] + JP_STD[i]) / 2; if (m >= lo * 1000) g = JP_STD[i]; }
+  return g * 1000;
+}
+const jpRound = (x) => Math.ceil(Math.round(x * 1000) / 1000 - 0.5); // 50전 이하 버림, 50전 초과 올림
+function jpSocial(m) {
+  const P = SAL_INTL.JP, st = jpStd(m), pst = clamp(st, 88000, 650000);
+  return { health: jpRound(st * P.health), child: jpRound(st * P.child), pension: jpRound(pst * P.pension), emp: jpRound(m * P.emp) };
+}
+const jpIncome = (a, min) => Math.max(0, a - (a <= 3600000 ? Math.max(min, a * 0.3 + 80000) : a <= 6600000 ? a * 0.2 + 440000 : a <= 8500000 ? a * 0.1 + 1100000 : 1950000)); // 급여소득공제 뒤 금액
+const floor1000 = (x) => Math.floor(Math.max(0, x) / 1000) * 1000;
+// 소득세 1년치 (부흥특별소득세 2.1% 포함). 2026년 기초공제: 소득 489만 엔 이하 104만 · 655만 이하 67만 · 2,350만 이하 62만
+function jpTax(annual, social, deps) {
+  const inc = jpIncome(annual, 740000);
+  const basic = inc <= 4890000 ? 1040000 : inc <= 6550000 ? 670000 : inc <= 23500000 ? 620000 : inc <= 24000000 ? 480000 : inc <= 24500000 ? 320000 : inc <= 25000000 ? 160000 : 0;
+  return Math.floor(salQuick(floor1000(inc - social - basic - 380000 * deps), SAL_INTL.JP.br) * 1.021 / 100) * 100;
+}
+// 주민세 1년치 (도쿄 23구, 소득할 10% + 균등할·산림환경세 5,000엔). 작년 소득으로 매기지만 올해와 같다고 봐요
+function jpResident(annual, social, deps) {
+  const inc = jpIncome(annual, 650000), line = 350000 * (1 + deps) + 100000;
+  if (inc <= line + (deps ? 210000 : 0)) return 0;
+  if (inc <= line + (deps ? 320000 : 0)) return 5000;
+  const basic = inc <= 24000000 ? 430000 : inc <= 24500000 ? 290000 : inc <= 25000000 ? 150000 : 0;
+  const base = floor1000(inc - social - basic - 330000 * deps), diff = 50000 * (1 + deps);
+  const adj = inc > 25000000 ? 0 : base <= 2000000 ? Math.min(diff, base) * 0.05 : Math.max(2500, (diff - (base - 2000000)) * 0.05); // 조정공제
+  return Math.floor(Math.max(0, base * 0.1 - adj) / 100) * 100 + 5000;
+}
 // 연봉(연 총액) → 한 달 공제 내역
 function salaryIntl(R, annual, deps) {
   const P = SAL_INTL[R], m = annual / 12, rows = [];
@@ -7242,22 +7284,28 @@ function salaryIntl(R, annual, deps) {
     if (m <= P.esiMax) rows.push([t("ESI 건강보험 (0.75%)"), m * 0.0075]);
     rows.push([t("직업세 (주마다 달라요)"), P.pt], [t("소득세 + 교육세 4% (근사치)"), (tax * 1.04) / 12]);
   }
+  else if (R === 'JP') {
+    const s = jpSocial(m), year = (s.health + s.child + s.pension + s.emp) * 12;
+    rows.push([t("건강보험 (4.925%)"), s.health], [t("육아지원금 (0.115%)"), s.child], [t("후생연금 (9.15%)"), s.pension], [t("고용보험 (0.5%)"), s.emp],
+      [t("소득세 (근사치)"), jpTax(annual, year, deps) / 12], [t("주민세 (근사치)"), jpResident(annual, year, deps) / 12]);
+  }
   const fix = R === 'US' ? (x) => Math.round(x * 100) / 100 : Math.round;
   const r2 = rows.map(([l, v]) => [l, fix(v)]);
   const total = r2.reduce((a, [, v]) => a + v, 0);
   return { rows: r2, total, net: m - total };
 }
-const SAL_DEP = { US: ["만 17세 미만 자녀 수", 0, 10], CN: ["자녀 수 (자녀 교육 공제)", 0, 10], TW: ["부양가족 수 (본인 제외)", 0, 10] };
+const SAL_DEP = { US: ["만 17세 미만 자녀 수", 0, 10], CN: ["자녀 수 (자녀 교육 공제)", 0, 10], TW: ["부양가족 수 (본인 제외)", 0, 10], JP: ["부양가족 수 (16세 이상, 본인 제외)", 0, 10] };
 const SAL_FOOT = {
   US: "2026년 미국 연방 기준이에요. 미혼(Single) 표준공제 $16,100, 자녀세액공제 1명당 $2,200로 계산했어요. 주(State)·시 소득세, 401(k), 건강보험료는 빠져 있어서 실제 급여명세서와 다를 수 있어요.",
   CN: "2026년 상하이 기준이에요 (사회보험 기준액 월 7,546~37,731위안, 주택공적금 7%). 도시마다 기준액과 비율이 달라요. 소득세는 1년 누적 원천징수를 12개월로 나눈 평균이고, 연말 보너스와 다른 특별공제는 빠져 있어요.",
   TW: "2026년(115년도) 대만 기준이에요. 노동보험 2.3%, 건강보험 1.551% (피부양자는 최대 3명까지 더해져요). 소득세는 1년치를 12개월로 나눈 근사치이고, 보너스와 노동퇴직금 자발적 적립은 빠져 있어요.",
   IN: "FY2026-27 인도 새 세금 제도(New Regime) 기준이에요. 표준공제 ₹75,000와 87A 리베이트(과세소득 ₹12 lakh까지 세금 0)를 반영했어요. EPF는 기본급을 월급의 50%로 보고 ₹15,000 상한으로 계산했고, 직업세는 주마다 달라 ₹200/월로 넣었어요.",
+  JP: "2026년(레이와 8년) 도쿄 기준이에요. 건강보험은 협회건보(도쿄) 요율이고, 40~64세는 개호보험 0.81%가 더 빠져요. 소득세와 주민세는 보너스 없이 매달 같은 월급을 받는다고 보고 1년치를 12개월로 나눈 근사치예요. 주민세는 실제로는 작년 소득으로 정해져요.",
 };
 const salIntlState = {}; // 나라별 입력값 (화면을 오가도 유지)
 function salaryOfficeIntl(body, R) {
   const P = SAL_INTL[R];
-  const S = (salIntlState[R] ||= { mode: R === 'CN' || R === 'TW' ? 'month' : 'year', amt: { US: 60000, CN: 12000, TW: 45000, IN: 1200000 }[R], deps: 0 });
+  const S = (salIntlState[R] ||= { mode: R === 'CN' || R === 'TW' ? 'month' : 'year', amt: { US: 60000, CN: 12000, TW: 45000, IN: 1200000, JP: 4500000 }[R], deps: 0 });
   const seg = h('div', { class: 'mini-seg' });
   const amt = h('input', { class: 'field mini-amt', inputmode: 'numeric' });
   const depEl = h('div', { class: 'dutch-cnt' });
@@ -7290,7 +7338,7 @@ function salaryOfficeIntl(body, R) {
   amt.addEventListener('input', () => { S.amt = num(amt); amt.value = S.amt ? S.amt.toLocaleString(LOCALE) : ''; calc(); });
   const step = (d) => { S.deps = clamp(S.deps + d, dep[1], dep[2]); calc(); };
   body.append(seg, h('div', { class: 'mini-card' },
-    h('div', { class: 'label', style: 'margin-top:0' }, t("세전 금액")), h('div', { class: 'dutch-amt-row' }, amt, h('span', {}, P.sym)),
+    h('div', { class: 'label', style: 'margin-top:0' }, t("세전 금액")), h('div', { class: 'dutch-amt-row' }, amt, h('span', {}, curUnit(R))),
     dep ? h('div', { class: 'label' }, t(dep[0])) : '',
     dep ? h('div', { class: 'dutch-step' }, h('button', { type: 'button', class: 'dutch-pm', 'aria-label': t("한 명 빼기"), onclick: () => step(-1) }, '−'), depEl,
       h('button', { type: 'button', class: 'dutch-pm', 'aria-label': t("한 명 더하기"), onclick: () => step(1) }, '+')) : ''), res);
@@ -7302,6 +7350,7 @@ function salaryOfficeIntl(body, R) {
 //  중국: 시간제(非全日制)는 하루 평균 4시간·주 24시간 이내 · 공제 없음 또는 노무보수 원천징수
 //  대만: 하루 8시간 넘으면 2시간까지 1.34배, 그 뒤 1.67배 · 16세 미만(童工) 제한
 //  인도: 하루 9시간 또는 주 48시간 넘으면 2배 · 14~17세 청소년 제한
+//  일본: 하루 8시간 또는 주 40시간 넘으면 25%, 밤 10시~아침 5시는 25% 더 · 18세 미만 제한
 const SAL_PT = {
   US: { minor: "만 16세 미만", adult: "16세 이상", minWarn: "시급이 미국 연방 최저시급({0})보다 낮아요. 주·시 최저시급은 더 높을 수 있어요.", minChip: "연방 최저시급 {0}",
     ded: [['none', "없음"], ['tax', "세금 (FICA·연방 근사)"]],
@@ -7315,13 +7364,22 @@ const SAL_PT = {
   IN: { minor: "만 14~17세", adult: "만 18세 이상", minWarn: "시급이 델리 비숙련 최저임금 기준({0})보다 낮아요. 최저임금은 주와 업종마다 달라요.", minChip: "델리 최저임금 {0}/시간",
     ded: [['none', "없음"], ['esi', "ESI 0.75%"]],
     tips: ["🚫 만 14세 미만은 고용할 수 없고, 14~17세는 위험한 일을 할 수 없어요.", "⏰ 14~17세는 쉬는 시간을 포함해 하루 6시간까지 일할 수 있어요.", "🌙 14~17세는 저녁 7시~아침 8시에 일할 수 없고, 연장근로도 안 돼요.", "💰 하루 9시간·주 48시간을 넘으면 2배 수당을 받아요.", "☎️ 임금 문제는 노동부 Shram Suvidha 포털이나 주 노동청에 신고할 수 있어요."] },
+  JP: { minor: "만 18세 미만", adult: "만 18세 이상", minWarn: "시급이 도쿄 최저시급({0})보다 낮아요. 최저시급은 도도부현마다 달라요.", minChip: "도쿄 최저시급 {0}",
+    ded: [['none', "없음"], ['emp', "고용보험·소득세"], ['ins', "사회보험 포함"]],
+    tips: ["📝 일을 시작할 때 시급·근무 시간이 적힌 근로조건통지서를 꼭 받아 두세요.", "⏰ 18세 미만은 하루 8시간·주 40시간까지, 연장근로는 할 수 없어요.", "🌙 18세 미만은 밤 10시~아침 5시에 일할 수 없어요.", "🚫 중학생(만 15세가 된 뒤 첫 3월 31일까지)은 원칙적으로 고용할 수 없어요.", "💰 최저시급은 고등학생도 똑같이 받아요.", "☎️ 임금 문제는 노동조건 상담 핫라인 0120-811-610에 무료로 상담할 수 있어요."] },
 };
 const SAL_PT_FOOT = {
   US: "연장근로는 월~일 한 주에 40시간 넘는 시간을 1.5배로 계산했어요. 세금은 월급을 12개월로 늘려 연방 소득세(미혼)와 FICA 7.65%를 어림한 값이고, 주(State) 소득세는 빠져 있어요.",
   CN: "상하이 시간제 최저시급 25위안 기준이에요. 노무보수 원천징수는 한 달 수입을 한 번에 받는다고 보고 계산했어요 (800위안 공제·20~40%).",
   TW: "하루 8시간을 넘는 시간은 처음 2시간 1.34배, 그 뒤 1.67배로 계산했어요. 노동·건강보험은 시간제 등급표 대신 월급의 2.3%·1.551%로 어림했어요.",
   IN: "시급은 델리 비숙련 최저임금(하루 ₹710)을 8시간으로 나눈 값이에요. 하루 9시간 또는 한 주 48시간을 넘는 시간은 2배로 계산했어요.",
+  JP: "도쿄 최저시급 1,280엔(2026년 10월부터) 기준이에요. 하루 8시간 또는 월~일 한 주 40시간을 넘는 시간과 밤 10시~아침 5시는 각각 25%를 더했어요. 휴일근로 35%는 반영하지 않아요. 소득세는 이 월급을 1년 동안 받는다고 본 근사치예요. 주 20시간 이상 일하면 사회보험 대상이 될 수 있어요 (낮에 다니는 학생은 보통 제외).",
 };
+function overlapH(s, e, a, b) { // 근무 시간 중 [a시 ~ 다음 날 b시]에 들어가는 시간
+  const S = toMin(s); let E = toMin(e), n = 0; if (E <= S) E += 1440;
+  for (const [x, y] of [[-1440 + a, b], [a, 1440 + b], [1440 + a, 2880 + b]]) n += Math.max(0, Math.min(E, y) - Math.max(S, x));
+  return n / 60;
+}
 function inWindow(s, e, a, b) { // 근무 시간이 [a시 ~ 다음 날 b시] 금지 시간대와 겹치나
   const S = toMin(s); let E = toMin(e); if (E <= S) E += 1440;
   for (const [x, y] of [[-1440 + a, b], [a, 1440 + b], [1440 + a, 2880 + b]]) if (Math.min(E, y) > Math.max(S, x)) return true;
@@ -7424,8 +7482,8 @@ function miniAlbaIntl(body, R) {
     // 계산
     const W = wage(), days = Object.keys(mo).map(Number).filter((d) => d <= n).sort((a, b) => a - b);
     if (!days.length) { res.replaceChildren(h('div', { class: 'mini-card dutch-hint' }, t("요일을 누르거나 달력에서 일한 날을 골라 주세요."))); return; }
-    let hours = 0, otH = 0, otPay = 0, maxDay = 0, badTime = false;
-    const weeks = new Map(), longDays = [];
+    let hours = 0, otH = 0, otPay = 0, ngH = 0, maxDay = 0, badTime = false;
+    const weeks = new Map(), legal = new Map(), longDays = []; // legal: 하루 8시간까지만 센 주간 시간 (일본)
     for (const d of days) {
       const x = shiftOf(mo[d]), r = albaDay(x.s, x.e, x.brk);
       hours += r.h; maxDay = Math.max(maxDay, r.h);
@@ -7433,9 +7491,11 @@ function miniAlbaIntl(body, R) {
       weeks.set(k, (weeks.get(k) || 0) + r.h);
       if (R === 'TW') { const o1 = clamp(r.h - 8, 0, 2), o2 = Math.max(0, r.h - 10); otH += o1 + o2; otPay += o1 * W * 0.34 + o2 * W * 0.67; }
       if (R === 'IN' && r.h > 9) { otH += r.h - 9; }
+      if (R === 'JP') { otH += Math.max(0, r.h - 8); ngH += Math.min(r.h, overlapH(x.s, x.e, 22 * 60, 5 * 60)); legal.set(k, (legal.get(k) || 0) + Math.min(r.h, 8)); }
       if (st.teen) {
         if (R === 'US' && (r.h > 8 || inWindow(x.s, x.e, 19 * 60, 7 * 60))) longDays.push(d);
         if (R === 'TW' && (r.h > 8 || inWindow(x.s, x.e, 20 * 60, 6 * 60) || dt.getDay() === 0)) longDays.push(d);
+        if (R === 'JP' && (r.h > 8 || inWindow(x.s, x.e, 22 * 60, 5 * 60))) longDays.push(d);
         if (R === 'IN' && (r.h > 5 || inWindow(x.s, x.e, 19 * 60, 8 * 60))) longDays.push(d);
       }
       if (R === 'CN' && r.h > 4) badTime = true;
@@ -7450,8 +7510,9 @@ function miniAlbaIntl(body, R) {
       let weekOT = 0; for (const wh of weeks.values()) weekOT += Math.max(0, wh - 48);
       otH = Math.max(otH, weekOT); otPay = otH * W; // 2배 = 기본 1배 + 가산 1배
     }
+    if (R === 'JP') { for (const wh of legal.values()) otH += Math.max(0, wh - 40); otPay = otH * W * 0.25; }
     const dec2 = (v) => (dec ? Math.round(v * 100) / 100 : Math.round(v));
-    const base = dec2(hours * W), ot = dec2(otPay), gross = dec2(base + ot);
+    const base = dec2(hours * W), ot = dec2(otPay), ng = dec2(ngH * W * 0.25), gross = dec2(base + ot + ng);
     let ded = [];
     if (R === 'US' && st.tax === 'tax') {
       const fed = salProg(Math.max(0, gross * 12 - P.std), P.br) / 12;
@@ -7463,6 +7524,11 @@ function miniAlbaIntl(body, R) {
       ded = [[t("노무보수 원천징수 (근사치)"), Math.round(tax)]];
     }
     if (R === 'TW' && st.tax === 'ins') ded = [[t("노동보험 (2.3%)"), Math.round(gross * 0.023)], [t("건강보험 (1.551%)"), Math.round(gross * 0.01551)]];
+    if (R === 'JP' && st.tax !== 'none') {
+      const s = jpSocial(gross), full = st.tax === 'ins';
+      if (full) ded.push([t("건강보험 (4.925%)"), s.health], [t("육아지원금 (0.115%)"), s.child], [t("후생연금 (9.15%)"), s.pension]);
+      ded.push([t("고용보험 (0.5%)"), s.emp], [t("소득세 (근사치)"), Math.round(jpTax(gross * 12, ((full ? s.health + s.child + s.pension : 0) + s.emp) * 12, 0) / 12)]);
+    }
     if (R === 'IN' && st.tax === 'esi') ded = [[t("ESI 건강보험 (0.75%)"), Math.ceil(gross * 0.0075)]];
     const dsum = ded.reduce((a, [, v]) => a + v, 0);
     const row = (l, v, cls) => h('div', { class: 'sal-row' + (cls ? ' ' + cls : '') }, h('span', {}, l), h('b', {}, `${v < 0 ? '-' : ''}${money(Math.abs(v))}`));
@@ -7475,12 +7541,14 @@ function miniAlbaIntl(body, R) {
     if (st.teen && longDays.length) {
       if (R === 'US') warns.push(tt("14~15세는 하루 8시간까지, 아침 7시~저녁 7시에만 일할 수 있어요. 확인할 날: {0}", dlist()));
       if (R === 'TW') warns.push(tt("16세 미만은 하루 8시간까지, 저녁 8시~아침 6시와 쉬는 날(일요일)에는 일할 수 없어요. 확인할 날: {0}", dlist()));
+      if (R === 'JP') warns.push(tt("18세 미만은 하루 8시간까지, 밤 10시~아침 5시에는 일할 수 없어요. 확인할 날: {0}", dlist()));
       if (R === 'IN') warns.push(tt("14~17세는 하루 5시간 일하고 쉬는 시간 1시간(총 6시간)까지, 저녁 7시~아침 8시에는 일할 수 없어요. 확인할 날: {0}", dlist()));
     }
     if (st.teen && R === 'US' && maxWeek > 40) warns.push(t("14~15세는 일주일에 40시간(학기 중엔 18시간)까지만 일할 수 있어요."));
     if (st.teen && R === 'TW' && maxWeek > 40) warns.push(t("16세 미만은 일주일에 40시간까지만 일할 수 있어요."));
+    if (st.teen && R === 'JP' && maxWeek > 40) warns.push(t("18세 미만은 일주일에 40시간까지만 일할 수 있어요."));
     if (st.teen && R === 'IN' && otH > 0) warns.push(t("14~17세는 연장근로를 할 수 없어요."));
-    const otLabel = { US: tt("연장근로 가산 ({0}시간 × 0.5배)", +otH.toFixed(1)), TW: tt("연장근로 가산 ({0}시간, 1.34·1.67배)", +otH.toFixed(1)), IN: tt("연장근로 가산 ({0}시간 × 1배 더)", +otH.toFixed(1)) }[R];
+    const otLabel = { US: tt("연장근로 가산 ({0}시간 × 0.5배)", +otH.toFixed(1)), TW: tt("연장근로 가산 ({0}시간, 1.34·1.67배)", +otH.toFixed(1)), IN: tt("연장근로 가산 ({0}시간 × 1배 더)", +otH.toFixed(1)), JP: tt("연장근로 가산 ({0}시간 × 25%)", +otH.toFixed(1)) }[R];
     res.replaceChildren(
       h('div', { class: 'sal-hero' },
         h('div', { class: 'sal-l' }, tt(ded.length ? "{0} 예상 실수령액" : "{0} 예상 월급", new Date(y, m, 1).toLocaleDateString(LOCALE, { month: 'long' }))),
@@ -7492,6 +7560,7 @@ function miniAlbaIntl(body, R) {
       h('div', { class: 'mini-card' }, h('div', { class: 'mini-card-t' }, t("계산 내역")),
         row(tt("기본급 ({0}시간 × {1})", +hours.toFixed(1), money(W)), base),
         ot > 0 ? row(otLabel, ot) : '',
+        ng > 0 ? row(tt("야간 가산 ({0}시간 × 25%)", +ngH.toFixed(1)), ng) : '',
         row(t("세전 합계"), gross, 'sum2'),
         ...ded.map(([l, v]) => row(l, -v)),
         ded.length ? row(t("받는 돈"), gross - dsum, 'sum2') : ''),
@@ -7501,7 +7570,7 @@ function miniAlbaIntl(body, R) {
   body.append(
     h('div', { class: 'mini-card' },
       h('div', { class: 'label', style: 'margin-top:0' }, t("시급")),
-      h('div', { class: 'dutch-amt-row' }, wageIn, h('span', {}, P.sym)), minChip,
+      h('div', { class: 'dutch-amt-row' }, wageIn, h('span', {}, curUnit(R))), minChip,
       h('div', { class: 'label' }, t("기본 근무 시간")),
       h('div', { class: 'alba-trow' }, sIn, h('span', {}, '~'), eIn), bIn, dayInfo),
     h('div', { class: 'mini-card' }, h('div', { class: 'mini-card-t' }, t("일한 날 고르기")),
@@ -8660,7 +8729,7 @@ function settingsGroups() {
       { ic: 'dot', label: t("활동 상태"), value: me.showActivity !== false ? t("켜짐") : t("꺼짐"), keys: t("접속 마지막 활동 온라인"), href: '#/settings/activity' },
     ] },
     { title: t("앱 사용 방법"), items: [
-      { ic: 'globe', label: t("언어"), value: langName(), keys: 'language 언어 语言 語言 भाषा english 中文 हिन्दी', act: () => openLangPicker() },
+      { ic: 'globe', label: t("언어"), value: langName(), keys: 'language 언어 语言 語言 भाषा 言語 english 中文 हिन्दी 日本語', act: () => openLangPicker() },
       { ic: 'bell', label: t("알림"), keys: t("푸시 알림 소리"), href: '#/settings/notifications' },
       { ic: 'moon', label: t("다크 모드"), value: ({ system: t("기기 설정"), light: t("꺼짐"), dark: t("켜짐") })[colorSchemePref()], keys: t("다크 라이트 밝은 어두운 테마 야간 화면"), href: '#/settings/appearance' },
       { ic: 'palette', label: t("스타일"), value: (UI_THEMES.find((t) => t.id === (document.documentElement.dataset.ui || 'insta')) || {}).name || '', keys: t("테마 디자인 y2k 도트 글래스 다크"), act: () => openUiThemePicker() },

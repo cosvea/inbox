@@ -2947,3 +2947,6 @@ html:lang(hi) body { line-height: 1.45; }
 .mc-rows b { font-weight: 700; text-align: right; flex-shrink: 0; max-width: 72%; overflow-wrap: anywhere; }
 .mc-send { height: 48px; margin-top: 16px; }
 .mc-send + .dutch-btns { margin-top: 8px; }
+
+/* 日本語: 한자·가나가 일본어 글꼴로 보이게 (17.12) */
+html:lang(ja) body { font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic UI", "Meiryo", "Segoe UI", Roboto, sans-serif; }

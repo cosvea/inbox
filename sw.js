@@ -1,6 +1,6 @@
 // 서비스 워커: 앱 화면 파일을 저장해 두어 빨리 열리게 하고, "홈 화면에 추가"를 가능하게 해요.
 // 파일을 고쳐서 다시 올릴 때는 아래 버전 숫자를 올려 주세요. (예: v2 → v3)
-const CACHE = 'dm-shell-17.11';
+const CACHE = 'dm-shell-17.12';
 const SHELL = [
   './',
   './index.html',
@@ -130,7 +130,7 @@ self.addEventListener('notificationclick', (e) => {
 //  알림 글자 번역 (앱이 알려 준 언어 + i18n.js 사전)
 // ---------------------------------------------------------------------
 const PREFS = 'dm-prefs';
-const LANG_IDX = { en: 0, zh: 1, zht: 2, hi: 3 };
+const LANG_IDX = { en: 0, zh: 1, zht: 2, hi: 3, ja: 4 };
 self.addEventListener('message', (e) => {
   const d = e.data || {};
   if (d.type === 'lang' && typeof d.lang === 'string') {
