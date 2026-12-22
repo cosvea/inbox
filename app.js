@@ -450,7 +450,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '17.7';
+const APP_VERSION = '17.8';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -891,7 +891,9 @@ window.addEventListener('popstate', svFlush);
 
 // 화면 넘김 방향: 1 = 앞으로(오른쪽에서 밀려 들어옴), -1 = 뒤로, 'tab' = 탭끼리(살짝 페이드)
 let navDir = null;
-window.addEventListener('popstate', () => { if (navDir === null) navDir = -1; });
+// 손가락으로 밀어서 뒤로 가기(아이폰)는 폰이 이미 화면을 넘겨 줬으니, 앱이 같은 모션을 또 틀지 않아요 (두 번 빠지는 문제)
+const IOS_TOUCH = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+window.addEventListener('popstate', (e) => { if (navDir === null && !IOS_TOUCH && !e.hasUAVisualTransition) navDir = -1; });
 function go(hash, opts = {}) {
   if (svBackPending) { svQueued = [hash, opts]; return; }
   const { replace = false } = opts;
@@ -2320,6 +2322,9 @@ function continuePush(view, el) {
 // ── 탭 화면 유지: 아래 탭바로 오갈 때 새로 그리지 않고, 보던 화면·스크롤 그대로 (새로고침은 당겨서만) ──
 const KEEP_TABS = new Set(['inbox', 'search', 'records', 'me']);
 const tabLive = new Map(); // 탭 이름 → { el, cleanup, scrolls }
+let swipeNav = false; // 손가락으로 밀어서 넘어온 이동인지 (이미 넘어왔으니 모션을 또 틀지 않음)
+// 밀려 나간 채로(화면 밖 위치) 보관되면 다시 왔을 때 까맣게 보여요 → 위치를 꼭 되돌려 둠
+const resetSlide = (el) => { el.style.transition = ''; el.style.transform = ''; el.style.opacity = ''; };
 function dropLiveTabs() { for (const v of tabLive.values()) { try { v.cleanup?.(); } catch { /* 무시 */ } } tabLive.clear(); }
 function route() {
   if (!me) return;
@@ -2339,13 +2344,15 @@ function route() {
   // 앞/뒤로 넘어갈 때 이전 화면을 잠깐 남겨 두고 같이 움직여요
   if (activePush) endPush();
   const oldEl = view.firstElementChild;
-  pushOld = !zoomOld && navDir && oldEl && !oldEl.classList.contains('tab-snap') && !oldEl.classList.contains('swiping-back') && !isSplit() && !REDUCED()
+  const swiped = swipeNav; swipeNav = false;
+  pushOld = !swiped && !zoomOld && navDir && oldEl && !oldEl.classList.contains('tab-snap') && !oldEl.classList.contains('swiping-back') && !isSplit() && !REDUCED()
     ? { el: oldEl, dir: navDir, at: Date.now(), vr: view.getBoundingClientRect(), scrolls: [...oldEl.querySelectorAll('.scroll')].map((e) => [e, e.scrollTop]),
       tabSign: Math.sign(TAB_ORDER.indexOf(nextTab) - TAB_ORDER.indexOf(shownTab)) || 1 } : null;
   navDir = null;
   if (shownTab && view.firstElementChild && !view.firstElementChild.classList.contains('tab-snap')) snapTab(shownTab, view.firstElementChild);
   shownTab = null;
   view.replaceChildren();
+  if (swiped && oldEl) resetSlide(oldEl);
   const hash = location.hash || '#/';
   if (isHome(hash)) navStack.length = 0;
   // 집중모드 중에는 메시지 관련 화면만
@@ -2353,6 +2360,7 @@ function route() {
   const live = nextTab && tabLive.get(nextTab);
   if (live) {
     tabLive.delete(nextTab);
+    resetSlide(live.el);
     setTabs(nextTab); // 탭바 보이기·선택 표시 (원래 화면 함수가 하던 일)
     mount(live.el);
     live.scrolls.forEach(([e, tp]) => { e.scrollTop = tp; });
@@ -2469,8 +2477,10 @@ function snapTab(name, el, pre = false) {
   tabSnaps.set(name, { node: c, at: Date.now(), pre });
 }
 function snapClone(name) {
-  const s = tabSnaps.get(name);
+  const live = tabLive.get(name); // 보관 중인 진짜 화면이 있으면 그걸 그대로 본떠요 (가장 최신)
+  const s = live ? { node: live.el } : tabSnaps.get(name);
   const c = s ? s.node.cloneNode(true) : h('div', { class: 'screen' }); // 아직 못 그린 탭이면 빈 화면
+  resetSlide(c);
   c.classList.add('tab-snap');
   c.setAttribute('aria-hidden', 'true');
   c.inert = true;
@@ -2556,6 +2566,9 @@ function enableTabSwipe() {
         snap = snapClone(TAB_ORDER[nIdx]);
         snap.style.transition = 'none';
         view.append(snap);
+        // 보던 스크롤 위치까지 똑같이 (손을 떼는 순간 화면이 튀지 않게)
+        const lv = tabLive.get(TAB_ORDER[nIdx]);
+        if (lv) snap.querySelectorAll('.scroll').forEach((e, i) => { if (lv.scrolls[i]) e.scrollTop = lv.scrolls[i][1]; });
       }
       snapDir = dir;
     } else if (!hasNext && (snap || mapDrag)) dropSnap();
@@ -2599,7 +2612,9 @@ function enableTabSwipe() {
       swipeCover = sn;
       tabEnterDir = 0;
       if (md) mapSwipeIn = true; // 지도는 이미 제자리에 와 있음
+      swipeNav = true;
       link.click();
+      setTimeout(() => { swipeNav = false; }, 600);
       setTimeout(() => { if (swipeCover === sn) { swipeCover = null; sn?.remove(); } }, 1200);
     }, dur);
   };
@@ -4946,7 +4961,8 @@ function viewChat(cid) {
   const animClass = (m, mine) => {
     if (animSeen.has(m.id)) return '';
     animSeen.add(m.id);
-    if (!animReady) return '';
+    if (!animReady && !m.pending) return '';
+    if (!m.pending && Date.now() - ms(m.createdAt) > 60000) return ''; // 예전 메시지를 늦게 받아 온 경우는 그대로
     if (mine && !m.pending && myAnimCredit > 0) { myAnimCredit--; return ''; } // 보내는 중 → 보낸 메시지로 바뀔 때 두 번 튀지 않게
     if (mine && m.pending) myAnimCredit++;
     return mine ? ' msg-in-me' : ' msg-in';
@@ -5075,7 +5091,7 @@ function viewChat(cid) {
     });
 
     msgBox.replaceChildren(frag);
-    animReady = true;
+    animReady = firstMsgsShown; // 메시지를 받아 오기 전(빈 화면)은 세지 않아요 → 들어갈 때 카드가 흐려지지 않음
     updateTyping(true);
     reapplySwipe();
     // 다시 그려도 스크롤이 맨 위로 튀지 않게: 아래에 있었으면 맨 아래로, 아니면 보던 자리로

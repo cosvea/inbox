@@ -2876,7 +2876,12 @@ html:lang(hi) body { line-height: 1.45; }
 .msg .bubble.msg-actions.pressing { transition: transform .2s var(--out) !important; }
 
 /* 날씨 카드 (디엠 공유) · 공유 시트 · 약속 잡기 날씨 (17.6) */
-.bubble.cweather { padding: 0; overflow: hidden; background: transparent !important; border: 0; }
+/* 날씨 카드는 말풍선 테두리·배경 없이 카드만 (테마별 말풍선 꾸밈도 모두 끔) */
+.msg .bubble.rich.cweather, .msg.me .bubble.rich.cweather, html[data-ui] .msg .bubble.rich.cweather, html[data-ui] .msg.me .bubble.rich.cweather {
+  padding: 0 !important; width: auto !important; border: 0 !important; background: none !important; box-shadow: none !important;
+  -webkit-backdrop-filter: none !important; backdrop-filter: none !important; overflow: visible !important; border-radius: 18px !important; outline: 0 !important;
+}
+.msg .bubble.rich.cweather::before, .msg .bubble.rich.cweather::after { content: none !important; }
 .wxc { width: 230px; border-radius: 18px; padding: 14px 16px; color: #fff; background: linear-gradient(160deg, #38bdf8, #2563eb); box-shadow: 0 6px 18px rgba(37,99,235,.25); text-align: left; }
 .wxc.rain { background: linear-gradient(160deg, #64748b, #334155); box-shadow: 0 6px 18px rgba(51,65,85,.3); }
 .wxc.cloud { background: linear-gradient(160deg, #94a3b8, #64748b); box-shadow: 0 6px 18px rgba(100,116,139,.28); }
