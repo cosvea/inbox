@@ -450,7 +450,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '17.6';
+const APP_VERSION = '17.7';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -1923,7 +1923,7 @@ function fitMapLayer() {
 }
 function setMapX(x, dur) {
   if (!mapLayer) return;
-  mapLayer.style.transition = dur ? `transform ${dur}ms cubic-bezier(.2,.8,.25,1)` : 'none';
+  mapLayer.style.transition = dur ? `transform ${dur}ms cubic-bezier(.32,.72,0,1)` : 'none';
   mapLayer.style.transform = `translate3d(${x}px,0,0)`;
 }
 // 지도가 보이는 동안: 아이폰 맨 위(시계·배터리 줄) 색을 지도 하늘색으로
@@ -1951,7 +1951,7 @@ function showMapLayer(animate) {
   if (animate && !mapReduce()) {
     // 탭 버튼으로 들어올 때: 다른 탭처럼 옆(왼쪽)에서 미끄러져 들어옴
     setMapX(-w, 0);
-    requestAnimationFrame(() => requestAnimationFrame(() => setMapX(0, 260)));
+    requestAnimationFrame(() => requestAnimationFrame(() => setMapX(0, 420)));
   } else setMapX(0, 0);
   setTimeout(() => mapFrame?.contentWindow?.postMessage({ type: 'muffin:shown' }, location.origin), animate ? 300 : 30);
 }
@@ -1962,7 +1962,7 @@ function hideMapLayer(animate) {
   const w = mapLayer.offsetWidth || innerWidth;
   const done = () => { if (!mapShown) { mapLayer.classList.remove('on'); mapLayer.style.transform = ''; mapTint(false); } };
   // 다른 탭으로 갈 때: 지도가 왼쪽으로 미끄러져 나감
-  if (animate && !mapReduce()) { setMapX(-w, 260); setTimeout(done, 280); } else done();
+  if (animate && !mapReduce()) { setMapX(-w, 420); setTimeout(done, 440); } else done();
 }
 function viewMap() {
   if (offTarget) { mount(h('div', { class: 'screen map-screen' })); return null; }
@@ -2251,8 +2251,21 @@ function pushTransition(view, po, el) {
   endPush();
   const { el: old, dir, scrolls, vr } = po;
   view.replaceChildren(el);
-  if (dir === 'tab') { // 탭끼리는 흐림→선명 페이드만 (빠르게)
-    el.animate([{ opacity: 0.35, filter: 'blur(2px)' }, { opacity: 1, filter: 'blur(0)' }], { duration: 220, easing: 'ease-out' });
+  if (dir === 'tab') {
+    // 탭바로 옆 탭에 갈 때: 밀어서 넘길 때처럼 화면이 옆으로 스르륵 (오른쪽 탭이면 오른쪽에서 들어와요)
+    const sg = po.tabSign || 1, D = 420, E = 'cubic-bezier(.32,.72,0,1)';
+    const g = h('div', { class: 'push-ghost', style: 'z-index:1' });
+    g.append(old); view.append(g);
+    scrolls.forEach(([e, tp]) => { e.scrollTop = tp; });
+    el.animate([{ transform: `translate3d(${sg * 100}%,0,0)` }, { transform: 'translate3d(0,0,0)' }], { duration: D, easing: E });
+    const ga = g.animate([{ transform: 'translate3d(0,0,0)' }, { transform: `translate3d(${-sg * 100}%,0,0)` }], { duration: D, easing: E, fill: 'forwards' });
+    let fin = false;
+    const rec = { el, kf: [{ transform: `translate3d(${sg * 100}%,0,0)` }, { transform: 'translate3d(0,0,0)' }], opts: { duration: D, easing: E }, anim: null, ghost: g, bgFix: false };
+    rec.anim = el.getAnimations()[0];
+    rec.finish = () => { if (fin) return; fin = true; g.remove(); if (activePush === rec) activePush = null; };
+    activePush = rec;
+    ga.onfinish = rec.finish; ga.oncancel = rec.finish;
+    setTimeout(rec.finish, D + 250);
     return;
   }
   const D = 460, E = 'cubic-bezier(.32,.72,0,1)';
@@ -2327,7 +2340,8 @@ function route() {
   if (activePush) endPush();
   const oldEl = view.firstElementChild;
   pushOld = !zoomOld && navDir && oldEl && !oldEl.classList.contains('tab-snap') && !oldEl.classList.contains('swiping-back') && !isSplit() && !REDUCED()
-    ? { el: oldEl, dir: navDir, at: Date.now(), vr: view.getBoundingClientRect(), scrolls: [...oldEl.querySelectorAll('.scroll')].map((e) => [e, e.scrollTop]) } : null;
+    ? { el: oldEl, dir: navDir, at: Date.now(), vr: view.getBoundingClientRect(), scrolls: [...oldEl.querySelectorAll('.scroll')].map((e) => [e, e.scrollTop]),
+      tabSign: Math.sign(TAB_ORDER.indexOf(nextTab) - TAB_ORDER.indexOf(shownTab)) || 1 } : null;
   navDir = null;
   if (shownTab && view.firstElementChild && !view.firstElementChild.classList.contains('tab-snap')) snapTab(shownTab, view.firstElementChild);
   shownTab = null;
