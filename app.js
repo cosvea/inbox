@@ -35,10 +35,10 @@ const ID_DOMAIN = 'users.dmapp.example';
 const USERNAME_RE = /^[a-z0-9._]{3,20}$/;
 const MAX_TEXT = 2000;
 const IMAGE_LIMIT = 700_000;
-// 채팅 파일: 600KB씩 조각내서 conversations/{방}/files/{파일id}_{번호} 에 저장 (최대 10MB = 18조각)
+// 채팅 파일: 600KB씩 조각내서 conversations/{방}/files/{파일id}_{번호} 에 저장 (파일 최대 10MB = 18조각, 동영상 최대 30MB = 52조각)
 const FILE_CHUNK = 600 * 1024;
 const FILE_MAX_BYTES = 10 * 1024 * 1024;
-const FILE_MAX_CHUNKS = 18;   // 메시지 사진 최대 크기(글자 수)
+const FILE_MAX_CHUNKS = 52;   // 읽고 지울 때 최대 조각 수 (동영상 기준)
 const AVATAR_LIMIT = 120_000;  // 프로필 사진 최대 크기
 
 // ---------------------------------------------------------------------
@@ -275,7 +275,7 @@ const EMOJI_PART = /[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indi
 // 보낸 지 15분 안의 내 글자 메시지만 수정 가능 (사진·음성·노크·종이비행기는 X)
 const EDIT_WINDOW_MS = 15 * 60 * 1000;
 function canEditMessage(m) {
-  return !!m && !m.system && !m.pending && !m.image && !m.audio && !m.quick && !m.file && !m.poll && !m.wheel && !m.lots && !!m.text
+  return !!m && !m.system && !m.pending && !m.image && !m.audio && !m.quick && !m.file && !m.poll && !m.meet && !m.wheel && !m.lots && !!m.text
     && Date.now() - ms(m.createdAt) < EDIT_WINDOW_MS;
 }
 // ---------------------------------------------------------------------
@@ -349,7 +349,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '16.6';
+const APP_VERSION = '17.0';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -1523,7 +1523,8 @@ let currentTab = null;
 function setTabs(active) {
   if (sideRendering || offTarget) return; // 왼쪽 메시지 목록·미리 그리기 중에는 탭 상태를 건드리지 않음
   if (isSplit() && !active && /^#\/(c\/|requests|new|memo$)/.test(location.hash)) active = 'inbox';
-  if (isSplit() && !active && /^#\/app\//.test(location.hash)) active = 'search';
+  if (isSplit() && !active && /^#\/(app\/|apps$)/.test(location.hash)) active = 'inbox';
+  if (isSplit() && !active && /^#\/(write$|t\/|tag\/)/.test(location.hash)) active = 'search';
   currentTab = active || null;
   document.getElementById('view')?.classList.toggle('tab-view', !!active);
   const tabs = document.getElementById('tabs');
@@ -1658,6 +1659,10 @@ const ROUTES = [
   [/^#\/c\/([\w-]+)$/, (m) => viewChat(m[1])],
   [/^#\/c\/([\w-]+)\/info$/, (m) => viewChatInfo(m[1])],
   [/^#\/memo$/, () => viewMemo()],
+  [/^#\/apps$/, () => viewApps()],
+  [/^#\/write$/, () => viewThreadWrite()],
+  [/^#\/t\/([\w-]+)$/, (m) => viewThread(m[1])],
+  [/^#\/tag\/([^/]+)$/, (m) => viewTag(decodeURIComponent(m[1]))],
   [/^#\/map$/, () => viewMap()],
   [/^#\/search$/, () => viewSearch()],
   [/^#\/app\/(weather|calc|dutch|salary)$/, (m) => viewMiniApp(m[1])],
@@ -2635,6 +2640,7 @@ function viewInbox() {
     // 고정한 채팅(최대 2개)은 맨 위에, 먼저 고정한 것부터
     const pinnedList = normal.filter(isConvPinned).sort((a, b) => ms(a.pinnedAt[me.uid]) - ms(b.pinnedAt[me.uid])).slice(0, MAX_CONV_PINS);
     normal.splice(0, normal.length, ...pinnedList, ...normal.filter((c) => !pinnedList.includes(c)));
+    if (!inFocus()) listBody.append(appsRow());
     listBody.append(memoRow(lastMemo));
     listBody.append(h('div', { class: 'req-link' },
       h('span', { style: 'color:var(--fg)' }, '메시지'),
@@ -3144,21 +3150,24 @@ function viewChat(cid) {
   });
 
   // =====================================================================
-  //  + 메뉴: 이미지 · 파일 · 설문 · 돌림판 · 제비뽑기
+  //  + 메뉴: 미디어(사진·동영상) · 파일 · 약속 잡기 · 설문 · 돌림판 · 제비뽑기
   // =====================================================================
   function extraText(m) {
     if (!m) return '';
-    if (m.file) return `📎 ${m.file.name || '파일'}`;
+    if (m.file) return /^video\//.test(m.file.type || '') ? '🎬 동영상' : `📎 ${m.file.name || '파일'}`;
     if (m.poll) return `📊 설문: ${m.poll.q || ''}`;
     if (m.wheel) return `🎡 돌림판: ${(m.wheel.o || [])[m.wheel.r] ?? ''}`;
     if (m.lots) return `🎟️ ${m.lots.title || '제비뽑기'}`;
+    if (m.meet) return `📅 약속 잡기${m.meet.t ? `: ${m.meet.t}` : ''}`;
     return '';
   }
   const PLUS_IC = {
+    video: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><rect x="2.5" y="6" width="13" height="12" rx="3"/><path d="M15.5 10.5l6-3.5v10l-6-3.5z"/></svg>',
     img: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="M21 16l-5-5-9 9"/></svg>',
     file: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 01-7.8-7.8l8.6-8.6a3.7 3.7 0 015.2 5.2l-8.6 8.6a1.8 1.8 0 01-2.6-2.6l7.9-7.9"/></svg>',
     poll: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>',
     wheel: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 13V5M12 13l6.9 4M12 13l-6.9 4"/><path d="M10 2h4l-2 3z" fill="currentColor"/></svg>',
+    meet: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="M9 14.5l2 2 4-4"/></svg>',
     lots: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16v3a2 2 0 000 4v3H4v-3a2 2 0 000-4z"/><path d="M14 7v10" stroke-dasharray="2 2"/></svg>',
   };
   function openPlusMenu() {
@@ -3170,8 +3179,9 @@ function viewChat(cid) {
       h('span', { class: 'plus-txt' }, h('b', {}, label), h('small', {}, sub)));
     back.append(h('div', { class: 'sheet plus-sheet', role: 'menu' },
       h('div', { class: 'plus-grip' }),
-      row('img', '이미지', '여러 장 · 원본 비율 그대로', pickImagesToSend),
+      row('img', '미디어', '갤러리에서 사진·동영상 고르기', pickMediaToSend),
       row('file', '파일', 'PDF·문서·압축 파일 등 (최대 10MB)', pickFileToSend),
+      row('meet', '약속 잡기', '각자 되는 시간을 칠하면 모두 되는 때를 찾아 줘요', openMeetEditor),
       row('poll', '설문', '선택지를 만들어 투표 받기', openChatPollEditor),
       row('wheel', '돌림판', '항목 중 하나를 랜덤으로 뽑기', openWheelEditor),
       row('lots', '제비뽑기', '한 사람씩 뽑아서 당첨 확인', openLotsEditor)));
@@ -3212,13 +3222,21 @@ function viewChat(cid) {
     return { el: h('div', {}, box, addBtn), values: () => [...box.querySelectorAll('input')].map((i) => i.value.trim()).filter(Boolean) };
   }
 
-  // ----- 이미지: 여러 장 · 원본 비율 -----
-  const IMG_MAX_COUNT = 10;
-  function pickImagesToSend() {
-    const inp = h('input', { type: 'file', accept: 'image/*', multiple: true, style: 'display:none' });
-    inp.addEventListener('change', () => { const files = [...(inp.files || [])]; inp.remove(); if (files.length) previewImages(files); });
+  // ----- 미디어: 갤러리에서 사진·동영상을 한꺼번에 골라요 (사진은 미리보기 후 보내기, 영상은 하나씩) -----
+  function pickMediaToSend() {
+    if (needConv()) return;
+    const inp = h('input', { type: 'file', accept: 'image/*,video/*', multiple: true, style: 'display:none' });
+    inp.addEventListener('change', async () => {
+      const files = [...(inp.files || [])]; inp.remove();
+      const imgs = files.filter((f) => /^image\//.test(f.type)), vids = files.filter((f) => /^video\//.test(f.type));
+      if (files.length && !imgs.length && !vids.length) { toast('사진이나 동영상만 고를 수 있어요'); return; }
+      if (imgs.length) previewImages(imgs);
+      for (const v of vids) await sendVideo(v); // 영상은 하나씩 차례로 (필요하면 변환할지 물어요)
+    });
     document.body.append(inp); inp.click();
   }
+  // ----- 이미지: 여러 장 · 원본 비율 -----
+  const IMG_MAX_COUNT = 10;
   function previewImages(files) {
     if (files.length > IMG_MAX_COUNT) { toast(`한 번에 ${IMG_MAX_COUNT}장까지 보낼 수 있어요. 앞의 ${IMG_MAX_COUNT}장만 골랐어요`); files = files.slice(0, IMG_MAX_COUNT); }
     const urls = files.map((f) => URL.createObjectURL(f));
@@ -3230,7 +3248,7 @@ function viewChat(cid) {
         h('span', { class: 'ip-n' }, String(i + 1)))));
       fs.ok.textContent = `보내기 (${list.length})`;
     };
-    const fs = formSheet('이미지 보내기', h('div', {}, grid, h('p', { class: 'fs-note' }, '사진은 원래 가로·세로 비율 그대로 보내요.')), '보내기', async () => {
+    const fs = formSheet('사진 보내기', h('div', {}, grid, h('p', { class: 'fs-note' }, '사진은 원래 가로·세로 비율 그대로 보내요.')), '보내기', async () => {
       const chosen = list.map((x) => x.f);
       setTimeout(() => urls.forEach((u) => URL.revokeObjectURL(u)), 1000);
       sendImages(chosen);
@@ -3282,6 +3300,38 @@ function viewChat(cid) {
     }
   }
   const fileCache = new Map();
+  // ----- 동영상(미디어에서 고름): 파일처럼 조각내서 올리고, 말풍선엔 첫 장면 + ▶ (누르면 그 영상 하나만 크게) -----
+  async function sendVideo(f) {
+    if (!/^video\//.test(f.type || '')) { toast('동영상 파일만 보낼 수 있어요'); return; }
+    f = await prepareVideo(f); // 아이폰(HEVC)·큰 영상은 어디서나 재생되는 MP4로 바꿔요
+    if (!f) return;
+    const fid = doc(collection(convRef, 'files')).id;
+    const n = Math.ceil(f.size / FILE_CHUNK);
+    const tempId = 'tmpv' + Math.random().toString(36).slice(2);
+    const pend = { id: tempId, senderId: me.uid, text: '', file: { id: fid, name: f.name || '동영상', size: f.size, type: f.type, n, pct: 0 }, createdAt: new Date(), pending: true };
+    pending.push(pend); renderMessages(true);
+    try {
+      const vm = await videoMeta(f);
+      await uploadChunks(collection(convRef, 'files'), fid, f, (pct) => {
+        pend.file.pct = pct;
+        const el = msgBox.querySelector(`[data-fid="${tempId}"] .fm-sub`); if (el) el.textContent = `올리는 중 ${pct}%`;
+      });
+      videoBlobCache.set(fid, f);
+      pending = pending.filter((p) => p !== pend);
+      const meta = { id: fid, name: String(f.name || '동영상').slice(0, 200), size: f.size, type: String(f.type).slice(0, 120), n,
+        dur: Math.round((vm.dur || 0) * 10) / 10, w: vm.w || 0, h: vm.h || 0, ...(vm.thumb ? { thumb: vm.thumb } : {}) };
+      await send({ ext: { data: { file: meta }, preview: '🎬 동영상' } });
+    } catch (e) {
+      console.error(e); toast('영상을 보내지 못했어요');
+      pending = pending.filter((p) => p !== pend); renderMessages();
+      for (let i = 0; i < n; i++) deleteDoc(doc(convRef, 'files', `${fid}_${i}`)).catch(() => {});
+    }
+  }
+  function videoBubble(m) {
+    const f = m.file || {};
+    const t = videoThumb(f, () => openVideoViewer(f, () => loadChunks(collection(convRef, 'files'), f.id, f.n, f.type)));
+    return h('div', { class: 'bubble video-msg' }, t);
+  }
   const fmtSize = (b) => b < 1024 ? `${b}B` : b < 1048576 ? `${(b / 1024).toFixed(b < 10240 ? 1 : 0)}KB` : `${(b / 1048576).toFixed(1)}MB`;
   const extOf = (name) => { const m2 = /\.([A-Za-z0-9]{1,6})$/.exec(name || ''); return m2 ? m2[1].toUpperCase() : 'FILE'; };
   async function downloadChatFile(m) {
@@ -3380,6 +3430,177 @@ function viewChat(cid) {
     const back = h('div', { class: 'sheet-back fixed', onclick: (e) => { if (e.target === back) back.remove(); } },
       h('div', { class: 'sheet' }, h('div', { class: 'sheet-title' }, p.q || '설문'), list));
     document.body.append(back);
+  }
+
+  // ----- 약속 잡기: 각자 되는 날·시간을 칠하면 모두 되는 때를 찾아 줘요 -----
+  //  meet = { t: 제목, days: ['2026-12-24', ...] (최대 14일), from: 시작 시, to: 끝 시 (1시간 칸) }
+  //  avail = { uid: [칸 번호...] }  칸 번호 = 날짜순번 * 24 + 시
+  const MEET_WD = ['일', '월', '화', '수', '목', '금', '토'];
+  const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const meetDay = (s) => { const [y, mo, d] = s.split('-').map(Number); return new Date(y, mo - 1, d); };
+  const meetDayLabel = (s) => { const d = meetDay(s); return `${d.getMonth() + 1}/${d.getDate()}(${MEET_WD[d.getDay()]})`; };
+  const hourLabel = (hh) => `${hh < 12 ? '오전' : '오후'} ${hh % 12 || 12}시`;
+  // '오후 6~8시', '오전 11시~오후 2시', '오후 10시~밤 12시'
+  const rangeLabel = (a, b) => { const ap = (x) => (x < 12 ? '오전' : '오후'), hh = (x) => x % 12 || 12; if (b === 24) return `${hourLabel(a)}~밤 12시`; return ap(a) === ap(b) ? `${ap(a)} ${hh(a)}~${hh(b)}시` : `${hourLabel(a)}~${hourLabel(b)}`; };
+  function openMeetEditor() {
+    if (needConv()) return;
+    const title = h('input', { class: 'fs-q', type: 'text', maxlength: '40', placeholder: '무슨 약속인가요? (예: 이번 주 저녁)' });
+    const picked = new Set();
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    let vy = today.getFullYear(), vm = today.getMonth();
+    const cal = h('div', { class: 'mt-cal' });
+    const info = h('div', { class: 'fs-note' });
+    const fromSel = h('select', { class: 'field mt-sel' }, Array.from({ length: 24 }, (_, i) => h('option', { value: i }, hourLabel(i))));
+    const toSel = h('select', { class: 'field mt-sel' }, Array.from({ length: 24 }, (_, i) => h('option', { value: i + 1 }, i + 1 === 24 ? '밤 12시' : hourLabel(i + 1))));
+    fromSel.value = '10'; toSel.value = '22';
+    const drawCal = () => {
+      const first = new Date(vy, vm, 1).getDay(), n = new Date(vy, vm + 1, 0).getDate();
+      const cells = MEET_WD.map((w, i) => h('div', { class: 'mt-h' + (i === 0 ? ' sun' : i === 6 ? ' sat' : '') }, w));
+      for (let i = 0; i < first; i++) cells.push(h('div', {}));
+      for (let d = 1; d <= n; d++) {
+        const dt = new Date(vy, vm, d), k = ymd(dt), past = dt < today;
+        cells.push(h('button', { type: 'button', class: 'mt-d' + (picked.has(k) ? ' on' : '') + (past ? ' past' : '') + (dt.getDay() === 0 ? ' sun' : dt.getDay() === 6 ? ' sat' : ''), disabled: past,
+          onclick: () => { if (picked.has(k)) picked.delete(k); else if (picked.size >= 14) { toast('날짜는 14일까지 고를 수 있어요'); return; } else picked.add(k); drawCal(); } }, String(d)));
+      }
+      cal.replaceChildren(
+        h('div', { class: 'mt-nav' },
+          h('button', { type: 'button', onclick: () => { if (--vm < 0) { vm = 11; vy--; } drawCal(); } }, '‹'),
+          h('b', {}, `${vy}년 ${vm + 1}월`),
+          h('button', { type: 'button', onclick: () => { if (++vm > 11) { vm = 0; vy++; } drawCal(); } }, '›')),
+        h('div', { class: 'mt-grid' }, cells));
+      info.textContent = picked.size ? `${picked.size}일 골랐어요` : '후보 날짜를 눌러 골라 주세요 (최대 14일)';
+    };
+    drawCal();
+    formSheet('약속 잡기', h('div', {}, title,
+      h('div', { class: 'fs-label' }, '후보 날짜'), cal, info,
+      h('div', { class: 'fs-label' }, '시간대'), h('div', { class: 'mt-trow' }, fromSel, h('span', {}, '~'), toSel),
+      h('p', { class: 'fs-note' }, '보내면 각자 되는 시간을 칠하고, 모두 되는 때를 자동으로 찾아 줘요.')), '보내기', async () => {
+      const from = +fromSel.value, to = +toSel.value;
+      if (!picked.size) { toast('후보 날짜를 골라 주세요'); return false; }
+      if (to <= from) { toast('끝나는 시간이 시작보다 늦어야 해요'); return false; }
+      const meet = { t: title.value.trim().slice(0, 40), days: [...picked].sort(), from, to };
+      send({ ext: { data: { meet }, preview: `📅 약속 잡기${meet.t ? `: ${meet.t}` : ''}` } }).catch((e) => { console.error(e); toast('약속 잡기를 보내지 못했어요'); });
+    });
+  }
+  // 모두(가장 많은 사람)가 되는 시간을 이어진 덩어리로 찾아요
+  function meetBest(m) {
+    const p = m.meet || {}, av = m.avail || {};
+    const people = Object.entries(av).filter(([, v]) => Array.isArray(v) && v.length);
+    const cnt = new Map();
+    people.forEach(([, v]) => v.forEach((s) => cnt.set(s, (cnt.get(s) || 0) + 1)));
+    const max = Math.max(0, ...cnt.values());
+    if (!max) return { people: people.length, max: 0, runs: [], cnt };
+    const runs = [];
+    (p.days || []).forEach((day, di) => {
+      let start = null;
+      for (let hh = p.from; hh <= p.to; hh++) {
+        const ok = hh < p.to && cnt.get(di * 24 + hh) === max;
+        if (ok && start === null) start = hh;
+        if (!ok && start !== null) { runs.push({ day, di, from: start, to: hh }); start = null; }
+      }
+    });
+    runs.sort((a, b) => (b.to - b.from) - (a.to - a.from) || a.di - b.di || a.from - b.from);
+    return { people: people.length, max, runs, cnt };
+  }
+  const meetWho = (m, run) => Object.entries(m.avail || {}).filter(([, v]) => Array.isArray(v) && v.includes(run.di * 24 + run.from)).map(([u]) => u);
+  function meetBubble(m) {
+    const p = m.meet || {};
+    const total = (conv?.members || []).length || 2;
+    const best = meetBest(m);
+    const mine = Array.isArray(m.avail?.[me.uid]) && m.avail[me.uid].length > 0;
+    const days = p.days || [];
+    const range = days.length ? `${meetDayLabel(days[0])}${days.length > 1 ? ` ~ ${meetDayLabel(days[days.length - 1])} 중 ${days.length}일` : ''} · ${rangeLabel(p.from, p.to)}` : '';
+    let result;
+    if (!best.people) result = h('div', { class: 'mt-res none' }, '아직 아무도 시간을 표시하지 않았어요');
+    else if (!best.runs.length) result = h('div', { class: 'mt-res none' }, '겹치는 시간이 없어요');
+    else {
+      const r = best.runs[0], all = best.max >= total;
+      result = h('div', { class: 'mt-res' + (all ? ' all' : '') },
+        h('small', {}, all ? '🎉 모두 되는 시간' : `가장 많이 되는 시간 (${best.max}/${total}명)`),
+        h('b', {}, `${meetDayLabel(r.day)} ${rangeLabel(r.from, r.to)}`),
+        best.runs.length > 1 ? h('span', {}, `다른 후보 ${best.runs.length - 1}개 더`) : '');
+    }
+    return h('div', { class: 'bubble rich cmeet' },
+      h('div', { class: 'rc-kind' }, '📅 약속 잡기'),
+      h('div', { class: 'rc-title' }, p.t || '언제 만날까요?'),
+      h('div', { class: 'mt-range' }, range),
+      result,
+      own(h('button', { class: 'mt-go' + (mine ? '' : ' primary'), type: 'button', onclick: () => openMeetPicker(m) }, mine ? '내 시간 고치기 · 자세히 보기' : '내가 되는 시간 표시하기')),
+      h('div', { class: 'mt-foot' }, `${best.people}/${total}명 표시함`));
+  }
+  // 칸 칠하기: 날짜(가로) × 시간(세로). 다른 사람 표시는 초록 진하기로, 내 칸은 체크
+  function openMeetPicker(m) {
+    const p = m.meet || {}, days = p.days || [];
+    const total = (conv?.members || []).length || 2;
+    const mineSet = new Set(Array.isArray(m.avail?.[me.uid]) ? m.avail[me.uid] : []);
+    const others = new Map();
+    Object.entries(m.avail || {}).forEach(([u, v]) => { if (u !== me.uid && Array.isArray(v)) v.forEach((s) => others.set(s, (others.get(s) || 0) + 1)); });
+    const back = h('div', { class: 'sheet-back fixed mt-back' });
+    const close = () => back.remove();
+    back.addEventListener('click', (e) => { if (e.target === back) close(); });
+    const grid = h('div', { class: 'mt-pick', style: `grid-template-columns: 54px repeat(${days.length}, minmax(44px, 1fr))` });
+    const cells = new Map();
+    const paint = (slot) => {
+      const c = cells.get(slot); if (!c) return;
+      const n = (others.get(slot) || 0) + (mineSet.has(slot) ? 1 : 0);
+      c.classList.toggle('me', mineSet.has(slot));
+      c.style.setProperty('--a', String(n / total));
+      c.textContent = n ? String(n) : '';
+      c.classList.toggle('all', n >= total);
+    };
+    grid.append(h('div', { class: 'mt-corner' }));
+    days.forEach((d) => grid.append(h('div', { class: 'mt-col' }, meetDayLabel(d))));
+    for (let hh = p.from; hh < p.to; hh++) {
+      grid.append(h('div', { class: 'mt-row' }, hourLabel(hh)));
+      days.forEach((_, di) => { const slot = di * 24 + hh; const c = h('div', { class: 'mt-cell', 'data-s': slot }); cells.set(slot, c); grid.append(c); paint(slot); });
+    }
+    let paintHook = paint;
+    // 눌러서 하나씩, 또는 끌어서 여러 칸 칠하기
+    let dragMode = null;
+    const at = (e) => { const t = document.elementFromPoint(e.clientX, e.clientY); return t?.classList?.contains('mt-cell') ? +t.dataset.s : null; };
+    grid.addEventListener('pointerdown', (e) => {
+      const s = at(e); if (s === null) return;
+      e.preventDefault(); grid.setPointerCapture?.(e.pointerId);
+      dragMode = !mineSet.has(s);
+      dragMode ? mineSet.add(s) : mineSet.delete(s); paintHook(s);
+    });
+    grid.addEventListener('pointermove', (e) => {
+      if (dragMode === null) return;
+      const s = at(e); if (s === null) return;
+      if (dragMode && !mineSet.has(s)) { mineSet.add(s); paintHook(s); } else if (!dragMode && mineSet.has(s)) { mineSet.delete(s); paintHook(s); }
+    });
+    const end = () => { dragMode = null; };
+    grid.addEventListener('pointerup', end); grid.addEventListener('pointercancel', end);
+    // 칠할 때마다 후보 시간을 바로 다시 계산해요
+    const cands = h('div', { class: 'mt-cands' });
+    const drawCands = () => {
+      const m2 = { ...m, avail: { ...(m.avail || {}), [me.uid]: [...mineSet] } };
+      const best = meetBest(m2);
+      cands.replaceChildren(...(best.runs.length ? [h('div', { class: 'mt-cands-h' }, best.max >= total ? '🎉 모두 되는 시간' : `가장 많이 되는 시간 (${best.max}/${total}명)`),
+        ...best.runs.slice(0, 5).map((r) => h('div', { class: 'mt-cand' },
+          h('b', {}, `${meetDayLabel(r.day)} ${rangeLabel(r.from, r.to)}`),
+          h('span', {}, meetWho(m2, r).map((u) => whoName(u)).join(', '))))] : [h('div', { class: 'mt-cands-h none' }, '아직 겹치는 시간이 없어요')]));
+    };
+    const _paint = paint;
+    let candT = 0;
+    paintHook = (slot) => { _paint(slot); clearTimeout(candT); candT = setTimeout(drawCands, 80); };
+    const save = h('button', { class: 'btn primary block', type: 'button' }, '저장');
+    save.addEventListener('click', async () => {
+      save.disabled = true;
+      try {
+        const v = [...mineSet].sort((a, b) => a - b);
+        await updateDoc(doc(convRef, 'messages', m.id), { [`avail.${me.uid}`]: v.length ? v : deleteField() });
+        toast('내 시간을 저장했어요'); close();
+      } catch (e) { console.error(e); toast('저장하지 못했어요'); save.disabled = false; }
+    });
+    back.append(h('div', { class: 'sheet mt-sheet' },
+      h('div', { class: 'qa-sheet-t' }, p.t || '언제 만날까요?'),
+      h('div', { class: 'qa-sheet-s' }, '되는 칸을 누르거나 끌어서 칠해 주세요. 숫자는 그 시간에 되는 사람 수예요.'),
+      h('div', { class: 'mt-scroll' }, grid),
+      cands,
+      save));
+    document.body.append(back);
+    drawCands();
   }
 
   // ----- 돌림판 -----
@@ -4486,8 +4707,9 @@ function viewChat(cid) {
           onclick: () => showLightbox(m.image, m.createdAt),
         }))
         : m.audio ? voiceBubble(m)
-        : m.file ? fileBubble(m)
+        : m.file ? (/^video\//.test(m.file.type || '') && !m.pending ? videoBubble(m) : fileBubble(m))
         : m.poll ? chatPollBubble(m)
+        : m.meet ? meetBubble(m)
         : m.wheel ? wheelBubble(m)
         : m.lots ? lotsBubble(m)
         : (m.quick && QUICK_KINDS[m.quick])
@@ -4795,49 +5017,659 @@ function viewChatInfo(cid) {
 // ---------------------------------------------------------------------
 function viewSearch() {
   setTabs('search');
-  const input = h('input', { class: 'field', placeholder: '아이디 또는 이름 검색', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', type: 'search' });
+  const input = h('input', { class: 'field', placeholder: inFocus() ? '아이디 또는 이름 검색' : '사람, 엽서, #태그 검색', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', type: 'search' });
   const list = h('div', { class: 'scroll' });
-  mount(h('div', { class: 'screen' },
+  // 검색창 아래: 엽서 피드 (검색창을 누르면 최근 검색/검색 결과로 바뀜). 집중모드 중엔 피드 없음
+  const feed = inFocus() ? null : threadFeed();
+  const fab = feed ? h('a', { class: 'th-fab', href: '#/write', 'aria-label': '새 엽서 쓰기', html: TH_IC.pen }) : null;
+  mount(h('div', { class: 'screen search-screen' },
     h('div', { class: 'header' }, h('div', { class: 'search-box' }, clearable(input))),
-    list));
+    list, fab));
   enablePullToRefresh(list);
-  let timer;
-  const render = (users, q) => {
-    list.replaceChildren();
-    // 집중모드 중에는 프로필(담벼락·Q&A) 대신 바로 그 사람과의 채팅으로
-    const target = (u) => (inFocus() ? `#/c/${dmId(me.uid, u.uid)}` : `#/u/${u.uid}`);
-    if (!q) {
-      // 검색어가 없을 땐: 미니앱 바둑판(집중모드 중엔 숨김) + 최근 검색
-      const recent = h('div', {});
-      if (!inFocus()) list.append(miniAppGrid());
-      list.append(recent);
-      renderRecentSearches(recent, target, () => render([], ''));
-      return;
-    }
-    if (!users.length) { list.append(h('div', { class: 'empty' }, '검색 결과가 없어요.')); return; }
-    users.forEach((u) => list.append(h('a', { class: 'row', href: target(u), onclick: () => addRecentSearch(u.uid) }, avatar(u, 44),
-      h('div', { class: 'main' }, h('div', { class: 'l1' }, u.username), h('div', { class: 'l2' }, u.displayName || '')))));
+  let timer, searching = !!lastSearch || !feed;
+  // 집중모드 중에는 프로필(담벼락·Q&A) 대신 바로 그 사람과의 채팅으로
+  const target = (u) => (inFocus() ? `#/c/${dmId(me.uid, u.uid)}` : `#/u/${u.uid}`);
+  const setQ = (q) => { input.value = q; lastSearch = q; if (q) addRecentKw(q); input.focus(); render(q); };
+  const render = (q) => {
+    if (fab) fab.hidden = searching;
+    if (!q && !searching) { list.replaceChildren(feed); return; }
+    if (!q) { renderSearchHome(list, target, setQ); return; }
+    renderSearchResults(list, q, target, () => render(input.value.trim()));
   };
+  input.addEventListener('focus', () => { if (!searching) { searching = true; render(input.value.trim()); } });
+  // 검색창에서 빠져나오고 검색어가 없으면 다시 피드 (최근 검색을 누를 틈을 조금 둠)
+  input.addEventListener('blur', () => setTimeout(() => {
+    if (feed && !input.value.trim() && document.activeElement !== input && list.isConnected) { searching = false; lastSearch = ''; render(''); }
+  }, 250));
   input.addEventListener('input', () => {
     clearTimeout(timer);
     const q = input.value.trim();
     lastSearch = q;
-    timer = setTimeout(async () => { render(q ? await searchUsers(q) : [], q); }, 250);
+    timer = setTimeout(() => render(q), 250);
   });
-  if (lastSearch) {
-    input.value = lastSearch;
-    searchUsers(lastSearch).then((u) => render(u, lastSearch)).catch(() => render([], lastSearch));
-  } else {
-    render([], '');
-  }
-  const back = miniBack; if (!offTarget) miniBack = false;
-  if (!back && !justRefreshed && Date.now() - lastTabSwipeAt > 800) setTimeout(() => input.focus(), 50); // 밀어서 넘어왔으면 키보드 안 띄움
-  return () => clearTimeout(timer);
+  // 엔터(검색): 최근 검색어에 저장하고 키보드 내림
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { const q = input.value.trim(); if (q) { addRecentKw(q); input.blur(); } } });
+  if (lastSearch) input.value = lastSearch;
+  render(lastSearch);
+  // 피드가 있으면 키보드를 저절로 띄우지 않아요
+  if (!feed && !justRefreshed && Date.now() - lastTabSwipeAt > 800) setTimeout(() => input.focus(), 50);
+  return () => { clearTimeout(timer); feed?.stop(); };
 }
 
 // =====================================================================
-//  미니앱 (검색 탭): 날씨 · 계산기(단위·환율 변환) · 더치페이 · 월급 계산기 · 문제 풀이(아래 따로)
-//  - 검색창 아래 바둑판에서 열고, < 버튼이나 오른쪽으로 밀면 검색 탭으로 돌아가요.
+//  동영상 (디엠·엽서 공용): 600KB씩 조각내서 Firestore 에 저장, 볼 때 다시 이어 붙여요.
+//  - 한 번에 영상 하나만 크게 틀어요. 다음 영상이 줄줄이 이어지는 기능은 일부러 넣지 않았어요.
+// =====================================================================
+const VIDEO_MAX_BYTES = 30 * 1024 * 1024;   // 영상 최대 30MB (= 52조각)
+const b64buf = (buf) => { let s2 = ''; const a = new Uint8Array(buf); for (let i = 0; i < a.length; i += 0x8000) s2 += String.fromCharCode.apply(null, a.subarray(i, i + 0x8000)); return btoa(s2); };
+const fmtClip = (sec) => { sec = Math.max(0, Math.round(sec || 0)); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`; };
+// 첫 장면 미리보기(작은 JPEG)·길이·크기
+function videoMeta(file) {
+  return new Promise((ok) => {
+    const url = URL.createObjectURL(file);
+    const v = document.createElement('video');
+    v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
+    let done = false;
+    const finish = (r) => { if (done) return; done = true; URL.revokeObjectURL(url); ok(r); };
+    const timer = setTimeout(() => finish({ thumb: '', dur: Number.isFinite(v.duration) ? v.duration : 0, w: v.videoWidth || 0, h: v.videoHeight || 0 }), 8000);
+    v.addEventListener('loadedmetadata', () => { try { v.currentTime = Math.min(0.5, (v.duration || 1) / 3); } catch { /* 무시 */ } });
+    v.addEventListener('seeked', () => {
+      try {
+        const r = Math.min(1, 480 / Math.max(v.videoWidth, v.videoHeight));
+        const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(v.videoWidth * r)); c.height = Math.max(1, Math.round(v.videoHeight * r));
+        c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+        let q = 0.72, thumb = c.toDataURL('image/jpeg', q);
+        while (thumb.length > 100000 && q > 0.3) { q -= 0.15; thumb = c.toDataURL('image/jpeg', q); }
+        clearTimeout(timer);
+        finish({ thumb: thumb.length <= 110000 ? thumb : '', dur: v.duration || 0, w: v.videoWidth, h: v.videoHeight });
+      } catch { clearTimeout(timer); finish({ thumb: '', dur: v.duration || 0, w: v.videoWidth || 0, h: v.videoHeight || 0 }); }
+    }, { once: true });
+    v.addEventListener('error', () => { clearTimeout(timer); finish({ thumb: '', dur: 0, w: 0, h: 0 }); });
+  });
+}
+// colRef 아래 `${id}_${번호}` 문서로 조각 올리기
+async function uploadChunks(colRef, id, file, onPct) {
+  const n = Math.ceil(file.size / FILE_CHUNK);
+  for (let i = 0; i < n; i++) {
+    const buf = await file.slice(i * FILE_CHUNK, Math.min(file.size, (i + 1) * FILE_CHUNK)).arrayBuffer();
+    await setDoc(doc(colRef, `${id}_${i}`), { by: me.uid, d: b64buf(buf) });
+    onPct?.(Math.round(((i + 1) / n) * 100));
+  }
+  return n;
+}
+const videoBlobCache = new Map();
+async function loadChunks(colRef, id, n, type) {
+  if (videoBlobCache.has(id)) return videoBlobCache.get(id);
+  const parts = await Promise.all(Array.from({ length: Math.min(FILE_MAX_CHUNKS, n || 0) }, (_, i) => getDoc(doc(colRef, `${id}_${i}`))));
+  if (parts.some((p) => !p.exists())) throw new Error('missing');
+  const bytes = parts.map((p) => { const bin = atob(p.data().d || ''); const a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return a; });
+  const blob = new Blob(bytes, { type: type || 'video/mp4' });
+  videoBlobCache.set(id, blob);
+  return blob;
+}
+// 영상 한 개만 크게 보기 (닫기 · 저장). 넘겨서 다음 영상 보기 없음.
+function openVideoViewer(meta, getBlob) {
+  const box = h('div', { class: 'vv-stage' }, meta.thumb ? h('img', { class: 'vv-poster', src: meta.thumb, alt: '' }) : '', h('div', { class: 'vv-load' }, h('div', { class: 'spinner' }), h('span', {}, '영상을 불러오는 중…')));
+  let url = '', blob = null;
+  const close = () => { back.remove(); document.removeEventListener('keydown', onKey); if (url) setTimeout(() => URL.revokeObjectURL(url), 500); };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  const save = h('button', { class: 'vv-btn', type: 'button', disabled: true, onclick: async () => {
+    if (!blob) return;
+    const name = meta.name || `video.${(meta.type || 'video/mp4').split('/')[1] || 'mp4'}`;
+    const file = new File([blob], name, { type: blob.type });
+    if (window.matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file] }); return; } catch (e) { if (e?.name === 'AbortError') return; } }
+    const a = h('a', { href: url, download: name, style: 'display:none' }); document.body.append(a); a.click(); a.remove(); toast('영상을 저장했어요');
+  } }, '저장');
+  const back = h('div', { class: 'vv-back' },
+    h('div', { class: 'vv-top' }, h('button', { class: 'vv-btn', type: 'button', 'aria-label': '닫기', onclick: close }, '✕'), save),
+    box);
+  document.body.append(back);
+  document.addEventListener('keydown', onKey);
+  getBlob().then((b) => {
+    if (!back.isConnected) return;
+    blob = b; url = URL.createObjectURL(b); save.disabled = false;
+    const v = h('video', { class: 'vv-video', src: url, controls: true, playsinline: true, autoplay: true });
+    v.setAttribute('playsinline', ''); v.setAttribute('webkit-playsinline', '');
+    // 끝나도 다음 영상으로 넘어가지 않아요 (그냥 멈춤)
+    box.replaceChildren(v);
+    v.play().catch(() => {});
+  }).catch((e) => {
+    console.warn(e);
+    box.replaceChildren(h('div', { class: 'vv-load' }, e?.message === 'missing' ? '영상이 지워졌거나 아직 다 올라가지 않았어요.' : '영상을 불러오지 못했어요.'));
+  });
+}
+// ── 어느 기기에서나 재생되게: 보내기 전에 H.264 MP4로 바꾸기 ────────────
+//  아이폰 영상(HEVC/MOV)은 일부 안드로이드·PC에서 재생이 안 돼요. 그래서 보내는 쪽 폰에서
+//  영상을 한 번 재생하며 H.264 MP4(긴 변 1280px)로 다시 녹화해요 (영상 길이만큼 걸려요).
+//  용량도 줄어서 30MB를 넘는 영상도 3분까지는 보낼 수 있어요.
+const VIDEO_MAX_SEC = 180;
+const MP4_TYPES = ['video/mp4;codecs=avc1.42E01F,mp4a.40.2', 'video/mp4;codecs=avc1', 'video/mp4'];
+function mp4RecType() {
+  if (!window.MediaRecorder?.isTypeSupported) return '';
+  const list = window.__allowWebmTest ? [...MP4_TYPES, 'video/webm'] : MP4_TYPES; // (시험용: 브라우저에 H.264 녹화가 없을 때)
+  return list.find((t) => MediaRecorder.isTypeSupported(t)) || '';
+}
+// HEVC 인지: 파일 앞뒤 2MB 안에서 'hvc1'/'hev1' 표시를 찾아요 (MP4/MOV 의 영상 설명 칸)
+async function isHevc(file) {
+  const look = async (a, b) => { const t = new Uint8Array(await file.slice(a, b).arrayBuffer()); for (let i = 0; i < t.length - 3; i++) { if (t[i] === 0x68 && (t[i + 1] === 0x76 || t[i + 1] === 0x65) && (t[i + 2] === 0x63 || t[i + 2] === 0x76) && (t[i + 3] === 0x31)) { const s = String.fromCharCode(t[i], t[i + 1], t[i + 2], t[i + 3]); if (s === 'hvc1' || s === 'hev1') return true; } } return false; };
+  try { return (await look(0, 2 * 1048576)) || (file.size > 2 * 1048576 && (await look(file.size - 2 * 1048576, file.size))); } catch { return false; }
+}
+async function videoNeedsConvert(file) {
+  if (/quicktime/.test(file.type) || file.size > VIDEO_MAX_BYTES) return true;
+  return isHevc(file);
+}
+function transcodeToMp4(file, ac, onPct, signal) {
+  return new Promise((resolve, reject) => {
+    const type = mp4RecType();
+    if (!type) { reject(new Error('no-recorder')); return; }
+    const url = URL.createObjectURL(file);
+    const v = document.createElement('video');
+    v.playsInline = true; v.setAttribute('playsinline', ''); v.preload = 'auto'; v.src = url;
+    let rec = null, stopped = false, raf = 0;
+    const cleanup = () => { cancelAnimationFrame(raf); try { v.pause(); } catch { /* 무시 */ } URL.revokeObjectURL(url); };
+    signal?.addEventListener('abort', () => { stopped = true; try { rec?.stop(); } catch { /* 무시 */ } cleanup(); reject(new Error('abort')); });
+    v.addEventListener('error', () => { cleanup(); reject(new Error('decode')); });
+    v.addEventListener('loadedmetadata', async () => {
+      const dur = v.duration || 0;
+      if (!dur || dur > VIDEO_MAX_SEC + 1) { cleanup(); reject(new Error(dur ? 'too-long' : 'decode')); return; }
+      const r = Math.min(1, 1280 / Math.max(v.videoWidth, v.videoHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.max(2, Math.round(v.videoWidth * r / 2) * 2); c.height = Math.max(2, Math.round(v.videoHeight * r / 2) * 2);
+      const ctx = c.getContext('2d');
+      const tracks = [...c.captureStream(30).getVideoTracks()];
+      try { // 소리: 스피커로는 안 나가고 녹화로만 들어가요
+        const src = ac.createMediaElementSource(v), dest = ac.createMediaStreamDestination();
+        src.connect(dest); tracks.push(...dest.stream.getAudioTracks());
+      } catch (e) { console.warn('소리 없이 변환', e); v.muted = true; }
+      // 30MB 안에 들어가게 화질(비트레이트)을 맞춰요
+      const vbr = Math.max(600_000, Math.min(2_500_000, Math.floor((28 * 1048576 * 8) / dur) - 128_000));
+      rec = new MediaRecorder(new MediaStream(tracks), { mimeType: type, videoBitsPerSecond: vbr, audioBitsPerSecond: 128_000 });
+      const parts = [];
+      rec.ondataavailable = (e) => { if (e.data?.size) parts.push(e.data); };
+      rec.onstop = () => {
+        cleanup();
+        if (stopped) return;
+        const mime = type.split(';')[0];
+        const out = new File(parts, (file.name || 'video').replace(/\.[^.]+$/, '') + (mime === 'video/mp4' ? '.mp4' : '.webm'), { type: mime });
+        out.size ? resolve(out) : reject(new Error('empty'));
+      };
+      const draw = () => { ctx.drawImage(v, 0, 0, c.width, c.height); onPct?.(Math.min(99, Math.round((v.currentTime / dur) * 100))); if (!v.ended && !stopped) raf = requestAnimationFrame(draw); };
+      v.addEventListener('ended', () => { onPct?.(100); setTimeout(() => { try { rec.state !== 'inactive' && rec.stop(); } catch { /* 무시 */ } }, 150); }, { once: true });
+      try { await ac.resume?.(); await v.play(); } catch (e) { cleanup(); reject(new Error('play')); return; }
+      rec.start(1000);
+      draw();
+    }, { once: true });
+  });
+}
+// 고른 영상을 보낼 수 있는 모양으로: 필요하면 "변환할까요?" 묻고 변환 → 결과 File (취소하면 null)
+//  ac: 사용자가 버튼을 누른 순간 만든 AudioContext (아이폰에서 소리를 녹화하려면 필요)
+async function prepareVideo(file) {
+  const need = await videoNeedsConvert(file);
+  const canRec = !!mp4RecType();
+  if (!need) return file;
+  if (!canRec) {
+    if (file.size > VIDEO_MAX_BYTES) { toast('30MB보다 큰 영상은 보낼 수 없어요. 짧게 자르거나 화질을 낮춰 주세요'); return null; }
+    return file; // 이 브라우저는 변환을 못 해서 그대로 보내요
+  }
+  return new Promise((resolve) => {
+    const back = h('div', { class: 'sheet-back fixed vc-back' });
+    const sheet = h('div', { class: 'sheet vc-sheet' });
+    const finish = (r) => { back.remove(); resolve(r); };
+    const tooBig = file.size > VIDEO_MAX_BYTES;
+    const ask = () => sheet.replaceChildren(
+      h('div', { class: 'qa-sheet-t' }, '모든 기기에서 볼 수 있게 바꿀까요?'),
+      h('div', { class: 'vc-txt' }, tooBig
+        ? '30MB보다 큰 영상이라 보내기 전에 화질을 맞춰 바꿔야 해요. 영상 길이만큼 걸려요 (최대 3분 영상).'
+        : '아이폰 영상(HEVC)은 일부 안드로이드·PC에서 재생이 안 돼요. 어디서나 재생되는 형식(H.264)으로 바꿔서 보낼게요. 영상 길이만큼 걸려요.'),
+      h('button', { class: 'btn primary block', onclick: start }, '바꿔서 보내기'),
+      tooBig ? '' : h('button', { class: 'btn block vc-raw', onclick: () => finish(file) }, '그대로 보내기'),
+      h('button', { class: 'menu-item cancel', onclick: () => finish(null) }, '취소'));
+    function start() {
+      // 버튼을 누른 이 순간에 소리 장치를 켜요 (아이폰은 누를 때만 허락)
+      let ac = null; try { ac = new (window.AudioContext || window.webkitAudioContext)(); ac.resume?.(); } catch { /* 소리 없이 */ }
+      const bar = h('i', {}), pct = h('b', {}, '0%');
+      const abort = new AbortController();
+      sheet.replaceChildren(
+        h('div', { class: 'qa-sheet-t' }, '영상을 바꾸는 중…'),
+        h('div', { class: 'vc-txt' }, '화면을 켜 둔 채로 잠시만 기다려 주세요.'),
+        h('div', { class: 'vc-bar' }, bar), h('div', { class: 'vc-pct' }, pct),
+        h('button', { class: 'menu-item cancel', onclick: () => { abort.abort(); finish(null); } }, '취소'));
+      transcodeToMp4(file, ac || { createMediaElementSource() { throw new Error('no-ac'); } }, (p) => { bar.style.width = `${p}%`; pct.textContent = `${p}%`; }, abort.signal)
+        .then((out) => {
+          try { ac?.close?.(); } catch { /* 무시 */ }
+          if (out.size > VIDEO_MAX_BYTES) { toast('바꿔도 30MB가 넘어요. 더 짧게 잘라 주세요'); finish(null); return; }
+          finish(out);
+        })
+        .catch((e) => {
+          try { ac?.close?.(); } catch { /* 무시 */ }
+          if (e?.message === 'abort') return;
+          console.warn('변환 실패', e);
+          if (e?.message === 'too-long') { toast('3분보다 긴 영상은 보낼 수 없어요'); finish(null); return; }
+          if (!tooBig) { toast('바꾸지 못해서 원래 영상으로 보내요'); finish(file); } else { toast('영상을 바꾸지 못했어요'); finish(null); }
+        });
+    }
+    ask();
+    back.append(sheet);
+    document.body.append(back);
+  });
+}
+
+// 미리보기 카드 (첫 장면 + ▶ + 길이)
+function videoThumb(meta, onOpen, cls = '') {
+  const ar = meta.w && meta.h ? `aspect-ratio:${meta.w}/${meta.h}` : 'aspect-ratio:16/9';
+  return h('div', { class: `vthumb ${cls}`, style: ar, role: 'button', 'aria-label': '동영상 재생', onclick: (e) => { e.preventDefault(); e.stopPropagation(); onOpen(); } },
+    meta.thumb ? h('img', { src: meta.thumb, alt: '', loading: 'lazy' }) : h('div', { class: 'vthumb-blank' }),
+    h('span', { class: 'vthumb-play', html: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 001.5.9l10.4-6.5a1 1 0 000-1.8L9.5 4.6A1 1 0 008 5.5z"/></svg>' }),
+    meta.dur ? h('span', { class: 'vthumb-dur' }, fmtClip(meta.dur)) : '');
+}
+
+// =====================================================================
+//  엽서 (검색 탭 아래, 누구나 읽는 짧은 글 피드)
+//  화면 이름은 '엽서', 저장 위치(컬렉션) 이름은 threads 그대로예요.
+//  threads/{id} = { uid, text, tags[], image, video?, pub, likes[], replyCount, createdAt }
+//    video = { id, n, size, type, dur, w, h, thumb } — 영상 조각은 tmedia/{id}_{번호}
+//    id 는 '최신 글일수록 작은 값'이라 기본 정렬(문서 id 순)만으로 최신 글부터 나와요 (복합 색인 필요 없음).
+//    pub: 공개 계정이 쓴 글이면 true → 누구나 봄 / 비공개 계정의 글은 나와 수락된 팔로워만 봄.
+//  threads/{id}/replies/{rid} = { uid, text, createdAt }
+// =====================================================================
+const TH_MAX = 500;
+const TH_IC = {
+  reply: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M20 11.5a8 8 0 01-11.6 7.1L4 20l1.4-4.1A8 8 0 1120 11.5z"/></svg>',
+  share: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3L10 14"/><path d="M21 3l-7 18-4-7-7-4z"/></svg>',
+  more: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
+  pen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg>',
+};
+const thNewId = () => String(9999999999999 - Date.now()).padStart(13, '0') + Math.random().toString(36).slice(2, 6);
+const thUsers = new Map();
+async function thLoadUsers(uids) {
+  const need = [...new Set(uids)].filter((u) => !thUsers.has(u));
+  if (!need.length) return false;
+  (await getUsers(need)).forEach((u, i) => thUsers.set(need[i], u || { uid: need[i], username: '(알 수 없음)' }));
+  return true;
+}
+const thUser = (uid) => thUsers.get(uid) || { uid, username: '…' };
+const thVisible = (p) => !myBlocks.has(p.uid);
+async function thToggleLike(p, btn) {
+  const on = !(p.likes || []).includes(me.uid);
+  p.likes = on ? [...(p.likes || []), me.uid] : (p.likes || []).filter((x) => x !== me.uid);
+  thPaintLike(btn, p);
+  try { await updateDoc(doc(db, 'threads', p.id), { likes: on ? arrayUnion(me.uid) : arrayRemove(me.uid) }); }
+  catch (e) { console.warn(e); toast('좋아요를 누르지 못했어요'); }
+}
+function thPaintLike(btn, p) {
+  const on = (p.likes || []).includes(me.uid);
+  btn.classList.toggle('on', on);
+  btn.innerHTML = (on ? ICON.heartFill : ICON.heart) + (p.likes?.length ? `<span>${p.likes.length}</span>` : '');
+}
+function thShare(p) {
+  const url = `${location.origin}${location.pathname}#/t/${p.id}`;
+  if (navigator.share) navigator.share({ url, text: (p.text || '').slice(0, 80) }).catch(() => {});
+  else copyText(url);
+}
+async function thDelete(p) {
+  if (!confirm('이 엽서를 삭제할까요? 답장도 함께 지워져요.')) return false;
+  try {
+    const rs = await getDocs(collection(db, 'threads', p.id, 'replies'));
+    const media = p.video?.id ? Array.from({ length: Math.min(FILE_MAX_CHUNKS, p.video.n || 0) }, (_, i) => (b) => b.delete(doc(db, 'tmedia', `${p.video.id}_${i}`))) : [];
+    await runInBatches([...rs.docs.map((d) => (b) => b.delete(d.ref)), ...media, (b) => b.delete(doc(db, 'threads', p.id))]);
+    toast('삭제했어요');
+    return true;
+  } catch (e) { console.warn(e); toast('삭제하지 못했어요'); return false; }
+}
+function thMenu(p, onDeleted) {
+  const back = h('div', { class: 'sheet-back fixed' });
+  const close = () => back.remove();
+  back.addEventListener('click', (e) => { if (e.target === back) close(); });
+  const mine = p.uid === me.uid;
+  back.append(h('div', { class: 'sheet' },
+    h('button', { class: 'menu-item', onclick: () => { close(); thShare(p); } }, '링크 공유'),
+    mine ? h('button', { class: 'menu-item danger', onclick: async () => { close(); if (await thDelete(p)) onDeleted?.(); } }, '삭제')
+      : h('button', { class: 'menu-item danger', onclick: () => { close(); openReportSheet({ kind: 'thread', target: p.uid, targetName: thUser(p.uid).username, threadId: p.id, excerpt: p.text || '' }); } }, '신고'),
+    h('button', { class: 'menu-item cancel', onclick: close }, '취소')));
+  document.body.append(back);
+}
+// 글 한 개 (피드·상세 공용)
+function thCard(p, { detail = false, onDeleted } = {}) {
+  const u = thUser(p.uid);
+  const like = h('button', { type: 'button', class: 'th-act like', 'aria-label': '좋아요' });
+  thPaintLike(like, p);
+  like.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); thToggleLike(p, like); });
+  const card = h(detail ? 'div' : 'a', { class: 'th-post' + (detail ? ' detail' : ''), ...(detail ? {} : { href: `#/t/${p.id}` }) },
+    h('a', { class: 'th-av', href: `#/u/${p.uid}`, onclick: (e) => e.stopPropagation() }, avatar(u, detail ? 44 : 38)),
+    h('div', { class: 'th-main' },
+      h('div', { class: 'th-head' },
+        h('a', { class: 'th-name', href: `#/u/${p.uid}`, onclick: (e) => e.stopPropagation() }, u.username),
+        p.pub === false ? h('span', { class: 'th-lock', title: '팔로워에게만 보여요' }, '🔒') : '',
+        h('span', { class: 'th-time' }, relAgo(p.createdAt)),
+        h('button', { type: 'button', class: 'th-more', 'aria-label': '더 보기', html: TH_IC.more, onclick: (e) => { e.preventDefault(); e.stopPropagation(); thMenu(p, onDeleted); } })),
+      p.text ? thRichText(p.text) : '',
+      p.image ? h('img', { class: 'th-img', src: p.image, alt: '', loading: 'lazy', onclick: (e) => { if (detail) { e.preventDefault(); window.open(p.image, '_blank'); } } }) : '',
+      p.video ? videoThumb(p.video, () => openVideoViewer(p.video, () => loadChunks(collection(db, 'tmedia'), p.video.id, p.video.n, p.video.type)), 'th-vid') : '',
+      h('div', { class: 'th-acts' }, like,
+        h('span', { class: 'th-act', html: TH_IC.reply + (p.replyCount ? `<span>${p.replyCount}</span>` : '') }),
+        h('button', { type: 'button', class: 'th-act', 'aria-label': '공유', html: TH_IC.share, onclick: (e) => { e.preventDefault(); e.stopPropagation(); thShare(p); } }))));
+  return card;
+}
+
+// ── 검색 탭 아래 피드 ────────────────────────────────────────────────
+let thTab = 'all';
+function threadFeed() {
+  const box = h('div', { class: 'th-feed' });
+  const tabs = h('div', { class: 'th-tabs' });
+  const list = h('div', {});
+  const more = h('button', { class: 'th-moreload', type: 'button' }, '더 보기');
+  box.append(tabs, list);
+  let pubPosts = [], privPosts = [], n = 30, unsub = null, loaded = false, alive = true;
+  const draw = () => {
+    if (!alive) return;
+    tabs.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.k === thTab));
+    let rows;
+    if (thTab === 'all') rows = pubPosts;
+    else {
+      const fol = new Set([me.uid, ...[...myFollows].filter(([, s]) => s === 'accepted').map(([u]) => u)]);
+      rows = [...pubPosts.filter((p) => fol.has(p.uid)), ...privPosts];
+      rows = [...new Map(rows.map((p) => [p.id, p])).values()].sort((a, b) => (a.id < b.id ? -1 : 1));
+    }
+    rows = rows.filter(thVisible);
+    if (!loaded) { list.replaceChildren(h('div', { class: 'mini-loading' }, h('div', { class: 'spinner' }))); return; }
+    if (!rows.length) {
+      list.replaceChildren(h('div', { class: 'empty' }, h('div', { class: 'big' }, thTab === 'all' ? '아직 엽서가 없어요' : '팔로우한 사람의 엽서가 없어요'),
+        '오른쪽 아래 연필을 눌러 첫 엽서를 써 보세요.'));
+      return;
+    }
+    list.replaceChildren(...rows.map((p) => thCard(p)));
+    if (thTab === 'all' && pubPosts.length >= n) list.append(more);
+  };
+  const listen = () => {
+    unsub?.();
+    unsub = onSnapshot(query(collection(db, 'threads'), where('pub', '==', true), limit(n)), async (s) => {
+      pubPosts = s.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) }));
+      loaded = true;
+      await thLoadUsers(pubPosts.map((p) => p.uid));
+      draw();
+    }, (e) => { console.warn('엽서', e); loaded = true; draw(); });
+  };
+  // 팔로잉 탭: 비공개 계정인 팔로잉의 글은 사람마다 따로 불러와요 (수락된 팔로워만 볼 수 있어서)
+  const loadPrivate = async () => {
+    const fol = [...myFollows].filter(([, s]) => s === 'accepted').map(([u]) => u);
+    if (!fol.length) return;
+    await thLoadUsers(fol);
+    const priv = fol.filter((u) => thUsers.get(u)?.isPrivate).slice(0, 30);
+    const res = await Promise.all(priv.map((u) => getDocs(query(collection(db, 'threads'), where('uid', '==', u), limit(10))).then((s) => s.docs.map((d) => ({ id: d.id, ...d.data() }))).catch(() => [])));
+    privPosts = res.flat();
+    draw();
+  };
+  more.addEventListener('click', () => { n += 30; listen(); });
+  for (const [k, l] of [['all', '추천'], ['following', '팔로잉']]) tabs.append(h('button', { type: 'button', 'data-k': k, onclick: () => { thTab = k; draw(); } }, l));
+  draw();
+  if (!offTarget) { listen(); loadPrivate(); }
+  box.stop = () => { alive = false; unsub?.(); };
+  return box;
+}
+
+// ── 엽서 쓰기 ───────────────────────────────────────────────────────────
+function viewThreadWrite() {
+  setTabs(null);
+  let image = '', vid = null, busy = false; // vid = { file, meta } (사진과 영상 중 하나만)
+  const ta = h('textarea', { class: 'th-ta', rows: '3', maxlength: String(TH_MAX), placeholder: '누구에게나 보내는 엽서를 써 보세요\n#태그 를 달면 같은 태그끼리 모아 볼 수 있어요' });
+  if (thDraft) { ta.value = thDraft; thDraft = ''; }
+  const tagBox = h('div', { class: 'th-w-tags' });
+  const cnt = h('span', { class: 'th-cnt' });
+  const pic = h('div', {});
+  const post = h('button', { class: 'btn primary th-post-btn', type: 'button', disabled: true }, '올리기');
+  const upd = () => {
+    const n = ta.value.length;
+    cnt.textContent = n > TH_MAX - 100 ? `${TH_MAX - n}` : '';
+    post.disabled = busy || !(ta.value.trim() || image || vid);
+    ta.style.height = 'auto'; ta.style.height = `${ta.scrollHeight}px`;
+    const tg = thTagsOf(ta.value);
+    tagBox.replaceChildren(...tg.map((t) => h('span', { class: 'th-chip' }, `#${t}`)), tg.length >= 10 ? h('span', { class: 'th-w-max' }, '태그는 10개까지') : '');
+  };
+  const drawPic = () => pic.replaceChildren(image
+    ? h('div', { class: 'th-pic' }, h('img', { src: image, alt: '' }), h('button', { type: 'button', class: 'qa-pic-x', 'aria-label': '사진 빼기', onclick: () => { image = ''; drawPic(); upd(); } }, '✕'))
+    : vid ? h('div', { class: 'th-pic th-vpic' }, videoThumb(vid.meta, () => openVideoViewer(vid.meta, async () => vid.file)),
+      h('button', { type: 'button', class: 'qa-pic-x', 'aria-label': '영상 빼기', onclick: () => { vid = null; drawPic(); upd(); } }, '✕'))
+      : '');
+  const addPic = h('button', { type: 'button', class: 'th-addpic', 'aria-label': '사진', html: ICON.photo, onclick: async () => {
+    const f = await pickImage(); if (!f) return;
+    try { image = (await compressImage(f, 1280, 600_000)).url; vid = null; drawPic(); upd(); } catch { toast('사진을 넣지 못했어요'); }
+  } });
+  const addVid = h('button', { type: 'button', class: 'th-addpic', 'aria-label': '동영상', html: ICON.video, onclick: () => {
+    const inp = h('input', { type: 'file', accept: 'video/*', style: 'display:none' });
+    inp.addEventListener('change', async () => {
+      let f = inp.files?.[0]; inp.remove(); if (!f) return;
+      if (!/^video\//.test(f.type || '')) { toast('동영상 파일만 올릴 수 있어요'); return; }
+      const g = await prepareVideo(f); // 아이폰(HEVC)·큰 영상은 어디서나 재생되는 MP4로 바꿔요
+      if (!g) return;
+      f = g;
+      const meta = await videoMeta(f);
+      vid = { file: f, meta: { ...meta, type: f.type, name: f.name } }; image = ''; drawPic(); upd();
+    });
+    document.body.append(inp); inp.click();
+  } });
+  const hashBtn = h('button', { type: 'button', class: 'th-addpic th-hashbtn', 'aria-label': '태그 달기', onclick: () => {
+    const v = ta.value, at = ta.selectionStart ?? v.length;
+    const pre = at > 0 && !/\s/.test(v[at - 1]) ? ' #' : '#';
+    ta.value = v.slice(0, at) + pre + v.slice(at); ta.focus(); ta.selectionStart = ta.selectionEnd = at + pre.length; upd();
+  } }, '#');
+  ta.addEventListener('input', upd);
+  post.addEventListener('click', async () => {
+    if (post.disabled) return;
+    busy = true; upd(); post.textContent = '올리는 중...';
+    try {
+      const id = thNewId();
+      let video = null;
+      if (vid) {
+        // 영상 조각부터 올리고(tmedia/{엽서id}_{번호}), 다 올라가면 엽서를 만들어요
+        const n = await uploadChunks(collection(db, 'tmedia'), id, vid.file, (pct) => { post.textContent = `영상 ${pct}%`; });
+        const m = vid.meta;
+        video = { id, n, size: vid.file.size, type: String(vid.file.type).slice(0, 120), dur: Math.round((m.dur || 0) * 10) / 10, w: m.w || 0, h: m.h || 0, ...(m.thumb ? { thumb: m.thumb } : {}) };
+        videoBlobCache.set(id, vid.file);
+      }
+      await setDoc(doc(db, 'threads', id), { uid: me.uid, text: ta.value.trim(), tags: thTagsOf(ta.value), image, ...(video ? { video } : {}), pub: !me.isPrivate, likes: [], replyCount: 0, createdAt: serverTimestamp() });
+      thPool = null;
+      toast('엽서를 올렸어요');
+      go('#/search', { replace: true });
+    } catch (e) {
+      console.warn(e); toast('엽서를 올리지 못했어요'); busy = false; post.textContent = '올리기'; upd();
+    }
+  });
+  const scr = h('div', { class: 'screen th-write' },
+    header({ back: '#/search', title: '새 엽서', right: post }),
+    h('div', { class: 'scroll th-write-body' },
+      h('div', { class: 'th-w-row' }, avatar(me, 40),
+        h('div', { class: 'th-w-main' }, h('div', { class: 'th-name' }, me.username), ta, pic,
+          tagBox, h('div', { class: 'th-w-tools' }, addPic, addVid, hashBtn, cnt))),
+      h('div', { class: 'th-w-note' }, me.isPrivate ? '🔒 비공개 계정이라 팔로워에게만 보여요.' : '🌏 누구나 볼 수 있어요.')));
+  mount(scr);
+  enableSwipeBack(scr, () => go('#/search', { replace: true }));
+  setTimeout(() => ta.focus(), 80);
+  upd();
+}
+
+// ── 엽서 보기 + 답장 ───────────────────────────────────────────────────
+function viewThread(id) {
+  setTabs(null);
+  const body = h('div', { class: 'scroll th-detail-body' });
+  const ta = h('textarea', { rows: '1', maxlength: String(TH_MAX), placeholder: '답장 남기기...' });
+  const send = h('button', { class: 'send-btn', type: 'button', disabled: true }, '보내기');
+  const composer = h('div', { class: 'composer' }, h('div', { class: 'composer-inner' }, ta, send));
+  const scr = h('div', { class: 'screen th-detail' }, header({ back: '#/search', title: '엽서' }), body, composer);
+  mount(scr);
+  enableSwipeBack(scr, () => go('#/search', { replace: true }));
+  let p = null, replies = [], busy = false;
+  const upd = () => { send.disabled = busy || !ta.value.trim() || !p; ta.style.height = 'auto'; ta.style.height = `${Math.min(ta.scrollHeight, 120)}px`; };
+  ta.addEventListener('input', upd);
+  send.addEventListener('pointerdown', (e) => e.preventDefault());
+  send.addEventListener('click', async () => {
+    if (send.disabled) return;
+    busy = true; upd();
+    try {
+      const b = writeBatch(db);
+      b.set(doc(collection(db, 'threads', id, 'replies')), { uid: me.uid, text: ta.value.trim(), createdAt: serverTimestamp() });
+      b.update(doc(db, 'threads', id), { replyCount: increment(1) });
+      await b.commit();
+      ta.value = '';
+    } catch (e) { console.warn(e); toast('답장을 남기지 못했어요'); }
+    busy = false; upd();
+  });
+  const draw = () => {
+    if (!p) return;
+    body.replaceChildren(thCard(p, { detail: true, onDeleted: () => go('#/search', { replace: true }) }),
+      h('div', { class: 'th-replies-h' }, `답장 ${replies.length}`),
+      ...replies.filter((r) => !myBlocks.has(r.uid)).map((r) => {
+        const u = thUser(r.uid), canDel = r.uid === me.uid || p.uid === me.uid;
+        return h('div', { class: 'th-reply' }, h('a', { href: `#/u/${r.uid}` }, avatar(u, 32)),
+          h('div', { class: 'th-main' },
+            h('div', { class: 'th-head' }, h('a', { class: 'th-name', href: `#/u/${r.uid}` }, u.username), h('span', { class: 'th-time' }, relAgo(r.createdAt)),
+              canDel ? h('button', { type: 'button', class: 'th-del', onclick: async () => {
+                if (!confirm('이 답장을 삭제할까요?')) return;
+                try { const b = writeBatch(db); b.delete(doc(db, 'threads', id, 'replies', r.id)); b.update(doc(db, 'threads', id), { replyCount: increment(-1) }); await b.commit(); }
+                catch { toast('삭제하지 못했어요'); }
+              } }, '삭제') : ''),
+            thRichText(r.text)));
+      }));
+  };
+  body.append(h('div', { class: 'mini-loading' }, h('div', { class: 'spinner' })));
+  if (offTarget) return () => {};
+  const u1 = onSnapshot(doc(db, 'threads', id), async (s) => {
+    if (!s.exists()) { body.replaceChildren(h('div', { class: 'empty' }, '없어진 엽서예요.')); composer.remove(); return; }
+    p = { id: s.id, ...s.data({ serverTimestamps: 'estimate' }) };
+    await thLoadUsers([p.uid]); draw(); upd();
+  }, () => body.replaceChildren(h('div', { class: 'empty' }, '볼 수 없는 엽서예요.')));
+  const u2 = onSnapshot(query(collection(db, 'threads', id, 'replies'), orderBy('createdAt', 'asc'), limit(300)), async (s) => {
+    replies = s.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) }));
+    await thLoadUsers(replies.map((r) => r.uid)); draw();
+  }, () => {});
+  return () => { u1(); u2(); };
+}
+
+// ── 해시태그 · 엽서 검색 ─────────────────────────────────────────────
+//  글 속 #태그 를 찾아 tags[] 로 저장해요 (최대 10개, 소문자). 눌러서 태그 모음(#/tag/이름)으로.
+//  태그 모음·엽서 검색은 최근 공개 엽서(최대 300개) 안에서 찾아요 (색인 추가 없이).
+const TAG_RE = /#([\p{L}\p{N}_]{1,30})/gu;
+const thTagsOf = (text) => [...new Set([...String(text || '').matchAll(TAG_RE)].map((m) => m[1].toLowerCase()))].slice(0, 10);
+// 글을 그리되 #태그 는 눌리는 초록 글씨로 (엽서 카드가 <a>라서 안쪽은 <span> + 직접 이동)
+function thRichText(text, cls = 'th-text') {
+  const box = h('div', { class: cls });
+  let last = 0;
+  for (const m of String(text).matchAll(TAG_RE)) {
+    if (m.index > last) box.append(text.slice(last, m.index));
+    const tag = m[1].toLowerCase();
+    box.append(h('span', { class: 'th-tag', role: 'link', onclick: (e) => { e.preventDefault(); e.stopPropagation(); go(`#/tag/${encodeURIComponent(tag)}`); } }, m[0]));
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) box.append(text.slice(last));
+  return box;
+}
+let thPool = null, thPoolAt = 0;
+async function thRecentPool(force = false) {
+  if (!force && thPool && Date.now() - thPoolAt < 60000) return thPool;
+  const s = await getDocs(query(collection(db, 'threads'), where('pub', '==', true), limit(300)));
+  thPool = s.docs.map((d) => ({ id: d.id, ...d.data() })).filter(thVisible);
+  thPoolAt = Date.now();
+  await thLoadUsers(thPool.map((p) => p.uid));
+  return thPool;
+}
+// 인기 태그: 최근 7일 엽서에 많이 쓰인 순
+function thTrending(pool, n = 12) {
+  const cnt = new Map(), since = Date.now() - 7 * 86400e3;
+  pool.forEach((p) => { if (ms(p.createdAt) >= since) (p.tags || []).forEach((t) => cnt.set(t, (cnt.get(t) || 0) + 1 + (p.likes?.length || 0) * 0.2)); });
+  return [...cnt].sort((a, b) => b[1] - a[1]).slice(0, n).map(([t]) => t);
+}
+function thTagCount(pool, tag) { return pool.filter((p) => (p.tags || []).includes(tag)).length; }
+const thTagChip = (t, extra = '') => h('a', { class: 'th-chip', href: `#/tag/${encodeURIComponent(t)}` }, `#${t}`, extra ? h('span', {}, extra) : '');
+
+// 최근 검색어 (사람 말고 낱말·태그)
+const kwKey = () => `recentKw_${me?.uid}`;
+const getRecentKw = () => { try { return JSON.parse(lsGet(kwKey()) || '[]'); } catch { return []; } };
+function addRecentKw(q) { q = q.trim(); if (!q) return; lsSet(kwKey(), JSON.stringify([q, ...getRecentKw().filter((x) => x !== q)].slice(0, 12))); }
+function removeRecentKw(q) { lsSet(kwKey(), JSON.stringify(getRecentKw().filter((x) => x !== q))); }
+
+// ── 태그 모음 화면 ───────────────────────────────────────────────────
+let thDraft = ''; // 글쓰기 화면에 미리 넣어 둘 글 (태그 모음에서 '이 태그로 쓰기')
+function viewTag(tag) {
+  setTabs(null);
+  const body = h('div', { class: 'scroll th-tag-body' });
+  const fab = h('button', { class: 'th-fab', type: 'button', 'aria-label': `#${tag} 로 엽서 쓰기`, html: TH_IC.pen, onclick: () => { thDraft = `#${tag} `; go('#/write'); } });
+  const scr = h('div', { class: 'screen th-tagscreen' }, header({ back: '#/search', title: `#${tag}` }), body, fab);
+  mount(scr);
+  enableSwipeBack(scr, () => go('#/search', { replace: true }));
+  body.append(h('div', { class: 'mini-loading' }, h('div', { class: 'spinner' })));
+  if (offTarget) return;
+  let alive = true;
+  thRecentPool(true).then((pool) => {
+    if (!alive) return;
+    const rows = pool.filter((p) => (p.tags || []).includes(tag));
+    body.replaceChildren(
+      h('div', { class: 'th-tag-hero' }, h('div', { class: 'th-tag-big' }, `#${tag}`), h('div', { class: 'th-tag-sub' }, `엽서 ${rows.length}개`)),
+      ...(rows.length ? rows.map((p) => thCard(p)) : [h('div', { class: 'empty' }, h('div', { class: 'big' }, '아직 이 태그의 엽서가 없어요'), '연필을 눌러 첫 엽서를 써 보세요.')]));
+  }).catch(() => body.replaceChildren(h('div', { class: 'empty' }, '불러오지 못했어요.')));
+  return () => { alive = false; };
+}
+
+// ── 개편한 검색: 사람 · 엽서 · 태그 ─────────────────────────────────
+let srchTab = 'all';
+async function renderSearchHome(list, target, rerender) {
+  // 검색어가 없을 때: 최근 검색어 + 최근 검색한 사람 + 인기 태그
+  list.replaceChildren();
+  const kws = getRecentKw();
+  if (kws.length) list.append(h('div', { class: 'srch-sec' }, h('div', { class: 'srch-h' }, '최근 검색어'),
+    h('div', { class: 'srch-kws' }, kws.map((q) => h('span', { class: 'srch-kw' },
+      h('button', { type: 'button', onclick: () => rerender(q) }, q),
+      h('button', { type: 'button', class: 'x', 'aria-label': '지우기', onclick: () => { removeRecentKw(q); rerender(''); } }, '✕'))))));
+  const people = h('div', {});
+  const trend = h('div', { class: 'srch-sec' });
+  list.append(trend, people);
+  renderRecentSearches(people, target, () => rerender(''));
+  if (inFocus()) return;
+  try {
+    const pool = await thRecentPool();
+    const tags = thTrending(pool);
+    if (tags.length) trend.append(h('div', { class: 'srch-h' }, '🔥 인기 태그'), h('div', { class: 'srch-chips' }, tags.map((t) => thTagChip(t))));
+  } catch { /* 피드 규칙 전이면 생략 */ }
+}
+async function renderSearchResults(list, q, target, onTab) {
+  const isTag = q.startsWith('#');
+  const word = (isTag ? q.slice(1) : q).toLowerCase().trim();
+  const tabs = h('div', { class: 'srch-tabs' });
+  const box = h('div', {});
+  list.replaceChildren(tabs, box);
+  if (isTag && srchTab === 'people') srchTab = 'all';
+  const T = inFocus() ? [['people', '사람']] : [['all', '전체'], ['people', '사람'], ['posts', '엽서'], ['tags', '태그']];
+  if (inFocus()) srchTab = 'people';
+  T.forEach(([k, l]) => tabs.append(h('button', { type: 'button', class: srchTab === k ? 'on' : '', onclick: () => { srchTab = k; onTab(); } }, l)));
+  box.append(h('div', { class: 'mini-loading' }, h('div', { class: 'spinner' })));
+  const [users, pool] = await Promise.all([
+    isTag || !word ? [] : searchUsers(q).catch(() => []),
+    inFocus() ? [] : thRecentPool().catch(() => []),
+  ]);
+  if (!list.isConnected) return;
+  const posts = word ? pool.filter((p) => (isTag ? (p.tags || []).includes(word) : (p.text || '').toLowerCase().includes(word) || (p.tags || []).some((t) => t.includes(word)))) : [];
+  const tagSet = new Map();
+  pool.forEach((p) => (p.tags || []).forEach((t) => { if (t.includes(word)) tagSet.set(t, (tagSet.get(t) || 0) + 1); }));
+  const tags = [...tagSet].sort((a, b) => (b[0] === word) - (a[0] === word) || b[1] - a[1]).slice(0, 20);
+  const userRow = (u) => h('a', { class: 'row', href: target(u), onclick: () => { addRecentSearch(u.uid); } }, avatar(u, 44),
+    h('div', { class: 'main' }, h('div', { class: 'l1' }, u.username), h('div', { class: 'l2' }, u.displayName || '')));
+  const tagRow = ([t, n]) => h('a', { class: 'row srch-tagrow', href: `#/tag/${encodeURIComponent(t)}`, onclick: () => addRecentKw(`#${t}`) },
+    h('div', { class: 'srch-hash' }, '#'), h('div', { class: 'main' }, h('div', { class: 'l1' }, `#${t}`), h('div', { class: 'l2' }, `엽서 ${n}개`)));
+  const section = (title, more, kids) => h('div', { class: 'srch-sec' }, h('div', { class: 'srch-h' }, title, more ? h('button', { type: 'button', class: 'srch-more', onclick: () => { srchTab = more; onTab(); } }, '모두 보기') : ''), ...kids);
+  const empty = (t) => h('div', { class: 'empty' }, t);
+  box.replaceChildren();
+  if (srchTab === 'people') box.append(...(users.length ? users.map(userRow) : [empty(isTag ? '태그(#)는 사람 검색에 쓰지 않아요.' : '검색 결과가 없어요.')]));
+  else if (srchTab === 'posts') box.append(...(posts.length ? posts.map((p) => thCard(p)) : [empty('이 낱말이 들어간 엽서가 없어요.')]));
+  else if (srchTab === 'tags') box.append(...(tags.length ? tags.map(tagRow) : [empty('이런 태그가 없어요.')]));
+  else {
+    if (users.length) box.append(section('사람', users.length > 3 ? 'people' : '', users.slice(0, 3).map(userRow)));
+    if (tags.length) box.append(section('태그', tags.length > 5 ? 'tags' : '', [h('div', { class: 'srch-chips' }, tags.slice(0, 8).map(([t, n]) => thTagChip(t, String(n))))]));
+    if (posts.length) box.append(section('엽서', '', posts.slice(0, 30).map((p) => thCard(p))));
+    if (!users.length && !tags.length && !posts.length) box.append(empty('검색 결과가 없어요.'));
+  }
+}
+
+// =====================================================================
+//  미니앱 (메시지함 → 미니앱): 날씨 · 계산기(단위·환율 변환) · 더치페이 · 월급 계산기 · 문제 풀이(아래 따로)
+//  - 메시지함 맨 위 '미니앱' 줄 → 미니앱 모음(#/apps)에서 열고, < 버튼이나 오른쪽으로 밀면 모음으로 돌아가요.
 //  - 날씨: Open-Meteo(무료, 키 없음) + 위치 이름은 BigDataCloud(무료, 키 없음)
 //  - 환율: open.er-api.com(무료, 키 없음), 6시간마다 새로 받아요.
 // =====================================================================
@@ -4848,9 +5680,26 @@ const MINI_APPS = [
   { id: 'salary', name: '월급 계산기', emoji: '💰', bg: 'linear-gradient(160deg,#fff7d6,#ffe58a)' },
   { id: 'solve', name: '문제 풀이', emoji: '✏️', bg: 'linear-gradient(160deg,#e3f8e8,#a9e8bb)' },
 ];
+// 메시지함 맨 위(나에게 메모 위): 미니앱 모음으로 들어가는 줄 (대화방 줄과 같은 크기)
+const APPS_SVG = '<svg viewBox="0 0 24 24" fill="#fff"><rect x="3.5" y="3.5" width="7.2" height="7.2" rx="2.2"/><rect x="13.3" y="3.5" width="7.2" height="7.2" rx="2.2"/><rect x="3.5" y="13.3" width="7.2" height="7.2" rx="2.2"/><rect x="13.3" y="13.3" width="7.2" height="7.2" rx="3.6"/></svg>';
+function appsRow() {
+  const row = h('a', { class: 'row conv-row apps-conv' + (isSplit() && /^#\/(apps$|app\/)/.test(location.hash) ? ' current' : ''), href: '#/apps' },
+    h('div', { class: 'apps-av', style: 'width:56px;height:56px', html: APPS_SVG }),
+    h('div', { class: 'main' }, h('div', { class: 'l1' }, '미니앱'), h('div', { class: 'l2' }, MINI_APPS.map((a) => a.name).join(' · '))));
+  row.addEventListener('click', (e) => { if (!e.defaultPrevented && !isSplit()) zoomFrom = { r: row.getBoundingClientRect(), at: Date.now(), href: '#/apps' }; });
+  return row;
+}
+// 미니앱 모음 화면: 아이콘이 쫙 펼쳐짐
+function viewApps() {
+  setTabs(null);
+  const scr = h('div', { class: 'screen apps-screen' }, header({ back: '#/', title: '미니앱' }),
+    h('div', { class: 'scroll apps-body' }, miniAppGrid(),
+      h('div', { class: 'mini-foot' }, '쓰고 싶은 미니앱이 있으면 알려 주세요!')));
+  mount(scr);
+  enableSwipeBack(scr, () => go('#/', { replace: true }));
+}
 function miniAppGrid() {
   return h('div', { class: 'mini-sec' },
-    h('div', { class: 'section-title', style: 'padding:0 0 10px' }, '미니앱'),
     h('div', { class: 'mini-grid' }, MINI_APPS.map((a) => h('a', { class: 'mini-tile', href: `#/app/${a.id}` },
       h('div', { class: 'mini-ic', style: `background:${a.bg}` }, a.emoji),
       h('div', { class: 'mini-name' }, a.name)))));
@@ -4860,13 +5709,12 @@ function viewMiniApp(id) {
   const app = MINI_APPS.find((a) => a.id === id);
   const body = h('div', { class: 'scroll mini-body' });
   const right = h('div', { class: 'hdr-btns' });
-  const scr = h('div', { class: `screen mini-screen mini-${id}` }, header({ back: '#/search', title: app.name, right }), body);
+  const scr = h('div', { class: `screen mini-screen mini-${id}` }, header({ back: '#/apps', title: app.name, right }), body);
   mount(scr);
-  enableSwipeBack(scr, () => go('#/search', { replace: true }));
+  enableSwipeBack(scr, () => go('#/apps', { replace: true }));
   const stop = id === 'weather' ? miniWeather(body, right) : id === 'calc' ? miniCalc(body) : id === 'salary' ? miniSalary(body) : miniDutch(body);
-  return () => { miniBack = location.hash === '#/search'; stop?.(); };
+  return stop;
 }
-let miniBack = false; // 미니앱에서 검색 탭으로 돌아올 땐 키보드를 띄우지 않음
 const fmtNum = (n, max = 10) => (Number.isFinite(n) ? Number(n.toPrecision(12)).toLocaleString('ko-KR', { maximumFractionDigits: max }) : '—');
 const fmtWon = (n) => `${Math.round(n).toLocaleString('ko-KR')}원`;
 function copyText(text) {
@@ -5080,7 +5928,7 @@ function unitConv(pane) {
   const cats = h('div', { class: 'mini-chips no-swipe-back' });
   const inp = h('input', { class: 'field mini-amt', inputmode: 'decimal', placeholder: '숫자 입력', value: '1' });
   const sel = h('select', { class: 'field mini-sel' });
-  const list = h('div', { class: 'mini-card conv-list' });
+  const list = h('div', { class: 'mini-card cv-list' });
   const toC = (v, u) => (u === '°C' ? v : u === '°F' ? (v - 32) * 5 / 9 : v - 273.15);
   const fromC = (c, u) => (u === '°C' ? c : u === '°F' ? c * 9 / 5 + 32 : c + 273.15);
   const calc = () => {
@@ -5091,7 +5939,7 @@ function unitConv(pane) {
       if (!Number.isFinite(v)) out = '—';
       else if (unitCat === '온도') out = fmtNum(fromC(toC(v, from), u), 2);
       else out = fmtNum(v * units.find(([x]) => x === from)[1] / f, 6);
-      return h('div', { class: 'conv-row' }, h('span', { class: 'conv-v' }, out), h('span', { class: 'conv-u' }, u));
+      return h('div', { class: 'cv-row' }, h('span', { class: 'cv-v' }, out), h('span', { class: 'cv-u' }, u));
     }));
   };
   const setCat = (c) => {
@@ -5115,7 +5963,7 @@ function fxConv(pane) {
   const inp = h('input', { class: 'field mini-amt', inputmode: 'decimal', placeholder: '금액 입력', value: '1' });
   const sel = h('select', { class: 'field mini-sel' }, FX.map(([c, f]) => h('option', { value: c }, `${f} ${c}`)));
   sel.value = fxFrom;
-  const list = h('div', { class: 'mini-card conv-list' });
+  const list = h('div', { class: 'mini-card cv-list' });
   const foot = h('div', { class: 'mini-foot' });
   const calc = () => {
     fxFrom = sel.value;
@@ -5123,8 +5971,8 @@ function fxConv(pane) {
     const v = parseFloat(inp.value.replace(/,/g, ''));
     list.replaceChildren(...FX.filter(([c]) => c !== fxFrom && rates[c]).map(([c, f, n]) => {
       const out = Number.isFinite(v) ? v / rates[fxFrom] * rates[c] : NaN;
-      return h('div', { class: 'conv-row fx' }, h('span', { class: 'conv-flag' }, f),
-        h('span', { class: 'conv-n' }, n), h('span', { class: 'conv-v' }, fmtNum(out, c === 'KRW' || c === 'JPY' || c === 'VND' ? 0 : 2)), h('span', { class: 'conv-u' }, c));
+      return h('div', { class: 'cv-row fx' }, h('span', { class: 'cv-flag' }, f),
+        h('span', { class: 'cv-n' }, n), h('span', { class: 'cv-v' }, fmtNum(out, c === 'KRW' || c === 'JPY' || c === 'VND' ? 0 : 2)), h('span', { class: 'cv-u' }, c));
     }));
     foot.textContent = `${new Date(at).toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })} 기준 · 참고용 환율이에요 (실제 환전 금액과 다를 수 있어요)`;
   };
@@ -5216,7 +6064,21 @@ function salaryCalc(monthGross, free, fam) {
   const total = pension + health + care + employ + tax + local;
   return { pension, health, care, employ, tax, local, total, net: monthGross - total };
 }
+let salKind = 'office'; // 직장인 / 알바
 function miniSalary(body) {
+  const kind = h('div', { class: 'mini-seg' });
+  const pane = h('div', {});
+  const show = (k) => {
+    salKind = k;
+    kind.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.k === k));
+    pane.replaceChildren();
+    if (k === 'alba') miniAlba(pane); else salaryOffice(pane);
+  };
+  for (const [k, l] of [['office', '직장인 월급'], ['alba', '알바 월급']]) kind.append(h('button', { type: 'button', 'data-k': k, onclick: () => show(k) }, l));
+  body.append(kind, pane);
+  show(salKind);
+}
+function salaryOffice(body) {
   const seg = h('div', { class: 'mini-seg' });
   const amt = h('input', { class: 'field mini-amt', inputmode: 'numeric' });
   const free = h('input', { class: 'field', inputmode: 'numeric' });
@@ -5257,6 +6119,181 @@ function miniSalary(body) {
     h('div', { class: 'dutch-step' }, h('button', { type: 'button', class: 'dutch-pm', 'aria-label': '한 명 빼기', onclick: () => step(-1) }, '−'), famEl,
       h('button', { type: 'button', class: 'dutch-pm', 'aria-label': '한 명 더하기', onclick: () => step(1) }, '+'))), res);
   calc();
+}
+
+// ── 알바 월급 (청소년 아르바이트용): 달력에 일한 날을 찍으면 계산 ─────────
+//  - 시급·근무 시간(시작~끝, 쉬는 시간)을 넣고, 요일을 누르거나 달력 날짜를 눌러 일한 날을 정해요.
+//  - 이미 고른 날짜를 다시 누르면 그날만 시간을 바꾸거나 뺄 수 있어요.
+//  - 주휴수당: 월~일 한 주에 15시간 이상이면 (주 시간 ÷ 40) × 8시간 × 시급 (40시간 넘으면 40으로)
+//  - 야간(밤 10시~아침 6시) 50% 가산은 5인 이상 사업장만. 공제는 없음 / 3.3% / 4대보험(만 18세 미만은 국민연금 제외)
+//  - 고른 날짜는 이 기기에만 저장돼요.
+const MIN_WAGE = { 2026: 10320, 2027: 10700 };
+const minWageOf = (y) => MIN_WAGE[y] || MIN_WAGE[Math.max(...Object.keys(MIN_WAGE).map(Number).filter((k) => k <= y))] || 10320;
+const ALBA_KEY = 'mini.alba';
+function albaLoad() {
+  let d = null; try { d = JSON.parse(lsGet(ALBA_KEY) || 'null'); } catch { /* 없음 */ }
+  return Object.assign({ wage: 0, s: '18:00', e: '22:00', brk: 0, teen: true, five: false, tax: 'none', days: {} }, d || {});
+}
+const toMin = (t) => { const [a, b] = String(t || '0:0').split(':').map(Number); return (a || 0) * 60 + (b || 0); };
+function albaDay(s, e, brk) {
+  const S = toMin(s); let E = toMin(e); if (E <= S) E += 1440;
+  let night = 0;
+  for (const [a, b] of [[0, 360], [1320, 1800], [2760, 3240]]) night += Math.max(0, Math.min(E, b) - Math.max(S, a));
+  const work = Math.max(0, E - S - (brk || 0));
+  return { h: work / 60, night: Math.min(night, work) / 60 };
+}
+function miniAlba(body) {
+  const st = albaLoad();
+  const now = new Date();
+  let y = now.getFullYear(), m = now.getMonth(); // 보고 있는 달
+  const save = () => lsSet(ALBA_KEY, JSON.stringify(st));
+  const key = () => `${y}-${String(m + 1).padStart(2, '0')}`;
+  const month = () => (st.days[key()] ||= {});
+  const wage = () => st.wage || minWageOf(y);
+  // 입력
+  const wageIn = h('input', { class: 'field mini-amt', inputmode: 'numeric' });
+  const minChip = h('button', { type: 'button', class: 'alba-min' });
+  const sIn = h('input', { class: 'field alba-time', type: 'time', value: st.s });
+  const eIn = h('input', { class: 'field alba-time', type: 'time', value: st.e });
+  const bIn = h('select', { class: 'field mini-sel alba-brk' }, [0, 30, 60, 90, 120].map((v) => h('option', { value: v }, v ? `쉬는 시간 ${v}분` : '쉬는 시간 없음')));
+  bIn.value = String(st.brk);
+  const dayInfo = h('div', { class: 'alba-dayinfo' });
+  const wk = h('div', { class: 'alba-wk' });
+  const title = h('div', { class: 'alba-mt' });
+  const grid = h('div', { class: 'alba-grid' });
+  const opts = h('div', { class: 'alba-opts' });
+  const res = h('div', {});
+  const sync = () => {
+    wageIn.value = wage().toLocaleString('ko-KR');
+    minChip.textContent = `${y}년 최저시급 ${minWageOf(y).toLocaleString('ko-KR')}원`;
+    minChip.classList.toggle('on', !st.wage);
+  };
+  wageIn.addEventListener('input', () => { const v = parseInt(wageIn.value.replace(/[^0-9]/g, ''), 10) || 0; st.wage = v; wageIn.value = v ? v.toLocaleString('ko-KR') : ''; save(); draw(false); });
+  wageIn.addEventListener('blur', () => { if (!st.wage) sync(); });
+  minChip.addEventListener('click', () => { st.wage = 0; save(); sync(); draw(); });
+  const onTime = () => { st.s = sIn.value || st.s; st.e = eIn.value || st.e; st.brk = +bIn.value; save(); draw(); };
+  sIn.addEventListener('change', onTime); eIn.addEventListener('change', onTime); bIn.addEventListener('change', onTime);
+  // 요일 버튼: 그 달의 그 요일을 한 번에 넣고 빼기
+  const WD = ['일', '월', '화', '수', '목', '금', '토'];
+  const datesOf = (wd) => { const out = []; const n = new Date(y, m + 1, 0).getDate(); for (let d = 1; d <= n; d++) if (new Date(y, m, d).getDay() === wd) out.push(d); return out; };
+  WD.forEach((l, wd) => wk.append(h('button', { type: 'button', 'data-wd': wd, class: wd === 0 ? 'sun' : wd === 6 ? 'sat' : '', onclick: () => {
+    const ds = datesOf(wd), mo = month(), all = ds.every((d) => mo[d]);
+    ds.forEach((d) => { if (all) delete mo[d]; else if (!mo[d]) mo[d] = 1; });
+    save(); draw();
+  } }, l)));
+  const hoursOf = (v) => (v && typeof v === 'object' ? albaDay(v.s, v.e, v.brk) : albaDay(st.s, st.e, st.brk));
+  function daySheet(d) {
+    const mo = month(), v = typeof mo[d] === 'object' ? mo[d] : { s: st.s, e: st.e, brk: st.brk };
+    const back = h('div', { class: 'sheet-back fixed' });
+    const close = () => back.remove();
+    back.addEventListener('click', (e) => { if (e.target === back) close(); });
+    const s2 = h('input', { class: 'field alba-time', type: 'time', value: v.s });
+    const e2 = h('input', { class: 'field alba-time', type: 'time', value: v.e });
+    const b2 = h('select', { class: 'field mini-sel alba-brk' }, [0, 30, 60, 90, 120].map((x) => h('option', { value: x }, x ? `쉬는 시간 ${x}분` : '쉬는 시간 없음')));
+    b2.value = String(v.brk || 0);
+    const wd = WD[new Date(y, m, d).getDay()];
+    back.append(h('div', { class: 'sheet qa-sheet' },
+      h('div', { class: 'qa-sheet-t' }, `${m + 1}월 ${d}일 (${wd})`),
+      h('div', { class: 'qa-sheet-s' }, '이날만 근무 시간을 바꿀 수 있어요'),
+      h('div', { class: 'alba-trow' }, s2, h('span', {}, '~'), e2), b2,
+      h('div', { class: 'dutch-btns' },
+        h('button', { class: 'btn', onclick: () => { delete mo[d]; save(); close(); draw(); } }, '이날 빼기'),
+        h('button', { class: 'btn primary', onclick: () => {
+          const same = s2.value === st.s && e2.value === st.e && +b2.value === st.brk;
+          mo[d] = same ? 1 : { s: s2.value || st.s, e: e2.value || st.e, brk: +b2.value };
+          save(); close(); draw();
+        } }, '저장'))));
+    document.body.append(back);
+  }
+  const optBtn = (k, label, val, cur) => h('button', { type: 'button', class: cur === val ? 'on' : '', onclick: () => { st[k] = val; save(); draw(); } }, label);
+  function draw(resync = true) {
+    if (resync) sync();
+    const def = albaDay(st.s, st.e, st.brk);
+    dayInfo.textContent = `하루 ${+def.h.toFixed(2)}시간${def.night ? ` (야간 ${+def.night.toFixed(2)}시간)` : ''}`;
+    title.replaceChildren(
+      h('button', { type: 'button', class: 'alba-nav', 'aria-label': '이전 달', onclick: () => { if (--m < 0) { m = 11; y--; } draw(); } }, '‹'),
+      h('b', {}, `${y}년 ${m + 1}월`),
+      h('button', { type: 'button', class: 'alba-nav', 'aria-label': '다음 달', onclick: () => { if (++m > 11) { m = 0; y++; } draw(); } }, '›'));
+    const mo = month(), first = new Date(y, m, 1).getDay(), n = new Date(y, m + 1, 0).getDate();
+    const isToday = (d) => y === now.getFullYear() && m === now.getMonth() && d === now.getDate();
+    const cells = [...WD.map((l, i) => h('div', { class: 'alba-h' + (i === 0 ? ' sun' : i === 6 ? ' sat' : '') }, l))];
+    for (let i = 0; i < first; i++) cells.push(h('div', {}));
+    for (let d = 1; d <= n; d++) {
+      const v = mo[d], wd = (first + d - 1) % 7;
+      const hh = v ? hoursOf(v).h : 0;
+      cells.push(h('button', { type: 'button', class: 'alba-d' + (v ? ' on' : '') + (typeof v === 'object' ? ' custom' : '') + (isToday(d) ? ' today' : '') + (wd === 0 ? ' sun' : wd === 6 ? ' sat' : ''),
+        onclick: () => { if (mo[d]) daySheet(d); else { mo[d] = 1; save(); draw(); } } },
+      h('span', { class: 'n' }, String(d)), v ? h('span', { class: 'hh' }, `${+hh.toFixed(1)}h`) : ''));
+    }
+    grid.replaceChildren(...cells);
+    wk.querySelectorAll('button').forEach((b) => { const ds = datesOf(+b.dataset.wd); b.classList.toggle('on', ds.length > 0 && ds.every((d) => mo[d])); });
+    opts.replaceChildren(
+      h('div', { class: 'alba-orow' }, h('span', {}, '나이'), h('div', { class: 'mini-chips' }, optBtn('teen', '만 18세 미만', true, st.teen), optBtn('teen', '만 18세 이상', false, st.teen))),
+      h('div', { class: 'alba-orow' }, h('span', {}, '사업장'), h('div', { class: 'mini-chips' }, optBtn('five', '5인 미만', false, st.five), optBtn('five', '5인 이상', true, st.five))),
+      h('div', { class: 'alba-orow' }, h('span', {}, '공제'), h('div', { class: 'mini-chips' }, optBtn('tax', '없음', 'none', st.tax), optBtn('tax', '3.3%', '3.3', st.tax), optBtn('tax', '4대보험', 'ins', st.tax))));
+    // 계산
+    const W = wage(), days = Object.keys(mo).map(Number).filter((d) => d <= n).sort((a, b) => a - b);
+    if (!days.length) { res.replaceChildren(h('div', { class: 'mini-card dutch-hint' }, '요일을 누르거나 달력에서 일한 날을 골라 주세요.')); return; }
+    let hours = 0, night = 0, over7 = [];
+    const weeks = new Map(); // 월요일 기준 주
+    for (const d of days) {
+      const r = hoursOf(mo[d]); hours += r.h; night += r.night;
+      if (r.h > 7) over7.push(d);
+      const dt = new Date(y, m, d), mon = new Date(y, m, d - ((dt.getDay() + 6) % 7));
+      const k = mon.getTime(); weeks.set(k, (weeks.get(k) || 0) + r.h);
+    }
+    let holiday = 0, over35 = false;
+    for (const wh of weeks.values()) { if (wh >= 15) holiday += (Math.min(wh, 40) / 40) * 8 * W; if (wh > 35) over35 = true; }
+    const base = Math.round(hours * W), nightPay = st.five ? Math.round(night * W * 0.5) : 0;
+    holiday = Math.round(holiday);
+    const gross = base + holiday + nightPay;
+    const t10 = (x) => Math.floor(x / 10) * 10;
+    let ded = [];
+    if (st.tax === '3.3') ded = [['소득세 (3%)', t10(gross * 0.03)], ['지방소득세 (0.3%)', t10(gross * 0.003)]];
+    if (st.tax === 'ins') {
+      const health = t10(gross * SAL.health);
+      ded = [st.teen ? null : ['국민연금 (4.75%)', t10(gross * SAL.pension)], ['건강보험 (3.595%)', health], ['장기요양', t10(health * SAL.care)], ['고용보험 (0.9%)', t10(gross * SAL.employ)]].filter(Boolean);
+    }
+    const dsum = ded.reduce((a, [, v]) => a + v, 0);
+    const row = (l, v, cls) => h('div', { class: 'sal-row' + (cls ? ' ' + cls : '') }, h('span', {}, l), h('b', {}, `${v < 0 ? '-' : ''}${fmtWon(Math.abs(v))}`));
+    const warns = [];
+    if (W < minWageOf(y)) warns.push(`시급이 ${y}년 최저시급(${minWageOf(y).toLocaleString('ko-KR')}원)보다 낮아요. 최저임금은 나이와 상관없이 똑같이 적용돼요.`);
+    if (st.teen && over7.length) warns.push(`만 18세 미만은 하루 7시간까지만 일할 수 있어요 (본인이 합의하면 하루 1시간 더). 7시간 넘는 날: ${over7.map((d) => `${d}일`).join(', ')}`);
+    if (st.teen && over35) warns.push('만 18세 미만은 일주일에 35시간까지만 일할 수 있어요 (본인이 합의하면 주 5시간 더).');
+    if (st.teen && night > 0) warns.push('만 18세 미만이 밤 10시~아침 6시에 일하려면 본인 동의와 고용노동부 인가가 필요해요.');
+    res.replaceChildren(
+      h('div', { class: 'sal-hero' },
+        h('div', { class: 'sal-l' }, `${m + 1}월 예상 ${ded.length ? '실수령액' : '월급'}`),
+        h('div', { class: 'sal-v' }, fmtWon(gross - dsum)),
+        h('div', { class: 'sal-s' }, `${days.length}일 · ${+hours.toFixed(1)}시간 · 시급 ${W.toLocaleString('ko-KR')}원`)),
+      warns.length ? h('div', { class: 'alba-warn' }, warns.map((w) => h('div', {}, `⚠️ ${w}`))) : '',
+      h('div', { class: 'mini-card' }, h('div', { class: 'mini-card-t' }, '계산 내역'),
+        row(`기본급 (${+hours.toFixed(1)}시간 × ${W.toLocaleString('ko-KR')}원)`, base),
+        row('주휴수당 (주 15시간 이상인 주)', holiday),
+        st.five && night ? row(`야간 가산 (${+night.toFixed(1)}시간 × 50%)`, nightPay) : '',
+        row('세전 합계', gross, 'sum2'),
+        ...ded.map(([l, v]) => row(l, -v)),
+        ded.length ? row('받는 돈', gross - dsum, 'sum2') : ''),
+      st.teen ? h('div', { class: 'mini-card alba-tips' }, h('div', { class: 'mini-card-t' }, '청소년 알바 꼭 알아 두세요'),
+        h('div', {}, '📝 일 시작 전에 근로계약서를 꼭 써서 한 장 받아 두세요.'),
+        h('div', {}, '👪 부모님(친권자) 동의서와 가족관계증명서가 필요해요. 만 15세 미만은 취직인허증도 필요해요.'),
+        h('div', {}, '⏰ 하루 7시간, 일주일 35시간까지 일할 수 있어요.'),
+        h('div', {}, '💰 최저시급은 청소년도 똑같이 받아요. 주 15시간 이상 일하면 주휴수당도 받아요.'),
+        h('div', {}, '☎️ 임금을 못 받았거나 부당한 일을 겪으면 고용노동부 고객상담센터 1350에 상담할 수 있어요.')) : '',
+      h('div', { class: 'mini-foot' }, '주휴수당은 그 주를 빠짐없이 일했다고 보고 계산한 예상 금액이에요. 앞뒤 달에 걸친 주는 이번 달에 일한 날만으로 따져요. 휴일근로·연장근로 가산과 공휴일은 반영하지 않아요.'));
+  }
+  body.append(
+    h('div', { class: 'mini-card' },
+      h('div', { class: 'label', style: 'margin-top:0' }, '시급'),
+      h('div', { class: 'dutch-amt-row' }, wageIn, h('span', {}, '원')), minChip,
+      h('div', { class: 'label' }, '기본 근무 시간'),
+      h('div', { class: 'alba-trow' }, sIn, h('span', {}, '~'), eIn), bIn, dayInfo),
+    h('div', { class: 'mini-card' }, h('div', { class: 'mini-card-t' }, '일한 날 고르기'),
+      h('div', { class: 'qa-info-s alba-hint' }, '요일을 누르면 그 요일이 한 번에 들어가요. 날짜를 눌러 넣고, 넣은 날짜를 다시 누르면 시간을 바꾸거나 뺄 수 있어요.'),
+      wk, title, grid),
+    h('div', { class: 'mini-card' }, opts),
+    res);
+  draw();
 }
 
 // =====================================================================
@@ -5374,7 +6411,7 @@ function viewQA(sub, id) {
 let qaFilter = 'all';
 function viewQAList() {
   const unsubs = [];
-  const { scr, body } = qaScreen('list', '문제 풀이', '#/search', qaWalletChip((u) => unsubs.push(u)));
+  const { scr, body } = qaScreen('list', '문제 풀이', '#/apps', qaWalletChip((u) => unsubs.push(u)));
   const chips = h('div', { class: 'qa-filters mini-chips no-swipe-back' });
   const list = h('div', { class: 'qa-list' });
   const fab = h('a', { class: 'qa-fab', href: '#/app/solve/new' }, h('span', { class: 'qa-fab-plus' }, '+'), '질문하기');
@@ -5409,7 +6446,7 @@ function viewQAList() {
   getDocs(query(collection(db, 'qa'), where('answerers', 'array-contains', me.uid), limit(100)))
     .then((s) => { mineAnswered = new Set(s.docs.map((d) => d.id)); draw(); }).catch(() => {});
   const tick = setInterval(draw, 30000);
-  return () => { unsubs.forEach((u) => u()); clearInterval(tick); miniBack = location.hash === '#/search'; };
+  return () => { unsubs.forEach((u) => u()); clearInterval(tick); };
 }
 function qaRow(q) {
   const st = qaState(q);
@@ -7200,6 +8237,11 @@ async function deleteAccount(password, onProgress = () => {}) {
   try { if (user.email) await deleteDoc(doc(db, 'emails', await emailHash(user.email))); } catch { /* 무시 */ }
   try { await deleteDoc(doc(db, 'focusLog', uid)); } catch { /* 무시 */ }
   try { const mm = await getDocs(collection(db, 'memos', uid, 'items')); await runInBatches(mm.docs.map((d) => (b) => b.delete(d.ref))); } catch { /* 무시 */ }
+  try {
+    const tt = await getDocs(query(collection(db, 'threads'), where('uid', '==', uid)));
+    const media = tt.docs.flatMap((d) => { const v = d.data().video; return v?.id ? Array.from({ length: Math.min(FILE_MAX_CHUNKS, v.n || 0) }, (_, i) => (b) => b.delete(doc(db, 'tmedia', `${v.id}_${i}`))) : []; });
+    await runInBatches([...media, ...tt.docs.map((d) => (b) => b.delete(d.ref))]);
+  } catch { /* 무시 */ }
 
   // 5) 프로필과 아이디 삭제
   onProgress('계정 삭제 중...');
@@ -10077,11 +11119,11 @@ async function unblockUser(uid) {
 //  신고: 계정·메시지·스토리를 신고하면 reports 컬렉션에 남아요 (운영자만 Firebase 콘솔에서 확인)
 // ---------------------------------------------------------------------
 const REPORT_REASONS = ['스팸 또는 광고', '괴롭힘 또는 따돌림', '혐오 발언', '성적인 내용', '폭력 또는 위협', '자해 또는 자살 관련', '사칭 (다른 사람인 척)', '불법 행위', '기타'];
-function openReportSheet({ kind, target, targetName = '', convId = '', msgId = '', storyId = '', excerpt = '', onClose = null }) {
+function openReportSheet({ kind, target, targetName = '', convId = '', msgId = '', storyId = '', threadId = '', excerpt = '', onClose = null }) {
   const back = h('div', { class: 'sheet-back fixed report-back' });
   const close = () => { back.remove(); onClose?.(); };
   back.addEventListener('click', (e) => { if (e.target === back) close(); });
-  const what = kind === 'message' ? '메시지' : kind === 'story' ? '스토리' : '계정';
+  const what = kind === 'message' ? '메시지' : kind === 'story' ? '스토리' : kind === 'thread' ? '엽서' : '계정';
   const sheet = h('div', { class: 'sheet report-sheet' });
   const step1 = () => sheet.replaceChildren(
     h('div', { class: 'report-title' }, `${what} 신고`),
@@ -10099,6 +11141,7 @@ function openReportSheet({ kind, target, targetName = '', convId = '', msgId = '
         if (convId) data.convId = convId;
         if (msgId) data.msgId = msgId;
         if (storyId) data.storyId = storyId;
+        if (threadId) data.threadId = threadId;
         if (excerpt) data.excerpt = String(excerpt).slice(0, 1000);
         await addDoc(collection(db, 'reports'), data);
         step3();

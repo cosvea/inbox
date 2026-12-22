@@ -433,16 +433,17 @@ service cloud.firestore {
     match /reports/{rid} {
       allow read, update, delete: if false;
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['reporter', 'target', 'kind', 'reason', 'detail', 'convId', 'msgId', 'storyId', 'excerpt', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['reporter', 'target', 'kind', 'reason', 'detail', 'convId', 'msgId', 'storyId', 'threadId', 'excerpt', 'createdAt'])
         && request.resource.data.reporter == request.auth.uid
         && request.resource.data.target is string && request.resource.data.target.size() > 0 && request.resource.data.target.size() <= 128
-        && request.resource.data.kind in ['user', 'message', 'story']
+        && request.resource.data.kind in ['user', 'message', 'story', 'thread']
         && request.resource.data.reason is string && request.resource.data.reason.size() > 0 && request.resource.data.reason.size() <= 40
         && (!('detail' in request.resource.data) || (request.resource.data.detail is string && request.resource.data.detail.size() <= 500))
         && (!('excerpt' in request.resource.data) || (request.resource.data.excerpt is string && request.resource.data.excerpt.size() <= 1000))
         && (!('convId' in request.resource.data) || (request.resource.data.convId is string && request.resource.data.convId.size() <= 200))
         && (!('msgId' in request.resource.data) || (request.resource.data.msgId is string && request.resource.data.msgId.size() <= 200))
         && (!('storyId' in request.resource.data) || (request.resource.data.storyId is string && request.resource.data.storyId.size() <= 200))
+        && (!('threadId' in request.resource.data) || (request.resource.data.threadId is string && request.resource.data.threadId.size() <= 200))
         && request.resource.data.createdAt == request.time;
     }
 
@@ -584,13 +585,21 @@ service cloud.firestore {
                 || (request.resource.data.reactions[request.auth.uid] is string
                     && request.resource.data.reactions[request.auth.uid].size() <= 16));
         }
+        // 파일: 최대 10MB(18조각) / 동영상(type video/*): 최대 30MB(52조각) + 첫 장면·길이·크기
         function validMsgFile(f) {
-          return f is map && f.keys().hasOnly(['id', 'name', 'size', 'type', 'n'])
+          return f is map && f.keys().hasOnly(['id', 'name', 'size', 'type', 'n', 'thumb', 'dur', 'w', 'h'])
             && f.id is string && f.id.size() > 0 && f.id.size() <= 40
             && f.name is string && f.name.size() > 0 && f.name.size() <= 200
-            && f.size is int && f.size > 0 && f.size <= 10485760
             && f.type is string && f.type.size() <= 120
-            && f.n is int && f.n >= 1 && f.n <= 18;
+            && f.size is int && f.size > 0
+            && f.n is int && f.n >= 1
+            && ((f.type.matches('video/.*') && f.size <= 31457280 && f.n <= 52)
+              || (!f.type.matches('video/.*') && f.size <= 10485760 && f.n <= 18
+                  && !('thumb' in f) && !('dur' in f) && !('w' in f) && !('h' in f)))
+            && (!('thumb' in f) || (f.thumb is string && f.thumb.size() <= 120000 && f.thumb.matches('^data:image/jpeg;base64,.*')))
+            && (!('dur' in f) || f.dur is number)
+            && (!('w' in f) || f.w is number)
+            && (!('h' in f) || f.h is number);
         }
         function validMsgPoll(p) {
           return p is map && p.keys().hasOnly(['q', 'o', 'multi'])
@@ -609,6 +618,23 @@ service cloud.firestore {
             && l.title is string && l.title.size() <= 40
             && l.out is list && l.out.size() >= 2 && l.out.size() <= 20
             && l.win is string && l.win.size() > 0 && l.win.size() <= 20;
+        }
+        // 약속 잡기: 제목 · 후보 날짜(최대 14일) · 시간대(시)
+        function validMsgMeet(mt) {
+          return mt is map && mt.keys().hasOnly(['t', 'days', 'from', 'to'])
+            && mt.t is string && mt.t.size() <= 40
+            && mt.days is list && mt.days.size() >= 1 && mt.days.size() <= 14
+            && mt.from is int && mt.to is int && mt.from >= 0 && mt.to <= 24 && mt.from < mt.to;
+        }
+        // 약속 잡기 시간 표시: 내 칸(avail.내uid)만, 칸 번호 목록
+        function validAvail() {
+          return 'meet' in resource.data
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['avail'])
+            && request.resource.data.avail is map
+            && request.resource.data.avail.diff(resource.data.get('avail', {})).affectedKeys().hasOnly([request.auth.uid])
+            && (!(request.auth.uid in request.resource.data.avail)
+                || (request.resource.data.avail[request.auth.uid] is list
+                    && request.resource.data.avail[request.auth.uid].size() <= 336));
         }
         // 설문 투표: 내 칸(votes.내uid)만, 고른 번호 목록 (선택지 수 이하)
         function validVote() {
@@ -639,7 +665,7 @@ service cloud.firestore {
           return resource.data.senderId == request.auth.uid
             && resource.data.get('system', false) != true
             && !('quick' in resource.data) && !('audio' in resource.data)
-            && !('file' in resource.data) && !('poll' in resource.data) && !('wheel' in resource.data) && !('lots' in resource.data)
+            && !('file' in resource.data) && !('poll' in resource.data) && !('meet' in resource.data) && !('wheel' in resource.data) && !('lots' in resource.data)
             && resource.data.get('image', '') == ''
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'editedAt'])
             && request.resource.data.text is string
@@ -654,10 +680,11 @@ service cloud.firestore {
           && (getAfter(/databases/$(database)/documents/conversations/$(cid)).data.isGroup == true
               || (!blockedBy(getAfter(/databases/$(database)/documents/conversations/$(cid)).data.members[0])
                   && !blockedBy(getAfter(/databases/$(database)/documents/conversations/$(cid)).data.members[1])))
-          && request.resource.data.keys().hasOnly(['senderId', 'text', 'image', 'w', 'h', 'system', 'createdAt', 'replyTo', 'quick', 'level', 'story', 'audio', 'dur', 'wave', 'file', 'poll', 'wheel', 'lots'])
+          && request.resource.data.keys().hasOnly(['senderId', 'text', 'image', 'w', 'h', 'system', 'createdAt', 'replyTo', 'quick', 'level', 'story', 'audio', 'dur', 'wave', 'file', 'poll', 'meet', 'wheel', 'lots'])
           // + 메뉴: 파일 · 설문 · 돌림판 · 제비뽑기 (투표·뽑기 결과는 처음엔 비어 있어야 함)
           && (!('file' in request.resource.data) || validMsgFile(request.resource.data.file))
           && (!('poll' in request.resource.data) || validMsgPoll(request.resource.data.poll))
+          && (!('meet' in request.resource.data) || validMsgMeet(request.resource.data.meet))
           && (!('wheel' in request.resource.data) || validMsgWheel(request.resource.data.wheel))
           && (!('lots' in request.resource.data) || validMsgLots(request.resource.data.lots))
           // 음성 메시지: 오디오만, 60초 정도까지
@@ -686,7 +713,7 @@ service cloud.firestore {
         // 나에게서만 삭제(hiddenFor에 나만 추가) 또는 공감(reactions에서 내 칸만 바꾸기)
         allow update: if signedIn()
           && request.auth.uid in get(/databases/$(database)/documents/conversations/$(cid)).data.members
-          && (validHideForMe() || validReaction() || validEdit() || validVote() || validDraw());
+          && (validHideForMe() || validReaction() || validEdit() || validVote() || validAvail() || validDraw());
         // 모두에게서 삭제(보내기 취소): 내가 보낸 일반 메시지만
         allow delete: if signedIn()
           && resource.data.senderId == request.auth.uid
@@ -966,6 +993,75 @@ service cloud.firestore {
       allow read: if signedIn() && (resource.data.to == request.auth.uid || isAdmin());
       allow create: if isAdmin();
       allow update, delete: if false;
+    }
+
+    // =================================================================
+    //  엽서 (검색 탭 피드, 저장 이름은 threads): threads/{id} · threads/{id}/replies/{rid} (답장)
+    //  pub == true(공개 계정이 쓴 글)는 로그인한 누구나, 아니면 나와 수락된 팔로워만 읽어요.
+    // =================================================================
+    function threadPath(id) { return /databases/$(database)/documents/threads/$(id); }
+    function canReadThread(d) { return d.pub == true || d.uid == request.auth.uid || acceptedFollower(request.auth.uid, d.uid); }
+    function validThreadVideo(v, tid) {
+      return v is map && v.keys().hasOnly(['id', 'n', 'size', 'type', 'dur', 'w', 'h', 'thumb'])
+        && v.id == tid
+        && v.n is int && v.n >= 1 && v.n <= 52
+        && v.size is int && v.size > 0 && v.size <= 31457280
+        && v.type is string && v.type.matches('video/.*') && v.type.size() <= 120
+        && (!('thumb' in v) || (v.thumb is string && v.thumb.size() <= 120000 && v.thumb.matches('^data:image/jpeg;base64,.*')))
+        && (!('dur' in v) || v.dur is number) && (!('w' in v) || v.w is number) && (!('h' in v) || v.h is number);
+    }
+    // 엽서 동영상 조각: 올린 사람만 쓰고 지우기, 로그인한 사람은 읽기 (조각 이름은 엽서 안에만 적혀 있어요)
+    match /tmedia/{cid} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['by', 'd'])
+        && request.resource.data.by == request.auth.uid
+        && request.resource.data.d is string && request.resource.data.d.size() <= 830000;
+      allow update: if false;
+      allow delete: if signedIn() && resource.data.by == request.auth.uid;
+    }
+    match /threads/{tid} {
+      allow read: if signedIn() && canReadThread(resource.data);
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['uid', 'text', 'tags', 'image', 'video', 'pub', 'likes', 'replyCount', 'createdAt'])
+        && request.resource.data.keys().hasAll(['uid', 'text', 'image', 'pub', 'likes', 'replyCount', 'createdAt'])
+        // 해시태그: 최대 10개
+        && (!('tags' in request.resource.data) || (request.resource.data.tags is list && request.resource.data.tags.size() <= 10))
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.text is string && request.resource.data.text.size() <= 500
+        && request.resource.data.image is string && request.resource.data.image.size() <= 700000
+        && (request.resource.data.image == '' || request.resource.data.image.matches('^data:image/jpeg;base64,.*'))
+        && (request.resource.data.text.size() > 0 || request.resource.data.image.size() > 0 || 'video' in request.resource.data)
+        // 동영상(조각은 tmedia/{엽서id}_{번호}): 사진과 함께는 안 됨
+        && (!('video' in request.resource.data) || (request.resource.data.image == '' && validThreadVideo(request.resource.data.video, tid)))
+        && request.resource.data.pub == !isPrivate(request.auth.uid)
+        && request.resource.data.likes == [] && request.resource.data.replyCount == 0
+        && request.resource.data.createdAt == request.time;
+      // 좋아요(나만 넣고 빼기) 또는 답글 수(답글을 같은 묶음에서 쓰거나 지울 때 1씩)
+      allow update: if signedIn() && canReadThread(resource.data) && (
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes'])
+          && ((request.resource.data.likes.hasAll(resource.data.likes)
+               && request.resource.data.likes.removeAll(resource.data.likes) == [request.auth.uid])
+            || (resource.data.likes.hasAll(request.resource.data.likes)
+               && resource.data.likes.removeAll(request.resource.data.likes) == [request.auth.uid])))
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['replyCount'])
+          && (request.resource.data.replyCount == resource.data.replyCount + 1
+              || (request.resource.data.replyCount == resource.data.replyCount - 1 && resource.data.replyCount > 0)))
+      );
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+      match /replies/{rid} {
+        allow read: if signedIn() && canReadThread(get(threadPath(tid)).data);
+        allow create: if signedIn() && canReadThread(get(threadPath(tid)).data)
+          && request.resource.data.keys().hasOnly(['uid', 'text', 'createdAt'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 500
+          && request.resource.data.createdAt == request.time
+          && getAfter(threadPath(tid)).data.replyCount == get(threadPath(tid)).data.replyCount + 1;
+        allow update: if false;
+        // 쓴 사람 또는 글 주인. 글을 지울 때(글 주인)는 답글부터 지워요
+        allow delete: if signedIn() && (resource.data.uid == request.auth.uid || get(threadPath(tid)).data.uid == request.auth.uid);
+      }
     }
   }
 }
