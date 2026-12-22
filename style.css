@@ -2904,3 +2904,27 @@ html:lang(hi) body { line-height: 1.45; }
 .mt-cand .mt-wx { display: inline; margin: 0; }
 .mt-wxbtn { display: block; margin: 0 auto 10px; padding: 8px 14px; border-radius: 999px; background: var(--bg2); font-weight: 600; font-size: 13px; color: var(--fg); }
 .se-chip-wx { min-width: 84px; }
+
+/* 보내기 모션 (17.9): 입력창이 말풍선으로 변해 날아가 앉음 */
+.msg.msg-in-me > *, .msg.msg-in > *, .msg.msg-in-me .bubble, .msg.msg-in .bubble { animation-delay: var(--ad, 0ms) !important; }
+.msg.flying .col > .bubble { visibility: hidden; }
+.msg.flying .reply-quote { animation: fadeBlur .4s ease both; }
+.receipt { transition: opacity .3s ease; }
+.receipt.wait { opacity: 0; }
+.fly-msg { position: absolute !important; inset: 0; z-index: 7; display: block !important; margin: 0 !important; padding: 0 !important; max-width: none; pointer-events: none; overflow: hidden; contain: layout paint; }
+.fly-msg > .bubble { position: absolute !important; left: 0; top: 0; box-sizing: border-box; max-width: none !important; margin: 0 !important; display: flex; align-items: center; transform-origin: 100% 100%; transition: none !important; animation: none !important; will-change: transform, width; }
+.fly-msg .fly-text { flex-shrink: 0; display: block; }
+
+/* 노크·종이비행기 꾹 눌러 키우기: 3단계 (17.9) */
+.quick-btn.holding { z-index: 8; }
+.quick-btn .q-art { pointer-events: none; }
+.quick-btn.holding .q-art { will-change: transform; filter: drop-shadow(0 0 1.5px var(--bg)) drop-shadow(0 4px 8px rgba(0,0,0,.22)); }
+.quick-btn .q-launch { position: absolute; left: 50%; top: 50%; margin: -13px 0 0 -13px; }
+.q-fx { position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none; transition: opacity .3s ease; }
+.q-fx.out .q-pips { opacity: 0; transition: opacity .16s ease; }
+.q-pips { position: absolute; left: -24px; top: -9px; width: 48px; height: 18px; display: flex; align-items: center; justify-content: center; gap: 4px; border-radius: 9px; background: var(--bg); box-shadow: 0 2px 10px rgba(0,0,0,.18), 0 0 0 1px var(--line); animation: fadeBlur .2s ease .12s both; }
+.q-pips b { display: block; position: relative; border-radius: 50%; background: color-mix(in srgb, var(--fg) 16%, transparent); overflow: hidden; }
+.q-pips .p1 { width: 6px; height: 6px; } .q-pips .p2 { width: 8px; height: 8px; } .q-pips .p3 { width: 11px; height: 11px; }
+.q-pips b::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: var(--accent); transform: scale(var(--f, 0)); }
+.q-ring { position: absolute; left: -17px; top: -17px; width: 34px; height: 34px; border-radius: 50%; border: 2px solid var(--accent); }
+.q-wind { position: absolute; left: -7px; top: -1px; width: 14px; height: 2px; border-radius: 2px; background: var(--accent); }

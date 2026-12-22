@@ -450,7 +450,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '17.8';
+const APP_VERSION = '17.9';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -3310,31 +3310,110 @@ function viewChat(cid) {
     }
   }
   {
-    let downAt = 0, raf = 0, active = false;
-    const levelFor = (t) => (t < 450 ? 1 : t < 1200 ? 2 : 3);
-    const grow = () => {
-      const t = Date.now() - downAt;
-      const sc = 1 + Math.min(t, 1600) / 1600 * 1.2; // 최대 2.2배
-      quickBtn.style.transform = `scale(${sc.toFixed(3)})`;
-      const lv = levelFor(t);
-      if (lv !== Number(quickBtn.dataset.level || 1)) { quickBtn.dataset.level = lv; if (navigator.vibrate) navigator.vibrate(12); }
-      raf = requestAnimationFrame(grow);
+    // 꾹 누르면 3단계로 커져요. 크기 비율은 보낸 메시지의 1·2·3단계 크기와 같아요.
+    //  - 다음 단계 직전에 살짝 움츠렸다가 → 통 튀며 커짐 → 단계가 바뀐 게 확실히 느껴지게
+    //  - 노크: 단계만큼 두드림(1·2·3번)과 울림 / 종이비행기: 뒤로 당겨지며 바람이 거세짐
+    //  - 손가락에 가려도 보이게 위로 떠오르고, 위쪽 점 3개가 지금 단계를 알려 줌
+    const T2 = 450, T3 = 1200, SIZE = [0, 1, 1.5, 2.06], LIFT = [0, 6, 24, 44], SHIFT = [0, 0, -6, -15];
+    const levelFor = (t) => (t < T2 ? 1 : t < T3 ? 2 : 3);
+    const spring = (v) => ({ x: v, v: 0 });
+    const q = { s: spring(1), y: spring(0), dx: spring(0), r: spring(0) };
+    let downAt = 0, raf = 0, active = false, lastF = 0, lv = 1, fx = null, pips = [], hits = [], nextWind = 0;
+    const step = (o, to, k, c, dt) => { for (let i = 0; i < 4; i++) { o.v += (k * (to - o.x) - c * o.v) * dt / 4; o.x += o.v * dt / 4; } };
+    const artOf = () => quickBtn.querySelector('.q-art');
+    const spawn = (cls, frames, ms2, easing = 'cubic-bezier(.2,.7,.3,1)') => {
+      if (!fx || REDUCED()) return;
+      const el = h('i', { class: cls }); fx.prepend(el);
+      const an = el.animate(frames, { duration: ms2, easing, fill: 'both' });
+      an.onfinish = () => el.remove();
     };
-    const stop = () => { active = false; cancelAnimationFrame(raf); quickBtn.style.transform = ''; quickBtn.classList.remove('holding'); quickBtn.dataset.level = 1; };
+    const at = () => `translate(${q.dx.x.toFixed(1)}px,${q.y.x.toFixed(1)}px)`;
+    const ringFx = (power) => spawn('q-ring', [
+      { transform: `${at()} scale(${(0.75 * q.s.x).toFixed(2)})`, opacity: 0.55 },
+      { transform: `${at()} scale(${(q.s.x * (1.25 + power * 0.22)).toFixed(2)})`, opacity: 0 }], 380 + power * 70);
+    const windFx = (power) => {
+      const side = (Math.random() - 0.5) * 26 * q.s.x, back = 11 * q.s.x, far = back + 16 + power * 12;
+      // 비행기 코는 오른쪽 위 → 바람은 왼쪽 아래로 흘러감
+      const pos = (d) => `${at()} rotate(140deg) translate(${d.toFixed(1)}px,${side.toFixed(1)}px)`;
+      spawn('q-wind', [
+        { transform: `${pos(back)} scaleX(.2)`, opacity: 0 },
+        { transform: `${pos((back + far) / 2)} scaleX(1)`, opacity: 0.75, offset: 0.4 },
+        { transform: `${pos(far)} scaleX(.3)`, opacity: 0 }], 340 - power * 30, 'linear');
+    };
+    const enter = (n, now) => { // n단계에 들어선 순간
+      lv = n; quickBtn.dataset.level = n;
+      if (n > 1) pips[n - 1]?.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.9)' }, { transform: 'scale(1)' }], { duration: 380, easing: 'cubic-bezier(.3,1.4,.5,1)' });
+      if (quickShown === 'knock') hits = Array.from({ length: n }, (_, i) => now + i * 115);
+      else if (n > 1) { q.r.v -= 160 + n * 60; ringFx(n - 1); for (let i = 0; i < n * 2; i++) windFx(n); }
+      if (n > 1 && navigator.vibrate) navigator.vibrate(quickShown === 'knock' ? (n === 2 ? [14, 100, 14] : [22, 95, 22, 95, 30]) : (n === 2 ? 14 : 28));
+    };
+    const tick = (now) => {
+      const art = artOf();
+      const dt = Math.min(0.034, Math.max(0.001, (now - lastF) / 1000)); lastF = now;
+      const t = Date.now() - downAt;
+      let ts = 1, ty = 0, tx = 0, tr = 0, shake = 0;
+      if (active) {
+        const n = levelFor(t); if (n !== lv) enter(n, now);
+        const from = n === 1 ? 0 : n === 2 ? T2 : T3, to = n === 1 ? T2 : n === 2 ? T3 : T3 + 900;
+        const p = Math.min(1, (t - from) / (to - from));
+        const dip = n < 3 && to - t < 130 ? 0.86 : 1;            // 커지기 직전 움츠림
+        ts = SIZE[n] * (1 + 0.07 * p) * dip;
+        ty = -LIFT[n]; tx = SHIFT[n];
+        if (quickShown === 'plane') { tr = [0, 2, 6, 10][n] + p * 4; tx -= (n - 1) * 3 + p * 3; ty += (n - 1) * 2 + p * 3; } // 활시위처럼 뒤로 당김
+        shake = n === 3 ? 1.5 : n === 2 ? p * 0.8 : 0;
+        while (hits.length && now >= hits[0]) { hits.shift(); q.r.v += 420; q.s.v -= 2.2; ringFx(n); }
+        if (quickShown === 'plane' && n > 1 && now > nextWind) { nextWind = now + (n === 3 ? 55 : 110); windFx(n); }
+        pips.forEach((d, i) => d.style.setProperty('--f', i < n ? 1 : i === n ? p.toFixed(3) : 0));
+      }
+      if (REDUCED()) { q.s.x = ts; q.y.x = ty; q.dx.x = tx; q.r.x = 0; shake = 0; q.s.v = q.y.v = q.dx.v = q.r.v = 0; }
+      else { step(q.s, ts, 460, 15, dt); step(q.y, ty, 300, 24, dt); step(q.dx, tx, 300, 26, dt); step(q.r, tr, 620, 20, dt); }
+      const rot = q.r.x + Math.sin(now / 17) * shake;
+      if (art) art.style.transform = `translate3d(${(q.dx.x + Math.sin(now / 13) * shake * 0.35).toFixed(2)}px,${q.y.x.toFixed(2)}px,0) rotate(${rot.toFixed(2)}deg) scale(${Math.max(0.05, q.s.x).toFixed(4)})`;
+      const bar = fx?.querySelector('.q-pips');
+      if (bar) bar.style.transform = `translate(${q.dx.x.toFixed(1)}px,${(q.y.x - 15 * q.s.x - 13).toFixed(1)}px)`;
+      const still = !active && Math.abs(q.s.x - 1) < 0.004 && Math.abs(q.s.v) < 0.05 && Math.abs(q.y.x) < 0.2 && Math.abs(q.dx.x) < 0.2 && Math.abs(q.r.x) < 0.2 && Math.abs(q.r.v) < 3;
+      if (still || !quickBtn.isConnected) { if (art) art.style.transform = ''; quickBtn.classList.remove('holding'); raf = 0; return; }
+      raf = requestAnimationFrame(tick);
+    };
+    const stop = () => {
+      active = false; hits = []; lv = 1; quickBtn.dataset.level = 1;
+      const old = fx; fx = null;
+      if (old) { old.classList.add('out'); setTimeout(() => old.remove(), 420); }
+    };
     quickBtn.addEventListener('pointerdown', (e) => {
       if (e.button > 0) return;
       e.preventDefault();
       try { quickBtn.setPointerCapture(e.pointerId); } catch { /* 무시 */ }
-      active = true; downAt = Date.now(); quickBtn.dataset.level = 1; quickBtn.classList.add('holding');
-      raf = requestAnimationFrame(grow);
+      quickBtn.querySelectorAll('.q-fx').forEach((x) => x.remove());
+      pips = [1, 2, 3].map((n) => h('b', { class: `p${n}` }));
+      fx = h('span', { class: 'q-fx', 'aria-hidden': 'true' }, h('span', { class: 'q-pips' }, ...pips));
+      quickBtn.append(fx);
+      active = true; downAt = Date.now(); quickBtn.classList.add('holding');
+      q.s.v -= 3; // 누르는 순간 살짝 눌림
+      enter(1, performance.now());
+      if (!raf) { lastF = performance.now(); raf = requestAnimationFrame(tick); }
     });
     quickBtn.addEventListener('pointerup', () => {
       if (!active) return;
       const level = levelFor(Date.now() - downAt);
+      const kind = quickOf(conv), art = artOf();
+      if (!REDUCED() && art) {
+        if (kind === 'plane') { // 당겼던 비행기가 튕겨 나가고, 새 비행기가 그 자리에 채워짐
+          const go2 = art.cloneNode(true); go2.classList.add('q-launch'); quickBtn.append(go2);
+          const cur = `translate(${q.dx.x}px,${q.y.x}px)`, sc = `scale(${q.s.x})`;
+          go2.animate([
+            { transform: `${cur} rotate(${q.r.x}deg) ${sc}`, opacity: 1 },
+            { transform: `${cur} translate(${-4 * level}px,${3 * level}px) rotate(${q.r.x + 4}deg) ${sc}`, opacity: 1, offset: 0.22, easing: 'cubic-bezier(.5,0,.9,.6)' },
+            { transform: `${cur} translate(${70 + level * 20}px,${-60 - level * 22}px) rotate(-6deg) ${sc}`, opacity: 0 }], { duration: 340, easing: 'ease-out', fill: 'both' }).onfinish = () => go2.remove();
+          for (let i = 0; i < level * 2; i++) windFx(level);
+          Object.assign(q.s, { x: 0.05, v: 0 }); Object.assign(q.y, { x: 0, v: 0 }); Object.assign(q.dx, { x: 0, v: 0 }); Object.assign(q.r, { x: -14, v: 0 });
+        } else { ringFx(level + 1); q.r.v += 300 + level * 120; q.s.v -= 4 * level; } // 마지막으로 한 번 더 '쿵'
+      }
       stop();
-      sendQuick(quickOf(conv), level);
+      sendQuick(kind, level);
     });
     quickBtn.addEventListener('pointercancel', stop);
+    unsubs.push(() => cancelAnimationFrame(raf));
     quickBtn.addEventListener('contextmenu', (e) => e.preventDefault());
   }
   updateQuickBtn();
@@ -3997,6 +4076,8 @@ function viewChat(cid) {
     const text = ta.value.trim();
     if (!text) return;
     if (editing) { saveEdit(editing, text); return; }
+    flipPre = flipCapture();
+    if (!emojiOnlyCount(text)) { const c = composerInner.getBoundingClientRect(), x = ta.getBoundingClientRect().left - 8; flyFrom = { left: x, right: c.right, bottom: c.bottom, height: c.height, width: c.right - x }; }
     ta.value = ''; autoGrow();
     sendTyping(false);
     send({ text }).catch((e) => { console.error(e); toast(t("메시지를 보내지 못했어요")); ta.value = text; autoGrow(); });
@@ -4308,7 +4389,8 @@ function viewChat(cid) {
   }
 
   async function send({ text = '', image = null, w = 0, h: hh = 0, quick = null, level = 1, audio = null, dur = 0, wave = '', ext = null }) {
-    const tempId = 'tmp' + Math.random().toString(36).slice(2);
+    const msgRef = doc(collection(convRef, 'messages')); // 번호를 먼저 정해 두면 '보내는 중' 말풍선이 그대로 진짜 말풍선이 돼요
+    const tempId = msgRef.id;
     const replyTo = replyingTo;
     cancelReply();
     pending.push({ id: tempId, senderId: me.uid, text, image, w, h: hh, quick, level, audio, dur, wave, replyTo, createdAt: new Date(), pending: true, ...(ext ? ext.data : {}) });
@@ -4320,7 +4402,7 @@ function viewChat(cid) {
       let doneCreate = () => {};
       if (isCreate) creating = new Promise((r) => { doneCreate = r; });
       try {
-        await commitSend(isCreate, { text, image, w, h: hh, replyTo, quick, level, audio, dur, wave, ext });
+        await commitSend(isCreate, { msgRef, text, image, w, h: hh, replyTo, quick, level, audio, dur, wave, ext });
         if (isCreate) created = true;
       } finally {
         if (isCreate) { creating = null; doneCreate(); }
@@ -4331,7 +4413,7 @@ function viewChat(cid) {
     }
   }
 
-  async function commitSend(isCreate, { text, image, w, h: hh, replyTo, quick, level, audio, dur, wave, ext = null }) {
+  async function commitSend(isCreate, { msgRef, text, image, w, h: hh, replyTo, quick, level, audio, dur, wave, ext = null }) {
     {
       const now = serverTimestamp();
       const lastMessage = { text: image ? '' : (ext ? ext.preview : text).slice(0, 200), image: !!image, senderId: me.uid, at: now, system: false };
@@ -4358,7 +4440,7 @@ function viewChat(cid) {
       if (audio) Object.assign(msg, { audio, dur, wave });
       if (ext) Object.assign(msg, ext.data);
       if (replyTo) msg.replyTo = replyTo;
-      b.set(doc(collection(convRef, 'messages')), msg);
+      b.set(msgRef, msg);
       await b.commit();
       notifyServer({ type: 'message', convId: cid }); // 상대방 폰으로 알림
     }
@@ -4834,7 +4916,7 @@ function viewChat(cid) {
     if (!typers.length) {
       if (wasShown && !typingEl.classList.contains('ty-out')) { // 스르르 작아지며 사라지게
         typingEl.classList.add('ty-out');
-        setTimeout(() => { if (!typersNow().length) typingEl.remove(); typingEl.classList.remove('ty-out'); }, 260);
+        setTimeout(() => { if (!typersNow().length) flipDo(() => { typingEl.remove(); if (distFromBottom < 120) scrollToBottom(); }); typingEl.classList.remove('ty-out'); }, 260);
       }
       return;
     }
@@ -4848,8 +4930,7 @@ function viewChat(cid) {
     if (!wasShown || afterRender) {
       const near = distFromBottom < 120;
       typingEl.classList.toggle('ty-in', !wasShown); // 처음 나타날 때만 통 튀어 오름 (다시 그릴 땐 그대로)
-      msgBox.append(typingEl);
-      if (near) scrollToBottom();
+      flipDo(() => { msgBox.append(typingEl); if (near) scrollToBottom(); });
     }
   }
   const typingTimer = setInterval(() => updateTyping(), 2000); // 신호가 끊기면 사라지게
@@ -4957,21 +5038,137 @@ function viewChat(cid) {
     return pill;
   };
   // 새로 온 말풍선만 통 튀어 오르게 (처음 그릴 때와 다시 그릴 때는 그대로)
-  const animSeen = new Set(); let animReady = false, myAnimCredit = 0;
+  const animSeen = new Map(); let animReady = false; // 메시지 번호 → 모션을 시작한 때
+  const ANIM_MS = 820;
   const animClass = (m, mine) => {
-    if (animSeen.has(m.id)) return '';
-    animSeen.add(m.id);
+    const old = animSeen.get(m.id);
+    if (old !== undefined) return old && performance.now() - old < ANIM_MS && !flights.has(m.id) ? (mine ? ' msg-in-me' : ' msg-in') : '';
+    animSeen.set(m.id, 0);
     if (!animReady && !m.pending) return '';
     if (!m.pending && Date.now() - ms(m.createdAt) > 60000) return ''; // 예전 메시지를 늦게 받아 온 경우는 그대로
-    if (mine && !m.pending && myAnimCredit > 0) { myAnimCredit--; return ''; } // 보내는 중 → 보낸 메시지로 바뀔 때 두 번 튀지 않게
-    if (mine && m.pending) myAnimCredit++;
+    if (mine && m.pending && flyFrom && !REDUCED() && !document.hidden) { flights.set(m.id, { from: flyFrom, t0: 0, box: null, target: null }); flyFrom = null; return ''; }
+    animSeen.set(m.id, performance.now());
     return mine ? ' msg-in-me' : ' msg-in';
   };
+  // 모션 도중에 화면이 다시 그려지면, 처음부터가 아니라 하던 데서 이어서
+  const animResume = (row, id) => { const t0 = animSeen.get(id); if (t0 && /msg-in/.test(row.className)) row.style.setProperty('--ad', `${Math.round(t0 - performance.now())}ms`); };
+
+  // ----- 보내기 모션 (아이메시지처럼) -----
+  //  1) 입력창이 그대로 말풍선 색으로 물들며 오른쪽으로 줄어들고, 떠올라 제자리에 앉아요
+  //  2) 그동안 위쪽 대화는 툭 건너뛰지 않고 스프링으로 밀려 올라가요
+  //  화면이 도중에 다시 그려져도(전송 완료·읽음·입력 중) 위치와 속도를 이어받아요
+  const flights = new Map();  // 메시지 번호 → 날아가는 말풍선
+  const shifts = new Map();   // 줄 → { y, v, el }
+  let flyFrom = null, flipPre = null, flipDepth = 0, moRaf = 0, moLast = 0;
+  const flipKey = (el) => el.dataset.id || (el === typingEl ? 'typing' : '');
+  function flipCapture() {
+    const map = new Map();
+    if (REDUCED() || document.hidden || !msgBox.isConnected) return map;
+    const top = msgBox.getBoundingClientRect().top - 60;
+    for (let el = msgBox.lastElementChild; el; el = el.previousElementSibling) {
+      const b = el.getBoundingClientRect();
+      if (b.bottom < top) break;
+      const k = flipKey(el);
+      if (k) map.set(k, b.top);
+    }
+    return map;
+  }
+  function flipPlay(before) {
+    const old = new Map(shifts);
+    shifts.forEach((s) => { s.el.style.translate = ''; });
+    shifts.clear();
+    if (!before.size || !animReady) return;
+    const box = msgBox.getBoundingClientRect();
+    const rows = [];
+    for (let el = msgBox.lastElementChild; el; el = el.previousElementSibling) {
+      const b = el.getBoundingClientRect();
+      if (b.bottom < box.top - box.height * 0.5) break;
+      const k = flipKey(el);
+      let dy = null;
+      if (k) { dy = before.has(k) ? before.get(k) - b.top : 0; if (Math.abs(dy) > box.height) dy = 0; if (!before.has(k) && rows.length === 0) dy = 0; }
+      rows.push({ el, k, dy, known: k && before.has(k) });
+    }
+    // 화면 위쪽에 막 들어온 줄과 시간 표시는 이웃한 줄과 함께 움직이게
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if (r.el.classList.contains('receipt')) r.dy = rows[i + 1]?.dy ?? 0;
+      else if (!r.known && rows.slice(0, i).some((x) => x.known)) r.dy = rows[i - 1].dy;
+      r.dy = r.dy || 0;
+    }
+    rows.forEach((r, i) => {
+      if (Math.abs(r.dy) < 0.5) return;
+      const key = r.k || 'x' + i;
+      shifts.set(key, { el: r.el, y: r.dy, v: old.get(key)?.v || 0 });
+      r.el.style.translate = `0 ${r.dy}px`;
+    });
+    if (shifts.size) moStart();
+  }
+  // 화면을 바꾸는 일(fn) 앞뒤의 위치 차이를 부드럽게 이어 줌
+  function flipDo(fn) {
+    if (flipDepth) { fn(); return; }
+    const before = distFromBottom < 120 ? flipCapture() : new Map();
+    flipDepth++;
+    try { fn(); } finally { flipDepth--; }
+    flipPlay(before);
+  }
+  const moStart = () => { if (!moRaf) { moLast = performance.now(); moRaf = requestAnimationFrame(moTick); } };
+  const crit = (w, t) => (t <= 0 ? 0 : 1 - (1 + w * t) * Math.exp(-w * t));
+  function moTick(now) {
+    moRaf = 0;
+    const dt = Math.min(0.034, Math.max(0.001, (now - moLast) / 1000)); moLast = now;
+    // 밀려 올라가는 줄
+    const K = 340, C = 34;
+    shifts.forEach((s, key) => {
+      for (let i = 0; i < 4; i++) { s.v += (-K * s.y - C * s.v) * dt / 4; s.y += s.v * dt / 4; }
+      if (Math.abs(s.y) < 0.2 && Math.abs(s.v) < 6) { s.el.style.translate = ''; shifts.delete(key); }
+      else s.el.style.translate = `0 ${s.y.toFixed(2)}px`;
+    });
+    // 날아가는 말풍선: 먼저 위치를 모두 재고, 그다음 한 번에 옮김
+    const host = msgBox.closest('.chat-screen');
+    const hostR = flights.size && host ? host.getBoundingClientRect() : null;
+    const jobs = [];
+    flights.forEach((f, id) => {
+      if (!f.target?.isConnected) f.target = msgBox.querySelector(`.msg[data-id="${id}"] .col > .bubble`);
+      if (!f.target || !host) { f.box?.remove(); flights.delete(id); return; }
+      jobs.push([id, f, f.target.getBoundingClientRect()]);
+    });
+    jobs.forEach(([id, f, to]) => {
+      if (!f.box) {
+        const cs = getComputedStyle(f.target);
+        const inner = h('span', { class: 'fly-text' });
+        f.target.childNodes.forEach((n) => inner.append(n.cloneNode(true)));
+        inner.style.width = Math.ceil(to.width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth) + 0.5) + 'px';
+        f.bub = h('div', { class: 'bubble' }, inner);
+        f.box = h('div', { class: 'fly-msg msg me', 'aria-hidden': 'true' }, f.bub);
+        host.append(f.box);
+        f.t0 = now;
+      }
+      const t = (now - f.t0) / 1000;
+      if (t > 0.62) {
+        f.box.remove(); flights.delete(id);
+        f.target.closest('.msg')?.classList.remove('flying');
+        msgBox.querySelector('.receipt.wait')?.classList.remove('wait');
+        return;
+      }
+      const a = f.from, px = crit(23, t), py = crit(17, t - 0.035);
+      const right = a.right + (to.right - a.right) * px, left = a.left + (to.left - a.left) * px;
+      const bottom = a.bottom + (to.bottom - a.bottom) * py, hh = a.height + (to.height - a.height) * px;
+      const q = t / 0.16, dip = Math.pow(q * Math.exp(1 - q), 3); // 중간에 살짝 작아졌다가 커지며 앉음
+      const st = f.bub.style;
+      st.width = (right - left).toFixed(2) + 'px'; st.height = hh.toFixed(2) + 'px';
+      st.transform = `translate3d(${(left - hostR.left).toFixed(2)}px,${(bottom - hh - hostR.top).toFixed(2)}px,0) scale(${(1 - 0.17 * dip).toFixed(4)})`;
+      st.opacity = String(Math.min(1, 0.5 + t * 8));
+    });
+    if (shifts.size || flights.size) moRaf = requestAnimationFrame(moTick);
+  }
+  unsubs.push(() => { cancelAnimationFrame(moRaf); flights.forEach((f) => f.box?.remove()); flights.clear(); shifts.clear(); });
+
   function renderMessages(forceBottom = false) {
     const nearBottom = distFromBottom < 120;
     const prevTop = msgBox.scrollTop;
+    const flipBefore = flipPre || (nearBottom || forceBottom ? flipCapture() : new Map()); flipPre = null;
     const delAt = deletedAtForMe(conv); // 채팅을 나에게서 삭제했다면 그 뒤 메시지만
-    const all = [...msgs.filter((m) => !(m.hiddenFor || []).includes(me.uid) && (!delAt || ms(m.createdAt) > delAt)), ...pending]; // 나에게서 삭제한 건 숨김
+    const all = [...msgs.filter((m) => !(m.hiddenFor || []).includes(me.uid) && (!delAt || ms(m.createdAt) > delAt)), ...pending.filter((p) => !msgs.some((m) => m.id === p.id))]; // 나에게서 삭제한 건 숨김
     const frag = document.createDocumentFragment();
     const others = [...members.values()].filter((u) => u.uid !== me.uid);
     const isGroup = !!conv?.isGroup;
@@ -5061,6 +5258,8 @@ function viewChat(cid) {
         reactionPillAnim(m));
       const row = h('div', { class: 'msg' + (mine ? ' me' : '') + (stuckPlane ? ' plane-stuck' : '') + (firstOfRun || m.replyTo || m.story ? ' gap-top' : '') + (m.pending ? ' sending' : '') + animClass(m, mine) });
       row.dataset.id = m.id;
+      animResume(row, m.id);
+      if (flights.has(m.id)) row.classList.add('flying');
       if (!mine) {
         // 상대 프로필 사진을 누르면 그 사람 프로필로
         row.append(h('div', { class: 'av-slot' }, lastOfRun && sender
@@ -5085,6 +5284,7 @@ function viewChat(cid) {
           receiptInfo = { kind: 'sent', at: tv };
         }
         updateReceipt();
+        if (flights.has(m.id)) receiptEl.classList.add('wait'); // 말풍선이 앉은 다음에 나타나게
         frag.append(receiptEl);
       }
       prevSender = m.senderId;
@@ -5092,11 +5292,14 @@ function viewChat(cid) {
 
     msgBox.replaceChildren(frag);
     animReady = firstMsgsShown; // 메시지를 받아 오기 전(빈 화면)은 세지 않아요 → 들어갈 때 카드가 흐려지지 않음
-    updateTyping(true);
+    flyFrom = null;
+    flipDepth++; updateTyping(true); flipDepth--;
     reapplySwipe();
     // 다시 그려도 스크롤이 맨 위로 튀지 않게: 아래에 있었으면 맨 아래로, 아니면 보던 자리로
     if (forceBottom || nearBottom) scrollToBottom();
     else msgBox.scrollTop = prevTop;
+    flipPlay(flipBefore);
+    if (flights.size) moStart();
     // 올라가 있는 동안 상대가 보낸 새 메시지 수
     jumpNew = (forceBottom || nearBottom || !awaySince) ? 0
       : all.filter((m) => m.senderId !== me.uid && !m.pending && ms(m.createdAt) > awaySince).length;
@@ -7997,8 +8200,7 @@ function viewProfile(param, initialTab = 'wall') {
         h('div', { class: 'stats' }, stat(counts.followers, t("팔로워"), 'followers'), stat(counts.following, t("팔로잉"), 'following'))),
       h('div', { class: 'profile-info' },
         h('div', { class: 'name-row' },
-          h('div', { class: 'name' }, user.displayName || user.username),
-          !isMe && canSee ? h('button', { class: 'ask-btn', onclick: () => openAskSheet(user, () => tabs?.show('qna')) }, t("질문하기")) : null),
+          h('div', { class: 'name' }, user.displayName || user.username)),
         user.bio ? h('div', { class: 'bio' }, user.bio) : null),
       h('div', { class: 'profile-actions' }, actions),
       canSee ? highlightsRow(uid, isMe) : null,
