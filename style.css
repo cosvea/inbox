@@ -922,7 +922,7 @@ textarea.field { height: auto; padding: 12px 14px; resize: none; }
 .typing-bubble span:nth-child(2) { animation-delay: .15s; }
 .typing-bubble span:nth-child(3) { animation-delay: .3s; }
 @keyframes typingDot { 0%, 60%, 100% { transform: translateY(0); opacity: .35; } 30% { transform: translateY(-4px); opacity: .9; } }
-.typing-row { animation: fadeUp .2s ease; }
+.typing-row { animation: none; }
 .typing-text { color: var(--accent) !important; font-weight: 600; }
 
 /* 채팅방 테마 */
@@ -2855,3 +2855,47 @@ html:lang(hi) body { line-height: 1.45; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0ms !important; transition-duration: .01ms !important; }
 }
+
+/* 채팅 세부 모션 (17.6) */
+.typing-row.ty-in > * { animation: bubbleIn .55s var(--spring) both; transform-origin: 0 100%; }
+.typing-row.ty-out > * { animation: tyOut .26s ease forwards; transform-origin: 0 100%; }
+@keyframes tyOut { to { opacity: 0; transform: scale(.6) translateY(6px); filter: blur(4px); } }
+.typing-bubble span { animation-timing-function: cubic-bezier(.45,0,.55,1) !important; }
+.react-pill.pop { animation: pillPop .6s var(--bounce) both; }
+@keyframes pillPop { from { transform: scale(.3); opacity: 0; filter: blur(4px); } to { transform: none; opacity: 1; filter: none; } }
+.receipt.rc-in { animation: fadeBlur .5s ease both; }
+.msg > .col, .msg > .bubble { transition: opacity .35s ease; }
+.jump-bottom { transition: opacity .25s ease, transform .5s var(--bounce), bottom .25s var(--out) !important; }
+.react-bar { transition: transform .55s var(--bounce), opacity .2s ease, filter .3s ease !important; filter: blur(6px); }
+.ctx-overlay.show .react-bar { filter: none; }
+.react-btn { animation: reactIn .55s var(--bounce) both !important; transition: transform .35s var(--bounce) !important; }
+.react-btn:nth-child(2) { animation-delay: 25ms !important; } .react-btn:nth-child(3) { animation-delay: 50ms !important; }
+.react-btn:nth-child(4) { animation-delay: 75ms !important; } .react-btn:nth-child(5) { animation-delay: 100ms !important; }
+.react-btn:nth-child(6) { animation-delay: 125ms !important; } .react-btn:nth-child(n+7) { animation-delay: 150ms !important; }
+.msg .bubble.msg-actions { transition: transform .4s var(--bounce) !important; }
+.msg .bubble.msg-actions.pressing { transition: transform .2s var(--out) !important; }
+
+/* 날씨 카드 (디엠 공유) · 공유 시트 · 약속 잡기 날씨 (17.6) */
+.bubble.cweather { padding: 0; overflow: hidden; background: transparent !important; border: 0; }
+.wxc { width: 230px; border-radius: 18px; padding: 14px 16px; color: #fff; background: linear-gradient(160deg, #38bdf8, #2563eb); box-shadow: 0 6px 18px rgba(37,99,235,.25); text-align: left; }
+.wxc.rain { background: linear-gradient(160deg, #64748b, #334155); box-shadow: 0 6px 18px rgba(51,65,85,.3); }
+.wxc.cloud { background: linear-gradient(160deg, #94a3b8, #64748b); box-shadow: 0 6px 18px rgba(100,116,139,.28); }
+.wxc-top { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 600; opacity: .92; }
+.wxc-place { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 55%; }
+.wxc-mid { display: flex; align-items: center; gap: 12px; margin: 8px 0 6px; }
+.wxc-em { font-size: 44px; line-height: 1; filter: drop-shadow(0 4px 8px rgba(0,0,0,.18)); }
+.wxc-t { font-size: 24px; font-weight: 800; letter-spacing: -.3px; }
+.wxc-txt { font-size: 13px; opacity: .92; }
+.wxc-p { font-size: 12px; opacity: .85; }
+.wxs-sheet { max-height: 86%; overflow-y: auto; }
+.wxs-days { margin: 10px 0 12px; }
+.wxs-prev { display: flex; justify-content: center; margin-bottom: 6px; }
+.wxs-prev .wxc { animation: bloom .6s var(--spring) both; }
+.wxs-list { display: flex; flex-direction: column; }
+.wxs-row { display: flex !important; align-items: center; justify-content: flex-start !important; gap: 12px; text-align: left; min-height: 52px; }
+.wx-share-big { width: 100%; margin-top: 12px; }
+.mt-colwx { display: block; font-size: 10px; font-weight: 600; color: var(--fg2); margin-top: 2px; white-space: nowrap; }
+.mt-wx { display: block; font-size: 12px; font-weight: 600; margin-top: 2px; opacity: .85; font-style: normal; }
+.mt-cand .mt-wx { display: inline; margin: 0; }
+.mt-wxbtn { display: block; margin: 0 auto 10px; padding: 8px 14px; border-radius: 999px; background: var(--bg2); font-weight: 600; font-size: 13px; color: var(--fg); }
+.se-chip-wx { min-width: 84px; }

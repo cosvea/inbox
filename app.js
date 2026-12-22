@@ -450,7 +450,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '17.5';
+const APP_VERSION = '17.6';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -921,6 +921,11 @@ document.addEventListener('click', (e) => {
   const a = e.target.closest && e.target.closest('a[href^="#"]');
   if (!a || e.defaultPrevented || e.metaKey || e.ctrlKey) return;
   e.preventDefault();
+  // 지금 보고 있는 탭을 또 누르면: 새로고침하지 않고 맨 위로 부드럽게 (새로고침은 당겨서만)
+  if (a.classList.contains('tab') && tabOfHash(a.getAttribute('href')) && tabOfHash(a.getAttribute('href')) === tabOfHash(location.hash || '#/')) {
+    document.querySelectorAll('#view .scroll').forEach((sc) => { if (sc.scrollTop > 0) sc.scrollTo({ top: 0, behavior: 'smooth' }); });
+    return;
+  }
   go(a.getAttribute('href'));
 });
 
@@ -2239,53 +2244,90 @@ function openFocusSheet() {
 }
 
 let pushOld = null;
+let activePush = null; // 진행 중인 화면 넘김 { el, kf, opts, anim, ghost }
 // iOS처럼: 앞으로 가면 새 화면이 오른쪽에서 덮고 이전 화면은 살짝 왼쪽으로 · 뒤로 가면 반대로
+function endPush() { if (activePush) { const a = activePush; activePush = null; a.finish(); } }
 function pushTransition(view, po, el) {
-  const { el: old, dir, scrolls } = po;
+  endPush();
+  const { el: old, dir, scrolls, vr } = po;
   view.replaceChildren(el);
   if (dir === 'tab') { // 탭끼리는 흐림→선명 페이드만 (빠르게)
     el.animate([{ opacity: 0.35, filter: 'blur(2px)' }, { opacity: 1, filter: 'blur(0)' }], { duration: 220, easing: 'ease-out' });
     return;
   }
-  const ghost = h('div', { class: 'push-ghost' });
-  ghost.append(old);
-  view.append(ghost);
-  scrolls.forEach(([e, t]) => { e.scrollTop = t; });
   const D = 460, E = 'cubic-bezier(.32,.72,0,1)';
   const bgFix = getComputedStyle(el).backgroundColor === 'rgba(0, 0, 0, 0)';
   if (bgFix) el.style.background = 'var(--bg)';
-  let a;
+  let ghost, kf, gkf;
   if (dir === 1) {
-    ghost.style.zIndex = '-1';
+    // 이전 화면은 #view 안 맨 뒤에 깔고, 새 화면이 그림자와 함께 위로 덮어요
+    ghost = h('div', { class: 'push-ghost', style: 'z-index:-1' });
+    ghost.append(old); view.append(ghost);
     el.classList.add('push-shadow');
-    a = el.animate([{ transform: 'translate3d(100%,0,0)' }, { transform: 'translate3d(0,0,0)' }], { duration: D, easing: E });
-    ghost.animate([{ transform: 'translate3d(0,0,0)', opacity: 1 }, { transform: 'translate3d(-28%,0,0)', opacity: 0.55 }], { duration: D, easing: E, fill: 'forwards' });
+    kf = [{ transform: 'translate3d(100%,0,0)' }, { transform: 'translate3d(0,0,0)' }];
+    gkf = [{ transform: 'translate3d(0,0,0)', opacity: 1 }, { transform: 'translate3d(-28%,0,0)', opacity: 0.55 }];
   } else {
-    ghost.style.zIndex = '2';
-    ghost.classList.add('push-shadow');
-    a = ghost.animate([{ transform: 'translate3d(0,0,0)' }, { transform: 'translate3d(100%,0,0)' }], { duration: D * 0.9, easing: E, fill: 'forwards' });
-    el.animate([{ transform: 'translate3d(-28%,0,0)', opacity: 0.55 }, { transform: 'translate3d(0,0,0)', opacity: 1 }], { duration: D * 0.9, easing: E });
+    // 나가는 화면은 맨 위(고정 레이어)에서 오른쪽으로 빠져요 — 아래 화면의 머리줄·목록이 겹쳐 보이지 않게
+    const fo = frameBox();
+    ghost = h('div', { class: 'push-ghost push-shadow', style: `position:fixed;z-index:60;left:${vr.left - fo.left}px;top:${vr.top - fo.top}px;width:${vr.width}px;height:${vr.height}px;right:auto;bottom:auto` });
+    ghost.append(old); document.body.append(ghost);
+    kf = [{ transform: 'translate3d(-28%,0,0)', opacity: 0.55 }, { transform: 'translate3d(0,0,0)', opacity: 1 }];
+    gkf = [{ transform: 'translate3d(0,0,0)' }, { transform: 'translate3d(100%,0,0)' }];
   }
+  scrolls.forEach(([e, t]) => { e.scrollTop = t; });
+  const opts = { duration: D, easing: E };
+  const anim = el.animate(kf, opts);
+  const ga = ghost.animate(gkf, { ...opts, fill: 'forwards' });
   let finished = false;
-  const done = () => { if (finished) return; finished = true; ghost.remove(); el.classList.remove('push-shadow'); if (bgFix) el.style.background = ''; };
-  a.onfinish = done; a.oncancel = done;
-  setTimeout(done, D + 200);
+  const rec = { el, kf, opts, anim, ghost, bgFix };
+  rec.finish = () => {
+    if (finished) return; finished = true;
+    ghost.remove(); rec.el.classList.remove('push-shadow'); if (rec.bgFix) rec.el.style.background = '';
+    if (activePush === rec) activePush = null;
+  };
+  activePush = rec;
+  ga.onfinish = rec.finish; ga.oncancel = rec.finish;
+  setTimeout(rec.finish, D + 250);
+}
+// 넘기는 도중에 화면이 한 번 더 그려지면(데이터 도착 등) 움직임을 그대로 이어받아요
+function continuePush(view, el) {
+  const a = activePush;
+  if (!a || !view.contains(a.el)) return false;
+  const t = a.anim.currentTime || 0;
+  a.el.classList.remove('push-shadow'); if (a.bgFix) a.el.style.background = '';
+  if (a.ghost.parentNode === view) view.replaceChildren(el, a.ghost); else view.replaceChildren(el);
+  a.bgFix = getComputedStyle(el).backgroundColor === 'rgba(0, 0, 0, 0)';
+  if (a.bgFix) el.style.background = 'var(--bg)';
+  if (a.kf[0].transform.includes('100%')) el.classList.add('push-shadow');
+  a.el = el;
+  a.anim = el.animate(a.kf, a.opts); a.anim.currentTime = t;
+  return true;
 }
 
-
+// ── 탭 화면 유지: 아래 탭바로 오갈 때 새로 그리지 않고, 보던 화면·스크롤 그대로 (새로고침은 당겨서만) ──
+const KEEP_TABS = new Set(['inbox', 'search', 'records', 'me']);
+const tabLive = new Map(); // 탭 이름 → { el, cleanup, scrolls }
+function dropLiveTabs() { for (const v of tabLive.values()) { try { v.cleanup?.(); } catch { /* 무시 */ } } tabLive.clear(); }
 function route() {
   if (!me) return;
   syncSide();
-  if (viewCleanup) { try { viewCleanup(); } catch { /* 무시 */ } viewCleanup = null; }
   const view = document.getElementById('view');
+  const nextTab = isSplit() ? null : tabOfHash(location.hash || '#/');
+  const curEl = view?.firstElementChild;
+  if (shownTab && nextTab !== shownTab && KEEP_TABS.has(shownTab) && curEl && !curEl.classList.contains('tab-snap') && viewCleanup && !inFocus()) {
+    tabLive.set(shownTab, { el: curEl, cleanup: viewCleanup, scrolls: [...curEl.querySelectorAll('.scroll')].map((e) => [e, e.scrollTop]) });
+    viewCleanup = null;
+  }
+  if (viewCleanup) { try { viewCleanup(); } catch { /* 무시 */ } viewCleanup = null; }
   if (!view) return;
   // 메시지함에서 누른 대화로 들어가는 중이면, 메시지함 화면을 잠깐 남겨 둠 (빨려 들어가는 효과용)
   zoomOld = zoomFrom && Date.now() - zoomFrom.at < 1500 && location.hash === zoomFrom.href ? view.firstElementChild : null;
   if (zoomOld) zoomVR = view.getBoundingClientRect();
   // 앞/뒤로 넘어갈 때 이전 화면을 잠깐 남겨 두고 같이 움직여요
+  if (activePush) endPush();
   const oldEl = view.firstElementChild;
   pushOld = !zoomOld && navDir && oldEl && !oldEl.classList.contains('tab-snap') && !oldEl.classList.contains('swiping-back') && !isSplit() && !REDUCED()
-    ? { el: oldEl, dir: navDir, at: Date.now(), scrolls: [...oldEl.querySelectorAll('.scroll')].map((e) => [e, e.scrollTop]) } : null;
+    ? { el: oldEl, dir: navDir, at: Date.now(), vr: view.getBoundingClientRect(), scrolls: [...oldEl.querySelectorAll('.scroll')].map((e) => [e, e.scrollTop]) } : null;
   navDir = null;
   if (shownTab && view.firstElementChild && !view.firstElementChild.classList.contains('tab-snap')) snapTab(shownTab, view.firstElementChild);
   shownTab = null;
@@ -2294,6 +2336,17 @@ function route() {
   if (isHome(hash)) navStack.length = 0;
   // 집중모드 중에는 메시지 관련 화면만
   if (inFocus() && !FOCUS_OK.some((re) => re.test(hash))) { viewCleanup = viewFocusLock(hash); return; }
+  const live = nextTab && tabLive.get(nextTab);
+  if (live) {
+    tabLive.delete(nextTab);
+    setTabs(nextTab); // 탭바 보이기·선택 표시 (원래 화면 함수가 하던 일)
+    mount(live.el);
+    live.scrolls.forEach(([e, tp]) => { e.scrollTop = tp; });
+    viewCleanup = live.cleanup;
+    shownTab = nextTab;
+    prerenderTabs();
+    return;
+  }
   for (const [re, fn] of ROUTES) {
     const m = hash.match(re);
     if (m) {
@@ -2358,6 +2411,7 @@ function mount(el) {
   zoomFrom = null; zoomOld = null;
   const po = pushOld; pushOld = null;
   if (po && !tabEnterDir && Date.now() - po.at < 1500) { pushTransition(view, po, el); return; }
+  if (!tabEnterDir && continuePush(view, el)) return;
   view.replaceChildren(el);
   // 옆 탭으로 넘어온 경우: 새 화면이 옆에서 미끄러져 들어옴
   if (tabEnterDir) {
@@ -2557,6 +2611,7 @@ async function softRefresh() {
   // 앱 새 버전이 올라왔는지도 확인
   try { const reg = await navigator.serviceWorker?.getRegistration(); reg?.update(); } catch { /* 무시 */ }
   justRefreshed = true;
+  dropLiveTabs(); // 다른 탭도 다음에 열 때 새로 그려요
   route();
   justRefreshed = false;
 }
@@ -3118,7 +3173,11 @@ function viewChat(cid) {
     if (receiptInfo.kind === 'group') { receiptEl.textContent = receiptInfo.text; return; }
     const ago = relAgo(receiptInfo.at);
     receiptEl.textContent = receiptInfo.kind === 'read' ? tt("{0} 읽음", ago) : tt("{0} 보냄", ago);
+    // '보냄' → '읽음'으로 바뀌는 순간만 살짝 흐림→선명
+    if (lastReceiptKind && lastReceiptKind !== receiptInfo.kind) receiptEl.classList.add('rc-in');
+    lastReceiptKind = receiptInfo.kind;
   }
+  let lastReceiptKind = '';
   const receiptTimer = setInterval(updateReceipt, 30_000);
   let created = false;
 
@@ -3198,13 +3257,22 @@ function viewChat(cid) {
   const composer = h('div', { class: 'composer' }, composerNote, replyBar, composerInner, recBar);
   micBtn.addEventListener('click', () => startRecording());
   let quickShown = '';
+  let lastEmpty = null;
   function updateQuickBtn() {
     const kind = quickOf(conv);
     const empty = !ta.value.trim();
+    const changed = lastEmpty !== null && lastEmpty !== empty;
+    lastEmpty = empty;
     sendBtn.style.display = empty ? 'none' : '';
     quickBtn.style.display = empty ? '' : 'none';
     micBtn.style.display = empty ? '' : 'none';
     plusBtn.style.display = empty ? '' : 'none';
+    // 글자를 쓰기 시작하면 '보내기'가, 지우면 아이콘들이 통 튀어나오며 바뀌어요
+    if (changed && !REDUCED()) {
+      const pop = (el, i = 0) => el.animate([{ transform: 'scale(.4)', opacity: 0, filter: 'blur(4px)' }, { transform: 'scale(1)', opacity: 1, filter: 'blur(0)' }],
+        { duration: 420, delay: i * 35, easing: 'cubic-bezier(.34,1.56,.64,1)', fill: 'backwards' });
+      if (empty) [micBtn, plusBtn, quickBtn].forEach(pop); else pop(sendBtn);
+    }
     if (quickShown !== kind) {
       quickShown = kind;
       quickBtn.replaceChildren(quickArt(kind));
@@ -3337,6 +3405,7 @@ function viewChat(cid) {
     if (m.wheel) return tk("🎡 돌림판: {0}", (m.wheel.o || [])[m.wheel.r] ?? '');
     if (m.lots) return `🎟️ ${m.lots.title || tk("제비뽑기")}`;
     if (m.meet) return tk("📅 약속 잡기{0}", m.meet.t ? `: ${m.meet.t}` : '');
+    if (m.weather) return tk("{0} 날씨: {1}", WMO(m.weather.c)[0], m.weather.place || '');
     return '';
   }
   const PLUS_IC = {
@@ -3693,9 +3762,11 @@ function viewChat(cid) {
     else if (!best.runs.length) result = h('div', { class: 'mt-res none' }, t("겹치는 시간이 없어요"));
     else {
       const r = best.runs[0], all = best.max >= total;
+      const wx = wxDay(r.day);
       result = h('div', { class: 'mt-res' + (all ? ' all' : '') },
         h('small', {}, all ? t("🎉 모두 되는 시간") : tt("가장 많이 되는 시간 ({0}/{1}명)", best.max, total)),
         h('b', {}, `${meetDayLabel(r.day)} ${rangeLabel(r.from, r.to)}`),
+        wx ? h('span', { class: 'mt-wx' }, `${WMO(wx.c)[0]} ${WMO(wx.c)[1]} · ${wx.hi}°/${wx.lo}°${wx.p >= 30 ? ` · ☔ ${wx.p}%` : ''}`) : '',
         best.runs.length > 1 ? h('span', {}, tt("다른 후보 {0}개 더", best.runs.length - 1)) : '');
     }
     return h('div', { class: 'bubble rich cmeet' },
@@ -3727,7 +3798,11 @@ function viewChat(cid) {
       c.classList.toggle('all', n >= total);
     };
     grid.append(h('div', { class: 'mt-corner' }));
-    days.forEach((d) => grid.append(h('div', { class: 'mt-col' }, meetDayLabel(d))));
+    // 날짜 머리칸에 그날 날씨(예보가 있는 16일 안쪽만)
+    const wxCells = [];
+    const paintWx = () => wxCells.forEach(([el, d]) => { const w = wxDay(d); el.textContent = w ? `${WMO(w.c)[0]} ${w.hi}°/${w.lo}°` : ''; el.title = w ? WMO(w.c)[1] : ''; });
+    days.forEach((d) => { const wEl = h('small', { class: 'mt-colwx' }); wxCells.push([wEl, d]); grid.append(h('div', { class: 'mt-col' }, meetDayLabel(d), wEl)); });
+    paintWx();
     for (let hh = p.from; hh < p.to; hh++) {
       grid.append(h('div', { class: 'mt-row' }, hourLabel(hh)));
       days.forEach((_, di) => { const slot = di * 24 + hh; const c = h('div', { class: 'mt-cell', 'data-s': slot }); cells.set(slot, c); grid.append(c); paint(slot); });
@@ -3756,7 +3831,7 @@ function viewChat(cid) {
       const best = meetBest(m2);
       cands.replaceChildren(...(best.runs.length ? [h('div', { class: 'mt-cands-h' }, best.max >= total ? t("🎉 모두 되는 시간") : tt("가장 많이 되는 시간 ({0}/{1}명)", best.max, total)),
         ...best.runs.slice(0, 5).map((r) => h('div', { class: 'mt-cand' },
-          h('b', {}, `${meetDayLabel(r.day)} ${rangeLabel(r.from, r.to)}`),
+          h('b', {}, `${meetDayLabel(r.day)} ${rangeLabel(r.from, r.to)}`, (() => { const w = wxDay(r.day); return w ? h('i', { class: 'mt-wx' }, ` ${WMO(w.c)[0]} ${w.hi}°/${w.lo}°`) : ''; })()),
           h('span', {}, meetWho(m2, r).map((u) => whoName(u)).join(', '))))] : [h('div', { class: 'mt-cands-h none' }, t("아직 겹치는 시간이 없어요"))]));
     };
     const _paint = paint;
@@ -3771,9 +3846,17 @@ function viewChat(cid) {
         toast(t("내 시간을 저장했어요")); close();
       } catch (e) { console.error(e); toast(t("저장하지 못했어요")); save.disabled = false; }
     });
+    // 아직 날씨 예보를 안 받아 왔으면, 눌러서 받아 오기 (위치 권한은 이때만 물어봐요)
+    const anyWx = () => days.some((d) => wxDay(d));
+    const wxBtn = h('button', { class: 'mt-wxbtn', type: 'button', onclick: async () => {
+      wxBtn.disabled = true; wxBtn.textContent = t("날씨를 불러오는 중...");
+      try { await wxFetch(); paintWx(); drawCands(); wxBtn.remove(); if (!anyWx()) toast(t("고른 날짜는 아직 날씨 예보가 없어요 (16일 뒤까지만 볼 수 있어요)")); }
+      catch { wxBtn.disabled = false; wxBtn.textContent = t("🌤️ 날씨 함께 보기"); toast(t("날씨를 불러오지 못했어요")); }
+    } }, t("🌤️ 날씨 함께 보기"));
     back.append(h('div', { class: 'sheet mt-sheet' },
       h('div', { class: 'qa-sheet-t' }, p.t || t("언제 만날까요?")),
       h('div', { class: 'qa-sheet-s' }, t("되는 칸을 누르거나 끌어서 칠해 주세요. 숫자는 그 시간에 되는 사람 수예요.")),
+      anyWx() ? '' : wxBtn,
       h('div', { class: 'mt-scroll' }, grid),
       cands,
       save));
@@ -4719,7 +4802,14 @@ function viewChat(cid) {
   function updateTyping(afterRender = false) {
     const typers = typersNow();
     const wasShown = typingEl.isConnected;
-    if (!typers.length) { if (wasShown) typingEl.remove(); return; }
+    if (!typers.length) {
+      if (wasShown && !typingEl.classList.contains('ty-out')) { // 스르르 작아지며 사라지게
+        typingEl.classList.add('ty-out');
+        setTimeout(() => { if (!typersNow().length) typingEl.remove(); typingEl.classList.remove('ty-out'); }, 260);
+      }
+      return;
+    }
+    typingEl.classList.remove('ty-out');
     const first = members.get(typers[0]);
     typingEl.replaceChildren(
       h('div', { class: 'av-slot' }, h('button', { class: 'av-link', type: 'button', 'aria-label': t("프로필 보기"), onclick: () => { if (first && !first.missing) go(`#/u/${first.uid}`); } }, avatar(first, 28))),
@@ -4728,6 +4818,7 @@ function viewChat(cid) {
         h('div', { class: 'bubble typing-bubble', 'aria-label': t("입력 중") }, h('span'), h('span'), h('span'))));
     if (!wasShown || afterRender) {
       const near = distFromBottom < 120;
+      typingEl.classList.toggle('ty-in', !wasShown); // 처음 나타날 때만 통 튀어 오름 (다시 그릴 땐 그대로)
       msgBox.append(typingEl);
       if (near) scrollToBottom();
     }
@@ -4826,6 +4917,16 @@ function viewChat(cid) {
     if (!footer.contains(composer)) footer.replaceChildren(composer);
   }
 
+  // 공감이 새로 붙거나 바뀐 말풍선만 공감 알약이 통 튀어요
+  const reactSig = new Map();
+  const reactionPillAnim = (m) => {
+    const pill = reactionPill(m);
+    const sig = JSON.stringify(m.reactions || {});
+    const prev = reactSig.get(m.id);
+    reactSig.set(m.id, sig);
+    if (pill && animReady && prev !== undefined && prev !== sig) pill.classList.add('pop');
+    return pill;
+  };
   // 새로 온 말풍선만 통 튀어 오르게 (처음 그릴 때와 다시 그릴 때는 그대로)
   const animSeen = new Set(); let animReady = false, myAnimCredit = 0;
   const animClass = (m, mine) => {
@@ -4900,6 +5001,7 @@ function viewChat(cid) {
         : m.meet ? meetBubble(m)
         : m.wheel ? wheelBubble(m)
         : m.lots ? lotsBubble(m)
+        : m.weather ? h('div', { class: 'bubble rich cweather' }, weatherCard(m.weather))
         : (m.quick && QUICK_KINDS[m.quick])
           ? h('div', { class: `bubble quick-msg q-${m.quick} lv${Math.min(3, Math.max(1, m.level || 1))}`, 'aria-label': QUICK_KINDS[m.quick].preview },
             quickArt(m.quick))
@@ -4926,7 +5028,7 @@ function viewChat(cid) {
         m.story ? storyQuote(m, mine) : null,
         m.editedAt ? h('div', { class: 'edited-tag' }, t("수정됨")) : null,
         bubble,
-        reactionPill(m));
+        reactionPillAnim(m));
       const row = h('div', { class: 'msg' + (mine ? ' me' : '') + (stuckPlane ? ' plane-stuck' : '') + (firstOfRun || m.replyTo || m.story ? ' gap-top' : '') + (m.pending ? ' sending' : '') + animClass(m, mine) });
       row.dataset.id = m.id;
       if (!mine) {
@@ -4976,6 +5078,11 @@ function viewChat(cid) {
     const first = !convLoaded;
     convLoaded = true;
     conv = s.exists() ? { id: cid, ...s.data({ serverTimestamps: 'estimate' }) } : null;
+    // 날씨 미니앱에서 '보내기'를 누르고 들어온 경우: 방이 준비되면 날씨 카드를 바로 보내요
+    if (first && conv && pendingWeatherShare?.cid === cid && pendingWeatherShare.w) {
+      const w = pendingWeatherShare.w; pendingWeatherShare = null;
+      setTimeout(() => send({ ext: { data: { weather: w }, preview: tk("{0} 날씨: {1}", WMO(w.c)[0], w.place || '') } }).catch((e) => { console.error(e); toast(t("보내지 못했어요")); }), 350);
+    }
     if (unreadSince === null && conv) unreadSince = ms(conv.lastRead?.[me.uid]); // 읽음 처리 전에 한 번만
     if (!conv && !dmOtherUid) {
       headerSlot.replaceChildren(header({ back: '#/', title: t("대화") }));
@@ -6060,10 +6167,101 @@ const WMO = (c, day = 1) => {
   return ['🌡️', '—'];
 };
 const WX_KEY = 'mini.weather';
+// ── 날씨 공용 (미니앱 · 스토리 날씨 스티커 · 디엠 날씨 공유 · 약속 잡기) ──
+const wxPos = () => new Promise((ok) => {
+  if (!navigator.geolocation) return ok(null);
+  try { navigator.geolocation.getCurrentPosition((p) => ok(p.coords), () => ok(null), { timeout: 8000, maximumAge: 600000 }); } catch { ok(null); }
+});
+function wxCached() { try { const d = JSON.parse(lsGet(WX_KEY) || 'null'); return d?.w?.daily ? d : null; } catch { return null; } }
+let wxInflight = null;
+function wxFetch(force = false) {
+  const c = wxCached();
+  if (!force && c && Date.now() - c.at < 30 * 60e3 && (c.w.daily.time || []).length >= 16) return Promise.resolve(c);
+  if (wxInflight) return wxInflight;
+  wxInflight = (async () => {
+    const pos = await wxPos();
+    const fallback = !pos;
+    const lat = pos ? +pos.latitude.toFixed(3) : 37.5665, lon = pos ? +pos.longitude.toFixed(3) : 126.978;
+    const w = await fetchJSON(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}`
+      + '&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day,wind_speed_10m'
+      + '&hourly=temperature_2m,weather_code,precipitation_probability'
+      + '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max'
+      + '&timezone=auto&forecast_days=16');
+    let place = fallback ? t("서울") : t("내 위치");
+    if (!fallback) {
+      try {
+        const lang = { ko: 'ko', en: 'en', zh: 'zh', zht: 'zh', hi: 'hi' }[LANG] || 'en';
+        const g = await fetchJSON(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=${lang}`, 5000);
+        place = [g.city || g.principalSubdivision, g.locality].filter((x, i, a) => x && a.indexOf(x) === i).join(' ') || place;
+      } catch { /* 이름 없이 */ }
+    }
+    const d = { w, place, fallback, at: Date.now() };
+    lsSet(WX_KEY, JSON.stringify(d));
+    return d;
+  })().finally(() => { wxInflight = null; });
+  return wxInflight;
+}
+// 'YYYY-MM-DD' 하루 날씨 (가지고 있는 예보 안에서만, 최대 16일)
+function wxDay(ds, d = wxCached()) {
+  const dl = d?.w?.daily; if (!dl) return null;
+  const i = dl.time.indexOf(ds); if (i < 0) return null;
+  return { d: ds, c: dl.weather_code[i], hi: Math.round(dl.temperature_2m_max[i]), lo: Math.round(dl.temperature_2m_min[i]), p: Math.round(dl.precipitation_probability_max[i] ?? 0), place: String(d.place || '').slice(0, 40) };
+}
+const wxDateLabel = (ds, opts = { month: 'long', day: 'numeric', weekday: 'short' }) => { const [y, m, dd] = ds.split('-').map(Number); return new Date(y, m - 1, dd).toLocaleDateString(LOCALE, opts); };
+// 날씨 카드 (디엠 말풍선 · 공유 미리보기)
+function weatherCard(w) {
+  const [em, txt] = WMO(w.c);
+  const tone = w.c >= 51 ? 'rain' : (w.c === 3 || w.c === 45 || w.c === 48) ? 'cloud' : 'sun';
+  return h('div', { class: `wxc ${tone}` },
+    h('div', { class: 'wxc-top' }, h('span', { class: 'wxc-date' }, wxDateLabel(w.d)), h('span', { class: 'wxc-place' }, w.place ? `📍 ${w.place}` : '')),
+    h('div', { class: 'wxc-mid' }, h('div', { class: 'wxc-em' }, em),
+      h('div', {}, h('div', { class: 'wxc-t' }, `${w.hi}° / ${w.lo}°`), h('div', { class: 'wxc-txt' }, txt))),
+    h('div', { class: 'wxc-p' }, tt("비 올 확률 {0}%", w.p)));
+}
+// 미니앱 → 날씨 공유: 날짜 고르고 → 보낼 채팅 고르기
+let pendingWeatherShare = null;
+async function openWeatherShare() {
+  let d = wxCached();
+  if (!d) { try { d = await wxFetch(); } catch { toast(t("날씨를 불러오지 못했어요")); return; } }
+  const dl = d.w.daily;
+  const back = h('div', { class: 'sheet-back fixed' });
+  const close = () => back.remove();
+  back.addEventListener('click', (e) => { if (e.target === back) close(); });
+  let sel = dl.time[0];
+  const chips = h('div', { class: 'mini-chips wxs-days no-swipe-back' });
+  const prev = h('div', { class: 'wxs-prev' });
+  const paint = () => {
+    chips.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.d === sel));
+    prev.replaceChildren(weatherCard(wxDay(sel, d)));
+  };
+  dl.time.forEach((ds, i) => chips.append(h('button', { type: 'button', 'data-d': ds, onclick: () => { sel = ds; paint(); } },
+    `${WMO(dl.weather_code[i])[0]} ${i === 0 ? t("오늘") : i === 1 ? t("내일") : wxDateLabel(ds, { month: 'numeric', day: 'numeric', weekday: 'short' })}`)));
+  const list = h('div', { class: 'wxs-list' });
+  const rows = convs.filter((c) => !isDeletedForMe(c) && !isRequestForMe(c)).sort((a, b) => ms(b.updatedAt) - ms(a.updatedAt)).slice(0, 30);
+  if (!rows.length) list.append(h('div', { class: 'qa-sheet-s' }, t("아직 대화가 없어요")));
+  for (const c of rows) {
+    const row = h('button', { class: 'sheet-item wxs-row', type: 'button', onclick: () => {
+      close();
+      pendingWeatherShare = { cid: c.id, w: wxDay(sel, d) };
+      go(`#/c/${c.id}`);
+    } });
+    list.append(row);
+    convDisplay(c).then(({ title, users }) => row.replaceChildren(convAvatar(c, users.slice(0, 2), 36), h('span', {}, title))).catch(() => {});
+  }
+  back.append(h('div', { class: 'sheet qa-sheet wxs-sheet' },
+    h('div', { class: 'qa-sheet-t' }, t("날씨 공유하기")),
+    h('div', { class: 'qa-sheet-s' }, t("날짜를 고르고 보낼 채팅을 눌러 주세요 (최대 16일 뒤까지)")),
+    chips, prev, h('div', { class: 'label' }, t("보낼 채팅")), list));
+  document.body.append(back);
+  paint();
+  requestAnimationFrame(() => chips.querySelector('.on')?.scrollIntoView({ inline: 'center', block: 'nearest' }));
+}
 function miniWeather(body, right) {
   let alive = true, busy = false;
   const refresh = h('button', { class: 'icon-btn mini-refresh', 'aria-label': t("새로고침"), onclick: () => load(true) }, '↻');
-  right.append(refresh);
+  const share = h('button', { class: 'icon-btn wx-share', 'aria-label': t("날씨 공유하기"), onclick: () => openWeatherShare(),
+    html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg>' });
+  right.append(share, refresh);
   const draw = (d) => {
     if (!alive) return;
     const cur = d.w.current, dl = d.w.daily, hr = d.w.hourly;
@@ -6082,8 +6280,9 @@ function miniWeather(body, right) {
         h('div', { class: 'wx-h-v' }, `${Math.round(hr.temperature_2m[i])}°`),
         h('div', { class: 'wx-h-p' + (hr.precipitation_probability[i] >= 30 ? ' on' : '') }, `${hr.precipitation_probability[i] ?? 0}%`));
     });
-    const lo = Math.min(...dl.temperature_2m_min), hi = Math.max(...dl.temperature_2m_max), span = Math.max(1, hi - lo);
-    const days = dl.time.map((tv, i) => {
+    const N = Math.min(7, dl.time.length);
+    const lo = Math.min(...dl.temperature_2m_min.slice(0, N)), hi = Math.max(...dl.temperature_2m_max.slice(0, N)), span = Math.max(1, hi - lo);
+    const days = dl.time.slice(0, N).map((tv, i) => {
       const d8 = new Date(tv + 'T00:00');
       const name = i === 0 ? t("오늘") : i === 1 ? t("내일") : d8.toLocaleDateString(LOCALE, { weekday: 'short' });
       const a = dl.temperature_2m_min[i], b = dl.temperature_2m_max[i];
@@ -6109,6 +6308,7 @@ function miniWeather(body, right) {
       d.fallback ? h('div', { class: 'wx-note' }, t("위치를 알 수 없어 서울 날씨를 보여줘요. 위치 권한을 켜면 내 위치 날씨가 보여요.")) : '',
       h('div', { class: 'mini-card' }, h('div', { class: 'mini-card-t' }, t("시간별 날씨")), h('div', { class: 'wx-hours no-swipe-back' }, hours)),
       h('div', { class: 'mini-card' }, h('div', { class: 'mini-card-t' }, t("7일 날씨")), days),
+      h('button', { class: 'btn primary wx-share-big', type: 'button', onclick: () => openWeatherShare() }, t("💬 원하는 날짜 날씨를 채팅으로 보내기")),
       h('div', { class: 'mini-foot' }, tt("{0} 기준 · 날씨 정보 Open-Meteo", new Date(d.at).toLocaleTimeString(LOCALE, { hour: 'numeric', minute: '2-digit' }))));
   };
   const showErr = () => {
@@ -6116,30 +6316,10 @@ function miniWeather(body, right) {
     body.replaceChildren(h('div', { class: 'empty' }, h('div', { class: 'big' }, t("날씨를 불러오지 못했어요")), t("인터넷 연결을 확인하고 다시 시도해 주세요."), h('br'), h('br'),
       h('button', { class: 'btn primary', onclick: () => load(true) }, t("다시 시도"))));
   };
-  const getPos = () => new Promise((ok) => {
-    if (!navigator.geolocation) return ok(null);
-    try { navigator.geolocation.getCurrentPosition((p) => ok(p.coords), () => ok(null), { timeout: 8000, maximumAge: 600000 }); } catch { ok(null); }
-  });
   async function load(force) {
     if (busy) return; busy = true; refresh.classList.add('spin');
     try {
-      const c = await getPos();
-      const fallback = !c;
-      const lat = c ? +c.latitude.toFixed(3) : 37.5665, lon = c ? +c.longitude.toFixed(3) : 126.978;
-      const w = await fetchJSON(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}`
-        + '&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day,wind_speed_10m'
-        + '&hourly=temperature_2m,weather_code,precipitation_probability'
-        + '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max'
-        + '&timezone=auto&forecast_days=7');
-      let place = fallback ? t("서울") : t("내 위치");
-      if (!fallback) {
-        try {
-          const g = await fetchJSON(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=ko`, 5000);
-          place = [g.city || g.principalSubdivision, g.locality].filter((x, i, a) => x && a.indexOf(x) === i).join(' ') || place;
-        } catch { /* 이름 없이 */ }
-      }
-      const d = { w, place, fallback, at: Date.now() };
-      lsSet(WX_KEY, JSON.stringify(d));
+      const d = await wxFetch(true);
       draw(d);
       if (force) toast(t("날씨를 새로 불러왔어요"), 1400);
     } catch { if (force && body.querySelector('.wx-hero')) toast(t("날씨를 불러오지 못했어요")); showErr(); }
@@ -6149,7 +6329,7 @@ function miniWeather(body, right) {
   let cached = null; try { cached = JSON.parse(lsGet(WX_KEY) || 'null'); } catch { /* 없음 */ }
   if (cached?.w) draw(cached);
   else body.append(h('div', { class: 'mini-loading' }, h('div', { class: 'spinner' }), t("날씨를 불러오는 중...")));
-  if (!cached || Date.now() - cached.at > 600000 || !cached.w) load(false);
+  if (!cached || Date.now() - cached.at > 600000 || !cached.w || (cached.w.daily?.time || []).length < 16) load(false);
   return () => { alive = false; };
 }
 
@@ -9928,12 +10108,22 @@ async function openStoryComposer() {
     const dateTxt = tt("{0}월 {1}일 {2}요일", now.getMonth() + 1, now.getDate(), [t("일"), t("월"), t("화"), t("수"), t("목"), t("금"), t("토")][now.getDay()]);
     const add = (it) => { items.push({ x: 0.5, y: 0.45, rot: 0, ...it }); edited = true; renderTop(); sheet.remove(); };
     const stkAt = performance.now();
+    // 날씨 스티커: 지금 있는 곳의 현재 날씨 (예: ☀️ 3° 서울 마포구)
+    const wxText = (d) => { const c = d.w.current; return `${WMO(c.weather_code, c.is_day)[0]} ${Math.round(c.temperature_2m)}°${d.place ? ` ${d.place}` : ''}`; };
+    const fresh = (() => { const d = wxCached(); return d && Date.now() - d.at < 30 * 60e3 && d.w.current ? d : null; })();
+    const wxChip = h('button', { class: 'se-chip se-chip-wx', onclick: async () => {
+      if (wxChip.disabled) return;
+      wxChip.disabled = true; wxChip.textContent = t("날씨를 불러오는 중...");
+      try { const d = fresh || await wxFetch(true); add({ kind: 'chip', text: wxText(d), size: 0.06, color: '#111111', style: 'box' }); }
+      catch { wxChip.disabled = false; wxChip.textContent = t("🌤️ 날씨"); toast(t("날씨를 불러오지 못했어요")); }
+    } }, fresh ? wxText(fresh) : t("🌤️ 날씨"));
     const sheet = h('div', { class: 'se-stickers', onclick: (e) => { if (e.target === sheet && performance.now() - stkAt > 450) sheet.remove(); } },
       h('div', { class: 'se-stk-panel' },
         h('div', { class: 'se-stk-chips' },
           h('button', { class: 'se-chip se-chip-poll', onclick: () => { sheet.remove(); const ex = items.find((x) => x.kind === 'poll'); if (ex) { toast(t("투표는 스토리 하나에 한 개만 넣을 수 있어요")); openPollEditor(ex); } else openPollEditor(null); } }, t("📊 투표")),
           h('button', { class: 'se-chip', onclick: () => add({ kind: 'chip', text: `🕒 ${timeTxt}`, size: 0.06, color: '#111111', style: 'box' }) }, `🕒 ${timeTxt}`),
-          h('button', { class: 'se-chip', onclick: () => add({ kind: 'chip', text: `📅 ${dateTxt}`, size: 0.055, color: '#111111', style: 'box' }) }, `📅 ${dateTxt}`)),
+          h('button', { class: 'se-chip', onclick: () => add({ kind: 'chip', text: `📅 ${dateTxt}`, size: 0.055, color: '#111111', style: 'box' }) }, `📅 ${dateTxt}`),
+          wxChip),
         h('div', { class: 'se-stk-grid' }, ...SE_EMOJIS.map((em) => h('button', { onclick: () => add({ kind: 'emoji', text: em, size: 0.22 }) }, em)))));
     root.append(sheet);
   }
@@ -12209,10 +12399,12 @@ async function registerEmailOwner(user) {
   };
   const hex = (r, g, b) => '#' + [r, g, b].map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('');
   let last = '';
-  function sync() {
-    if (document.getElementById('muffin')?.classList.contains('on')) return;
+  // 말풍선·토스트·넘김 그림자처럼 잠깐 지나가는 것은 색 계산에서 빼요 (키보드 위 줄이 갑자기 밝아지는 문제)
+  const SKIP_TINT = '.iab, #muffin, #muffin-dim, .messages, .msg, .bubble, .system, .toast, .push-ghost, .zoom-ghost, .sheet-back, .typing-row';
+  const isDark = () => matchMedia('(prefers-color-scheme: dark)').matches && document.documentElement.dataset.scheme !== 'light' || document.documentElement.dataset.scheme === 'dark';
+  function colorAt(y) {
     const x = Math.round(innerWidth / 2);
-    const stack = (document.elementsFromPoint?.(x, 1) || []).filter((el) => !el.closest('.iab, #muffin, #muffin-dim'));
+    const stack = (document.elementsFromPoint?.(x, y) || []).filter((el) => !el.closest(SKIP_TINT));
     // 맨 앞 → 뒤 순서로 겹쳐 칠해서 실제 보이는 색을 구함
     let r = 0, g = 0, b = 0, a = 0;
     const add = (c) => { if (!c || c[3] <= 0) return; const k = (1 - a) * c[3]; r += c[0] * k; g += c[1] * k; b += c[2] * k; a += k; };
@@ -12222,18 +12414,29 @@ async function registerEmailOwner(user) {
       if (a < 0.99) add(firstColor(cs.backgroundImage));
       if (a >= 0.99) break;
     }
-    if (a < 0.99) { const dark = matchMedia('(prefers-color-scheme: dark)').matches && document.documentElement.dataset.scheme !== 'light' || document.documentElement.dataset.scheme === 'dark'; add(dark ? [0, 0, 0, 1] : [255, 255, 255, 1]); }
-    const col = hex(r / a, g / a, b / a);
-    if (col === last && document.documentElement.style.backgroundColor) return;
-    last = col;
+    if (a < 0.99) add(isDark() ? [0, 0, 0, 1] : [255, 255, 255, 1]);
+    return hex(r / a, g / a, b / a);
+  }
+  function sync() {
+    if (document.getElementById('muffin')?.classList.contains('on')) return;
+    const col = colorAt(1);
+    // 키보드가 올라와 있으면: 키보드 위 줄(아이폰 유리 막대)은 앱 바탕색이 비쳐 보여요 → 입력창 아래쪽 색으로 맞춤
+    const kb = document.documentElement.classList.contains('kb-open');
+    const vh = window.visualViewport ? window.visualViewport.height : innerHeight;
+    const bg = kb ? colorAt(Math.max(1, Math.round(vh) - 2)) : col;
+    const key = col + bg;
+    if (key === last && document.documentElement.style.backgroundColor) return;
+    last = key;
     document.querySelectorAll('meta[name="theme-color"]').forEach((m) => { m.content = col; });
-    document.documentElement.style.backgroundColor = col;
+    document.documentElement.style.backgroundColor = bg;
   }
   let t = 0;
   const soon = () => { clearTimeout(t); t = setTimeout(() => requestAnimationFrame(sync), 120); };
   window.__syncTopTint = () => { last = ''; soon(); };
   addEventListener('hashchange', soon);
   addEventListener('resize', soon);
+  document.addEventListener('focusin', () => setTimeout(soon, 400));
+  document.addEventListener('focusout', () => setTimeout(soon, 400));
   addEventListener('pageshow', soon);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) soon(); });
   matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => { last = ''; soon(); });
