@@ -145,7 +145,14 @@ service cloud.firestore {
     match /stories/{sid} {
       allow read: if signedIn() && canSeeStory(resource.data);
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['author', 'caption', 'closeFriends', 'public', 'audience', 'createdAt', 'expiresAt', 'w', 'h', 'capX', 'capY', 'poll'])
+        && request.resource.data.keys().hasOnly(['author', 'caption', 'closeFriends', 'public', 'audience', 'createdAt', 'expiresAt', 'w', 'h', 'capX', 'capY', 'poll', 'video'])
+        // 동영상 스토리: 30초까지 (영상 조각은 tmedia/{스토리id}_{번호})
+        && (!('video' in request.resource.data) || (request.resource.data.video is map
+          && request.resource.data.video.keys().hasOnly(['n', 'size', 'type', 'dur'])
+          && request.resource.data.video.n is int && request.resource.data.video.n >= 1 && request.resource.data.video.n <= 52
+          && request.resource.data.video.size is int && request.resource.data.video.size > 0 && request.resource.data.video.size <= 31457280
+          && request.resource.data.video.type is string && request.resource.data.video.type.matches('video/.*')
+          && request.resource.data.video.dur is number && request.resource.data.video.dur <= 31))
         // 투표 스티커 (질문·답 두 개·위치)
         && (!('poll' in request.resource.data) || validPoll(request.resource.data.poll))
         // 글자 위치 (사진 기준 0~1)
@@ -1062,6 +1069,37 @@ service cloud.firestore {
         // 쓴 사람 또는 글 주인. 글을 지울 때(글 주인)는 답글부터 지워요
         allow delete: if signedIn() && (resource.data.uid == request.auth.uid || get(threadPath(tid)).data.uid == request.auth.uid);
       }
+    }
+
+    // 엽서 저장(북마크): 나만 읽고 쓰고 지우기
+    match /saves/{owner}/items/{tid} {
+      allow read, delete: if signedIn() && request.auth.uid == owner;
+      allow create: if signedIn() && request.auth.uid == owner
+        && request.resource.data.keys().hasOnly(['at'])
+        && request.resource.data.at == request.time;
+      allow update: if false;
+    }
+
+    // 내 활동에 대한 반응 알림: notifs/{받는 사람}/items/{id}
+    //  엽서 좋아요·답장, 스토리 하트·투표. 받는 사람만 읽고, 보낸 사람은 취소할 때 지울 수 있어요
+    match /notifs/{owner}/items/{nid} {
+      allow read: if signedIn() && request.auth.uid == owner;
+      allow delete: if signedIn() && (request.auth.uid == owner || resource.data.from == request.auth.uid);
+      allow create: if signedIn() && request.auth.uid != owner
+        && request.resource.data.keys().hasOnly(['from', 'type', 'ref', 'text', 'at'])
+        && request.resource.data.from == request.auth.uid
+        && request.resource.data.at == request.time
+        && request.resource.data.ref is string && request.resource.data.ref.size() > 0 && request.resource.data.ref.size() <= 100
+        && request.resource.data.text is string && request.resource.data.text.size() <= 120
+        && ((request.resource.data.type == 'like' && nid == 'like_' + request.resource.data.ref + '_' + request.auth.uid
+              && get(threadPath(request.resource.data.ref)).data.uid == owner
+              && request.auth.uid in get(threadPath(request.resource.data.ref)).data.likes)
+          || (request.resource.data.type == 'reply' && get(threadPath(request.resource.data.ref)).data.uid == owner)
+          || (request.resource.data.type == 'story_like' && nid == 'sl_' + request.resource.data.ref + '_' + request.auth.uid
+              && get(storyPath(request.resource.data.ref)).data.author == owner)
+          || (request.resource.data.type == 'story_vote' && nid == 'sv_' + request.resource.data.ref + '_' + request.auth.uid
+              && get(storyPath(request.resource.data.ref)).data.author == owner));
+      allow update: if false;
     }
   }
 }
