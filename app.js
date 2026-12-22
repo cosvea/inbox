@@ -450,7 +450,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '17.10';
+const APP_VERSION = '17.11';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -1195,8 +1195,11 @@ function openCircleCropper({ src, title = t("사진 편집"), size = 320, maxCha
 }
 
 const SAVE_IC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="M7 10.5l5 5 5-5"/><path d="M5 19.5h14"/></svg>';
+// 앱 안의 사진은 모두 이걸로 크게 봐요. (사진이 data: 주소라 window.open 으로 새 창을 열면 빈 흰 화면이 떠요)
 function showLightbox(src, at) {
-  const lb = h('div', { class: 'lightbox', onclick: () => lb.remove() },
+  const close = () => { window.removeEventListener('hashchange', close); lb.remove(); }; // 뒤로 가기로 화면이 바뀌면 같이 닫힘
+  window.addEventListener('hashchange', close);
+  const lb = h('div', { class: 'lightbox', onclick: close },
     h('img', { src, alt: '' }),
     h('button', { class: 'lb-save', 'aria-label': t("저장"), html: SAVE_IC, onclick: (e) => { e.stopPropagation(); saveMedia(src, 'photo', at); } }));
   document.body.append(lb);
@@ -5879,7 +5882,7 @@ function thCard(p, { detail = false, onDeleted } = {}) {
         h('span', { class: 'th-time' }, relAgo(p.createdAt)),
         h('button', { type: 'button', class: 'th-more', 'aria-label': t("더 보기"), html: TH_IC.more, onclick: (e) => { e.preventDefault(); e.stopPropagation(); thMenu(p, onDeleted); } })),
       p.text ? thRichText(p.text) : '',
-      p.image ? h('img', { class: 'th-img', src: p.image, alt: '', loading: 'lazy', onclick: (e) => { if (detail) { e.preventDefault(); window.open(p.image, '_blank'); } } }) : '',
+      p.image ? h('img', { class: 'th-img', src: p.image, alt: '', loading: 'lazy', onclick: (e) => { e.preventDefault(); e.stopPropagation(); showLightbox(p.image, p.createdAt); } }) : '',
       p.video ? videoThumb(p.video, () => openVideoViewer(p.video, () => loadChunks(collection(db, 'tmedia'), p.video.id, p.video.n, p.video.type)), 'th-vid') : '',
       h('div', { class: 'th-acts' }, like,
         h('span', { class: 'th-act', html: TH_IC.reply + (p.replyCount ? `<span>${p.replyCount}</span>` : '') }),
@@ -6467,7 +6470,7 @@ function cardVal(x) {
   if (typeof x === 'number') return fmtNum(x);
   if (Array.isArray(x)) return tt(String(x[0]), ...x.slice(1, 6).map(cardVal));
   if (typeof x === 'object') {
-    if (Array.isArray(x.m)) { const v = Number(x.m[1]) || 0; return x.m[0] === 'KR' || !SAL_INTL[x.m[0]] ? fmtWon(v) : fmtCur(x.m[0], v); }
+    if (Array.isArray(x.m)) { const v = Number(x.m[1]) || 0; return x.m[0] === 'KR' || !SAL_INTL[x.m[0]] ? fmtWon(v) : fmtCur(x.m[0], v, x.m[2]); }
     if (x.mon) { const [y, m] = String(x.mon).split('-').map(Number); return new Date(y, m - 1, 1).toLocaleDateString(LOCALE, { month: 'long' }); }
     return '';
   }
@@ -6487,6 +6490,8 @@ function miniCardEl(c) {
 // 메시지함·알림 미리보기 (저장되는 글자라 한국어 원문). 월급은 금액을 넣지 않아요 — 잠금 화면 알림에 보일 수 있어서
 function cardPreview(c) {
   const d = cardData(c);
+  const dm = d.v?.m; // 한국 밖의 더치페이: 통화 기호를 붙여서
+  if (c.k === 'dutch' && dm && dm[0] !== 'KR' && SAL_INTL[dm[0]]) return tk("💸 더치페이{0}, 1인당 {1}", d.t ? ` · ${d.t}` : '', SAL_INTL[dm[0]].sym + Number(dm[1] || 0).toLocaleString('en-US', { minimumFractionDigits: Number(dm[1]) % 1 ? 2 : 0, maximumFractionDigits: 2 }));
   if (c.k === 'dutch') return tk("💸 더치페이{0}: 1인당 {1}원", d.t ? ` · ${d.t}` : '', Number(d.v?.m?.[1] || 0).toLocaleString('en-US'));
   if (c.k === 'calc') return tk("🧮 계산 결과: {0}", typeof d.v === 'number' ? Number(d.v.toPrecision(12)).toLocaleString('en-US', { maximumFractionDigits: 10 }) : '');
   if (c.k === 'unit') return "📏 단위 변환 결과";
@@ -6822,48 +6827,89 @@ function fxConv(pane) {
 }
 
 // ── 더치페이 ─────────────────────────────────────────────────────────
+// 나라마다 다른 점만 여기에 적어요. 금액은 소수점 오차가 없게 가장 작은 단위(센트·펀, 정수 통화는 그대로)의 정수로 바꿔 계산해요.
+//  scale: 1이면 정수 통화, 100이면 소수 둘째 자리까지 / units: 끝자리 맞추기 / extra: 총액에 더하는 것 (미국·인도 팁, 대만 서비스료)
+const DUTCH = {
+  KR: { scale: 1, units: [1, 10, 100, 1000], unit: 100 },
+  US: { scale: 100, units: [0.01, 0.25, 1, 5], unit: 0.01, extra: "팁", rates: [0, 15, 18, 20, 25] },
+  CN: { scale: 100, units: [0.01, 0.1, 1, 10], unit: 0.01 },
+  TW: { scale: 1, units: [1, 5, 10, 100], unit: 1, extra: "서비스료", rates: [0, 10] },
+  IN: { scale: 1, units: [1, 5, 10, 50], unit: 1, extra: "팁", rates: [0, 5, 10, 15] },
+};
+const DUTCH_REGION_KEY = 'mini.dutchRegion';
+const dutchState = {}; // 나라별 입력값 (화면을 오가도 유지)
 function miniDutch(body) {
-  let people = 2, unit = 100;
-  const what = h('input', { class: 'field', placeholder: t("어디에 쓴 돈인가요? (선택)"), maxlength: '30' });
-  const amt = h('input', { class: 'field dutch-amt', inputmode: 'numeric', placeholder: '0', maxlength: '15' });
+  let R = lsGet(DUTCH_REGION_KEY); // 처음엔 사용 언어에 맞는 나라
+  if (!DUTCH[R]) R = { ko: 'KR', en: 'US', zh: 'CN', zht: 'TW', hi: 'IN' }[LANG] || 'KR';
+  const region = h('div', { class: 'mini-chips sal-region' });
+  const pane = h('div', {});
+  const show = (x) => {
+    R = x;
+    region.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.r === R));
+    pane.replaceChildren(); dutchPane(pane, R);
+  };
+  for (const [k, f, n] of SAL_REGIONS) region.append(h('button', { type: 'button', 'data-r': k, onclick: () => { lsSet(DUTCH_REGION_KEY, k); show(k); } }, `${f} ${t(n)}`));
+  body.append(region, pane);
+  show(R);
+  requestAnimationFrame(() => region.querySelector('.on')?.scrollIntoView({ inline: 'center', block: 'nearest' }));
+}
+// 1인당 금액 나누기 (모두 가장 작은 단위의 정수). 나머지는 다른 사람들 몫을 단위로 올리고, 결제한 사람이 남은 만큼만 내요
+function dutchSplit(sum, people, unit) {
+  let each = Math.ceil(sum / people / unit) * unit, payer = sum - each * (people - 1);
+  if (payer < 0) { each = Math.floor(sum / people / unit) * unit; payer = sum - each * (people - 1); }
+  return { each, payer };
+}
+function dutchPane(body, R) {
+  const C = DUTCH[R], S = (dutchState[R] ||= { people: 2, unit: C.unit, rate: 0, amt: '', memo: '' });
+  const money = (v) => fmtCur(R, v / C.scale, C.scale === 100 ? 2 : undefined);
+  const spec = (v) => ({ m: C.scale === 100 ? [R, v / C.scale, 2] : [R, v / C.scale] });
+  const what = h('input', { class: 'field', placeholder: t("어디에 쓴 돈인가요? (선택)"), maxlength: '30', value: S.memo });
+  const amt = h('input', { class: 'field dutch-amt', inputmode: C.scale === 100 ? 'decimal' : 'numeric', placeholder: '0', maxlength: '15', value: S.amt });
   const cnt = h('div', { class: 'dutch-cnt' });
-  const units = h('div', { class: 'mini-chips' });
+  const units = h('div', { class: 'mini-chips' }), rates = h('div', { class: 'mini-chips' });
   const res = h('div', { class: 'dutch-res' });
-  const total = () => parseInt(amt.value.replace(/[^0-9]/g, ''), 10) || 0;
+  const total = () => Math.round((parseFloat(amt.value.replace(/[^0-9.]/g, '')) || 0) * C.scale);
+  // 쉼표를 넣어 주되, 소수점을 치는 중('12.')에는 지우지 않게
+  const tidy = () => {
+    const [i, ...f] = amt.value.replace(C.scale === 100 ? /[^0-9.]/g : /[^0-9]/g, '').split('.');
+    if (!i && !f.length) { amt.value = ''; return; }
+    amt.value = Number(i || 0).toLocaleString(R === 'IN' ? 'en-IN' : 'en-US') + (f.length ? `.${f.join('').slice(0, 2)}` : '');
+  };
   let text = '';
   const calc = () => {
+    Object.assign(S, { amt: amt.value, memo: what.value });
+    const people = S.people, bill = total();
     cnt.textContent = tt("{0}명", people);
-    units.querySelectorAll('button').forEach((b) => b.classList.toggle('on', +b.dataset.u === unit));
-    const tv = total();
-    if (!tv) { res.replaceChildren(h('div', { class: 'dutch-hint' }, t("금액을 넣으면 1인당 금액을 계산해 드려요."))); text = ''; return; }
-    // 나머지는 다른 사람들 몫을 단위로 올리고, 총무(결제한 사람)가 남은 만큼만 내요
-    let each = Math.ceil(tv / people / unit) * unit, payer = tv - each * (people - 1);
-    if (payer < 0) { each = Math.floor(tv / people / unit) * unit; payer = tv - each * (people - 1); }
-    const even = payer === each;
-    const card = () => mkCard('dutch', { t: what.value.trim().slice(0, 30), l: ["1인당"], v: { m: ['KR', each] },
-      r: [[["총 금액"], { m: ['KR', tv] }], [["인원"], ["{0}명", people]], ...(even ? [] : [[["결제한 사람 몫"], { m: ['KR', payer] }]])] });
+    units.querySelectorAll('button').forEach((b) => b.classList.toggle('on', +b.dataset.u === S.unit));
+    rates.querySelectorAll('button').forEach((b) => b.classList.toggle('on', +b.dataset.p === S.rate));
+    if (!bill) { res.replaceChildren(h('div', { class: 'dutch-hint' }, t("금액을 넣으면 1인당 금액을 계산해 드려요."))); text = ''; return; }
+    const add = Math.round(bill * S.rate / 100), sum = bill + add;
+    const { each, payer } = dutchSplit(sum, people, Math.round(S.unit * C.scale));
+    const even = payer === each, memo = what.value.trim().slice(0, 30);
+    const card = () => mkCard('dutch', { t: memo, l: ["1인당"], v: spec(each), r: [
+      ...(add ? [[["계산서 금액"], spec(bill)], [["{0} {1}%", [C.extra], S.rate], spec(add)]] : []),
+      [["총 금액"], spec(sum)], [["인원"], ["{0}명", people]], ...(even ? [] : [[["결제한 사람 몫"], spec(payer)]])] });
     res.replaceChildren(
-      h('div', { class: 'dutch-big' }, h('span', {}, t("1인당")), h('b', {}, fmtWon(each))),
-      even ? h('div', { class: 'dutch-sub' }, tt("{0}명이 똑같이 {1}씩 내면 돼요.", people, fmtWon(each)))
-        : h('div', { class: 'dutch-sub' }, tt("{0}명은 {1}, 결제한 사람은 {2}만 내면 딱 맞아요.", people - 1, fmtWon(each), fmtWon(payer))),
+      h('div', { class: 'dutch-big' }, h('span', {}, t("1인당")), h('b', {}, money(each))),
+      add ? h('div', { class: 'dutch-sub' }, `${money(bill)} + ${t(C.extra)} ${S.rate}% ${money(add)} = ${money(sum)}`) : '',
+      h('div', { class: 'dutch-sub' }, even ? tt("{0}명이 똑같이 {1}씩 내면 돼요.", people, money(each))
+        : tt("{0}명은 {1}, 결제한 사람은 {2}만 내면 딱 맞아요.", people - 1, money(each), money(payer))),
       cardSendBtn(card),
       h('div', { class: 'dutch-btns' },
         h('button', { class: 'btn', onclick: () => copyText(text) }, t("복사하기")),
         navigator.share ? h('button', { class: 'btn', onclick: () => navigator.share({ text }).catch(() => {}) }, t("공유하기")) : null));
-    text = tt("💸 더치페이{0}\n총 {1} / {2}명\n1인당 {3}", what.value.trim() ? ` · ${what.value.trim()}` : '', fmtWon(tv), people, fmtWon(each)) + (even ? '' : tt("\n(결제한 사람은 {0})", fmtWon(payer)));
+    text = tt("💸 더치페이{0}\n총 {1} / {2}명\n1인당 {3}", memo ? ` · ${memo}` : '', money(sum) + (add ? ` (${t(C.extra)} ${S.rate}%)` : ''), people, money(each)) + (even ? '' : tt("\n(결제한 사람은 {0})", money(payer)));
   };
-  amt.addEventListener('input', () => {
-    const t = total();
-    amt.value = t ? t.toLocaleString(LOCALE) : '';
-    calc();
-  });
+  amt.addEventListener('input', () => { tidy(); calc(); });
   what.addEventListener('input', calc);
-  const step = (d) => { people = Math.min(99, Math.max(2, people + d)); calc(); };
-  for (const u of [1, 10, 100, 1000]) units.append(h('button', { type: 'button', 'data-u': u, onclick: () => { unit = u; calc(); } }, tt("{0}원", u.toLocaleString(LOCALE))));
+  const step = (d) => { S.people = Math.min(99, Math.max(2, S.people + d)); calc(); };
+  for (const u of C.units) units.append(h('button', { type: 'button', 'data-u': u, onclick: () => { S.unit = u; calc(); } }, money(Math.round(u * C.scale))));
+  for (const p of C.rates || []) rates.append(h('button', { type: 'button', 'data-p': p, onclick: () => { S.rate = p; calc(); } }, p ? `${p}%` : t("없음")));
   body.append(
     h('div', { class: 'mini-card' },
-      h('div', { class: 'label', style: 'margin-top:0' }, t("총 금액")),
-      h('div', { class: 'dutch-amt-row' }, amt, h('span', {}, t("원"))),
+      h('div', { class: 'label', style: 'margin-top:0' }, t(C.extra ? "계산서 금액" : "총 금액")),
+      h('div', { class: 'dutch-amt-row' }, amt, h('span', {}, R === 'KR' ? t("원") : SAL_INTL[R].sym)),
+      C.extra ? h('div', { class: 'label' }, t(C.extra)) : '', C.extra ? rates : '',
       h('div', { class: 'label' }, t("인원")),
       h('div', { class: 'dutch-step' }, h('button', { type: 'button', class: 'dutch-pm', 'aria-label': t("한 명 빼기"), onclick: () => step(-1) }, '−'), cnt,
         h('button', { type: 'button', class: 'dutch-pm', 'aria-label': t("한 명 더하기"), onclick: () => step(1) }, '+')),
@@ -7159,11 +7205,11 @@ const SAL_REGIONS = [['KR', '🇰🇷', '한국'], ['US', '🇺🇸', '미국'],
 const SAL_REGION_KEY = 'mini.salRegion';
 let salRegion = lsGet(SAL_REGION_KEY) || ({ ko: 'KR', en: 'US', zh: 'CN', zht: 'TW', hi: 'IN' }[LANG] || 'KR');
 if (!SAL_REGIONS.some(([c]) => c === salRegion)) salRegion = 'KR';
-function fmtCur(R, v) {
+function fmtCur(R, v, dec) { // dec: 소수 자리 (더치페이처럼 끝자리까지 보여야 할 때)
   if (R === 'KR') return fmtWon(v);
   const P = SAL_INTL[R];
   if (P.cur === 'TWD') return `${v < 0 ? '-' : ''}NT$${Math.round(Math.abs(v)).toLocaleString(LOCALE)}`; // 대만 달러는 '$'와 헷갈리지 않게 NT$
-  try { return new Intl.NumberFormat(LOCALE, { style: 'currency', currency: P.cur, currencyDisplay: 'narrowSymbol', maximumFractionDigits: P.cur === 'USD' ? 2 : 0, minimumFractionDigits: P.cur === 'USD' && Math.round(v * 100) % 100 ? 2 : 0 }).format(v); }
+  try { return new Intl.NumberFormat(LOCALE, { style: 'currency', currency: P.cur, currencyDisplay: 'narrowSymbol', maximumFractionDigits: P.cur === 'USD' || dec ? 2 : 0, minimumFractionDigits: (P.cur === 'USD' || dec) && Math.round(v * 100) % 100 ? 2 : 0 }).format(v); }
   catch { return P.sym + Math.round(v).toLocaleString(LOCALE); }
 }
 const salProg = (x, br) => { let tax = 0, prev = 0; for (const [lim, r] of br) { if (x <= prev) break; tax += (Math.min(x, lim) - prev) * r; prev = lim; } return tax; };
@@ -7736,7 +7782,7 @@ function viewQADetail(qid) {
         st === 'open' ? h('span', { class: 'qa-tag due' }, `⏱ ${qaLeft(q.dueAt)}`) : h('span', { class: `qa-tag ${QA_BADGE[st][1]}` }, QA_BADGE[st][0]),
         st === 'choosing' ? h('span', { class: 'qa-tag due' }, tt("채택 기간 {0}", qaLeft(qaPickEnd(q)))) : ''),
       q.body ? h('div', { class: 'qa-d-body' }, q.body) : '',
-      q.image ? h('img', { class: 'qa-d-img', src: q.image, alt: t("문제 사진"), onclick: () => window.open(q.image, '_blank') }) : '',
+      q.image ? h('img', { class: 'qa-d-img', src: q.image, alt: t("문제 사진"), onclick: () => showLightbox(q.image, q.createdAt) }) : '',
       st === 'expired' || st === 'cancelled' ? h('div', { class: 'qa-note' }, mine ? tt("답변이 없어 {0}를 돌려받았어요.", fmtP(q.bounty)) : t("답변 없이 기한이 끝나 질문자에게 포인트가 돌아갔어요.")) : '',
       st === 'choosing' ? h('div', { class: 'qa-note pick' }, mine
         ? tt("답변 기한이 끝났어요. {0} 안에 채택해 주세요. 안 고르면 첫 답변자에게 자동으로 지급돼요.", qaLeftShort(qaPickEnd(q)))
@@ -7748,7 +7794,7 @@ function viewQADetail(qid) {
           acc ? h('div', { class: 'qa-acc' }, tt("✅ {0} · {1} 지급", q.auto ? t("자동 채택된 답변 (첫 답변)") : t("채택된 답변"), fmtP(q.payout))) : '',
           h('a', { class: 'qa-ans-u', href: `#/u/${a.uid}` }, avatar(u, 32), h('b', {}, u.username), h('span', {}, relAgo(a.createdAt))),
           h('div', { class: 'qa-ans-t' }, a.text),
-          a.image ? h('img', { class: 'qa-d-img', src: a.image, alt: t("답변 사진"), onclick: () => window.open(a.image, '_blank') }) : '',
+          a.image ? h('img', { class: 'qa-d-img', src: a.image, alt: t("답변 사진"), onclick: () => showLightbox(a.image, a.createdAt) }) : '',
           canAccept ? h('button', { class: 'btn primary qa-accept', onclick: () => accept(a) }, t("이 답변 채택하기")) : '');
       }) : [h('div', { class: 'qa-ans-empty' }, st === 'open' ? t("아직 답변이 없어요. 첫 번째로 풀어 보세요!") : t("답변이 없었어요."))]));
     // 아래 고정 막대 (당근마켓처럼: 왼쪽 가격, 오른쪽 버튼)
