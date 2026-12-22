@@ -450,7 +450,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '17.4';
+const APP_VERSION = '17.5';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -645,6 +645,20 @@ function quickArt(kind, cls = '') {
   return el;
 }
 
+// ── 부드럽게 사라지기: 시트·토스트는 .remove() 해도 닫히는 애니메이션이 끝난 뒤에 빠져요 ──
+const REDUCED = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+{
+  const rawRemove = Element.prototype.remove;
+  Element.prototype.remove = function () {
+    const c = this.classList;
+    if (c && this.isConnected && !this.__closing && (c.contains('sheet-back') || c.contains('toast')) && !REDUCED()) {
+      this.__closing = true; c.add('closing');
+      setTimeout(() => rawRemove.call(this), c.contains('toast') ? 220 : 250);
+      return;
+    }
+    rawRemove.call(this);
+  };
+}
 function toast(msg, ms = 2400, onclick = null) {
   const t = h('div', { class: 'toast' + (onclick ? ' clickable' : ''), onclick: onclick ? () => { t.remove(); onclick(); } : null }, msg);
   document.body.append(t);
@@ -875,11 +889,15 @@ function svFlush() {
 }
 window.addEventListener('popstate', svFlush);
 
+// 화면 넘김 방향: 1 = 앞으로(오른쪽에서 밀려 들어옴), -1 = 뒤로, 'tab' = 탭끼리(살짝 페이드)
+let navDir = null;
+window.addEventListener('popstate', () => { if (navDir === null) navDir = -1; });
 function go(hash, opts = {}) {
   if (svBackPending) { svQueued = [hash, opts]; return; }
   const { replace = false } = opts;
   const cur = location.hash || HOME;
   if (hash === cur) { route(); return; }
+  navDir = tabOfHash(hash) && tabOfHash(cur) ? 'tab' : (opts.back || isHome(hash)) ? -1 : 1;
   if (isHome(hash)) {
     navStack.length = 0;
     if (history.state && history.state.fromHome) history.back(); // 쌓인 기록 없이 메시지함으로
@@ -894,8 +912,8 @@ function go(hash, opts = {}) {
 
 function goBack() {
   const prev = navStack.pop();
-  if (!prev || isHome(prev)) go(HOME);
-  else go(prev, { replace: true });
+  if (!prev || isHome(prev)) go(HOME, { back: true });
+  else go(prev, { replace: true, back: true });
 }
 
 // 앱 안의 모든 링크(<a href="#/...">)도 위 규칙대로 이동
@@ -2220,6 +2238,41 @@ function openFocusSheet() {
   sync(false);
 }
 
+let pushOld = null;
+// iOS처럼: 앞으로 가면 새 화면이 오른쪽에서 덮고 이전 화면은 살짝 왼쪽으로 · 뒤로 가면 반대로
+function pushTransition(view, po, el) {
+  const { el: old, dir, scrolls } = po;
+  view.replaceChildren(el);
+  if (dir === 'tab') { // 탭끼리는 흐림→선명 페이드만 (빠르게)
+    el.animate([{ opacity: 0.35, filter: 'blur(2px)' }, { opacity: 1, filter: 'blur(0)' }], { duration: 220, easing: 'ease-out' });
+    return;
+  }
+  const ghost = h('div', { class: 'push-ghost' });
+  ghost.append(old);
+  view.append(ghost);
+  scrolls.forEach(([e, t]) => { e.scrollTop = t; });
+  const D = 460, E = 'cubic-bezier(.32,.72,0,1)';
+  const bgFix = getComputedStyle(el).backgroundColor === 'rgba(0, 0, 0, 0)';
+  if (bgFix) el.style.background = 'var(--bg)';
+  let a;
+  if (dir === 1) {
+    ghost.style.zIndex = '-1';
+    el.classList.add('push-shadow');
+    a = el.animate([{ transform: 'translate3d(100%,0,0)' }, { transform: 'translate3d(0,0,0)' }], { duration: D, easing: E });
+    ghost.animate([{ transform: 'translate3d(0,0,0)', opacity: 1 }, { transform: 'translate3d(-28%,0,0)', opacity: 0.55 }], { duration: D, easing: E, fill: 'forwards' });
+  } else {
+    ghost.style.zIndex = '2';
+    ghost.classList.add('push-shadow');
+    a = ghost.animate([{ transform: 'translate3d(0,0,0)' }, { transform: 'translate3d(100%,0,0)' }], { duration: D * 0.9, easing: E, fill: 'forwards' });
+    el.animate([{ transform: 'translate3d(-28%,0,0)', opacity: 0.55 }, { transform: 'translate3d(0,0,0)', opacity: 1 }], { duration: D * 0.9, easing: E });
+  }
+  let finished = false;
+  const done = () => { if (finished) return; finished = true; ghost.remove(); el.classList.remove('push-shadow'); if (bgFix) el.style.background = ''; };
+  a.onfinish = done; a.oncancel = done;
+  setTimeout(done, D + 200);
+}
+
+
 function route() {
   if (!me) return;
   syncSide();
@@ -2229,6 +2282,11 @@ function route() {
   // 메시지함에서 누른 대화로 들어가는 중이면, 메시지함 화면을 잠깐 남겨 둠 (빨려 들어가는 효과용)
   zoomOld = zoomFrom && Date.now() - zoomFrom.at < 1500 && location.hash === zoomFrom.href ? view.firstElementChild : null;
   if (zoomOld) zoomVR = view.getBoundingClientRect();
+  // 앞/뒤로 넘어갈 때 이전 화면을 잠깐 남겨 두고 같이 움직여요
+  const oldEl = view.firstElementChild;
+  pushOld = !zoomOld && navDir && oldEl && !oldEl.classList.contains('tab-snap') && !oldEl.classList.contains('swiping-back') && !isSplit() && !REDUCED()
+    ? { el: oldEl, dir: navDir, at: Date.now(), scrolls: [...oldEl.querySelectorAll('.scroll')].map((e) => [e, e.scrollTop]) } : null;
+  navDir = null;
   if (shownTab && view.firstElementChild && !view.firstElementChild.classList.contains('tab-snap')) snapTab(shownTab, view.firstElementChild);
   shownTab = null;
   view.replaceChildren();
@@ -2298,6 +2356,8 @@ function mount(el) {
   if (zoomFrom && Date.now() - zoomFrom.at < 1500 && location.hash === zoomFrom.href && old
       && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) { zoomIntoChat(view, old, el); return; }
   zoomFrom = null; zoomOld = null;
+  const po = pushOld; pushOld = null;
+  if (po && !tabEnterDir && Date.now() - po.at < 1500) { pushTransition(view, po, el); return; }
   view.replaceChildren(el);
   // 옆 탭으로 넘어온 경우: 새 화면이 옆에서 미끄러져 들어옴
   if (tabEnterDir) {
@@ -2305,9 +2365,9 @@ function mount(el) {
     el.style.transition = 'none';
     el.style.transform = `translate3d(${dir * 100}%,0,0)`;
     requestAnimationFrame(() => requestAnimationFrame(() => {
-      el.style.transition = 'transform .26s cubic-bezier(.2,.8,.25,1)';
+      el.style.transition = 'transform .42s var(--ios)';
       el.style.transform = '';
-      setTimeout(() => { el.style.transition = ''; }, 300);
+      setTimeout(() => { el.style.transition = ''; }, 460);
     }));
   }
 }
@@ -4766,6 +4826,16 @@ function viewChat(cid) {
     if (!footer.contains(composer)) footer.replaceChildren(composer);
   }
 
+  // 새로 온 말풍선만 통 튀어 오르게 (처음 그릴 때와 다시 그릴 때는 그대로)
+  const animSeen = new Set(); let animReady = false, myAnimCredit = 0;
+  const animClass = (m, mine) => {
+    if (animSeen.has(m.id)) return '';
+    animSeen.add(m.id);
+    if (!animReady) return '';
+    if (mine && !m.pending && myAnimCredit > 0) { myAnimCredit--; return ''; } // 보내는 중 → 보낸 메시지로 바뀔 때 두 번 튀지 않게
+    if (mine && m.pending) myAnimCredit++;
+    return mine ? ' msg-in-me' : ' msg-in';
+  };
   function renderMessages(forceBottom = false) {
     const nearBottom = distFromBottom < 120;
     const prevTop = msgBox.scrollTop;
@@ -4810,7 +4880,7 @@ function viewChat(cid) {
         prevSender = null;
       }
       prevTime = tv;
-      if (m.system) { frag.append(h('div', { class: 'system' }, tAuto(m.text))); prevSender = null; return; }
+      if (m.system) { frag.append(h('div', { class: 'system' + animClass(m, false) }, tAuto(m.text))); prevSender = null; return; }
 
       const mine = m.senderId === me.uid;
       const next = all[i + 1];
@@ -4857,7 +4927,7 @@ function viewChat(cid) {
         m.editedAt ? h('div', { class: 'edited-tag' }, t("수정됨")) : null,
         bubble,
         reactionPill(m));
-      const row = h('div', { class: 'msg' + (mine ? ' me' : '') + (stuckPlane ? ' plane-stuck' : '') + (firstOfRun || m.replyTo || m.story ? ' gap-top' : '') + (m.pending ? ' sending' : '') });
+      const row = h('div', { class: 'msg' + (mine ? ' me' : '') + (stuckPlane ? ' plane-stuck' : '') + (firstOfRun || m.replyTo || m.story ? ' gap-top' : '') + (m.pending ? ' sending' : '') + animClass(m, mine) });
       row.dataset.id = m.id;
       if (!mine) {
         // 상대 프로필 사진을 누르면 그 사람 프로필로
@@ -4889,6 +4959,7 @@ function viewChat(cid) {
     });
 
     msgBox.replaceChildren(frag);
+    animReady = true;
     updateTyping(true);
     reapplySwipe();
     // 다시 그려도 스크롤이 맨 위로 튀지 않게: 아래에 있었으면 맨 아래로, 아니면 보던 자리로

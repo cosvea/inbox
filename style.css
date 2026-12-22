@@ -2788,3 +2788,70 @@ html:lang(hi) body { line-height: 1.45; }
 /* 월급 계산기: 기준 나라 칩 (17.3) */
 .sal-region { margin: 2px 0 8px; }
 .sal-region button { height: 32px; padding: 0 12px; font-size: 13px; }
+
+/* =====================================================================
+   부드러운 모션 (17.5) — 스프링으로 통통, 흐림→선명, 눌림 반응
+   ===================================================================== */
+:root {
+  --bounce: linear(0, 0.027, 0.098, 0.198, 0.315, 0.437, 0.557, 0.67, 0.771, 0.858, 0.93, 0.988, 1.031, 1.062, 1.082, 1.092, 1.095, 1.092, 1.085, 1.076, 1.065, 1.053, 1.042, 1.031, 1.021, 1.013, 1.006, 1.001, 0.997, 0.994, 0.992, 0.991, 0.991, 0.991, 0.992, 0.993, 0.994, 0.995, 0.996, 0.997, 1); /* 703ms */
+  --spring: linear(0, 0.018, 0.064, 0.129, 0.206, 0.29, 0.375, 0.458, 0.538, 0.612, 0.679, 0.74, 0.793, 0.838, 0.878, 0.91, 0.937, 0.96, 0.977, 0.991, 1.001, 1.009, 1.014, 1.017, 1.019, 1.02, 1.02, 1.019, 1.018, 1.016, 1.015, 1.013, 1.011, 1.01, 1.008, 1.007, 1.006, 1.004, 1.004, 1.003, 1); /* 566ms */
+  --ios: cubic-bezier(.32,.72,0,1);
+  --out: cubic-bezier(.2,.8,.2,1);
+}
+@supports not (transition-timing-function: linear(0, 1)) {
+  :root { --bounce: cubic-bezier(.34,1.45,.64,1); --spring: cubic-bezier(.22,1.12,.36,1); }
+}
+#view { isolation: isolate; }
+
+/* 누르면 살짝 눌렸다가 통 튀어나옴 (scale 속성이라 기존 transform과 안 겹쳐요) */
+.btn, .icon-btn, .menu-item, .sheet-item, .set-row, .conv-row, .cv-row, .mini-chips button, .mini-seg button,
+.th-act, .dutch-pm, .alba-d, .alba-wk button, .lang-btn, .fab, .th-fab, .tabs .tab, .story-item, .mini-tile {
+  transition: scale .45s var(--bounce), background-color .2s ease, color .2s ease, opacity .2s ease;
+}
+.btn:active, .icon-btn:active, .menu-item:active, .sheet-item:active, .mini-chips button:active, .mini-seg button:active,
+.th-act:active, .dutch-pm:active, .alba-d:active, .alba-wk button:active, .lang-btn:active, .fab:active, .th-fab:active,
+.tabs .tab:active, .story-item:active, .mini-tile:active {
+  scale: .94; transition: scale .12s var(--out), background-color .2s ease;
+}
+.set-row:active, .conv-row:active, .cv-row:active { scale: .985; transition: scale .12s var(--out), background-color .2s ease; }
+.mini-seg button.on, .mini-chips button.on { transition: scale .45s var(--bounce), background-color .3s var(--out), color .3s var(--out), box-shadow .3s var(--out); }
+
+/* 아래에서 올라오는 시트: 스프링으로 올라오고, 닫을 땐 부드럽게 내려감 */
+.sheet-back { animation: backIn .28s var(--out) both; }
+.sheet-back > .sheet, .sheet-back > .qa-sheet { animation: sheetSpring .62s var(--spring) both; }
+.sheet-back.closing { animation: backOut .24s ease forwards; pointer-events: none; }
+.sheet-back.closing > * { animation: sheetDown .26s cubic-bezier(.4,0,1,1) forwards; }
+@keyframes backIn { from { background-color: rgba(0,0,0,0); } }
+@keyframes backOut { to { background-color: rgba(0,0,0,0); } }
+@keyframes sheetSpring { from { transform: translateY(105%); } to { transform: none; } }
+@keyframes sheetDown { from { transform: none; } to { transform: translateY(105%); } }
+
+/* 토스트: 흐릿하게 작아졌다가 통 튀어 나오고, 사라질 땐 스르르 */
+.toast { animation: toastIn .5s var(--bounce) both; }
+.toast.closing { animation: toastOut .22s ease forwards; pointer-events: none; }
+@keyframes toastIn { from { opacity: 0; transform: translate(-50%, 16px) scale(.86); filter: blur(6px); } to { opacity: 1; transform: translate(-50%, 0); filter: none; } }
+@keyframes toastOut { to { opacity: 0; transform: translate(-50%, 8px) scale(.94); filter: blur(4px); } }
+
+/* 채팅: 새 말풍선이 입력창에서 통 튀어 오르듯 · 받은 말풍선은 흐림→선명 */
+.msg.msg-in-me > *:not(.msg-time) { animation: bubbleMe .62s var(--bounce) both; transform-origin: 100% 100%; }
+.msg.msg-in > *:not(.msg-time) { animation: bubbleIn .56s var(--spring) both; transform-origin: 0 100%; }
+.system.msg-in { animation: fadeBlur .45s ease both; }
+@keyframes bubbleMe { from { opacity: 0; transform: translateY(18px) scale(.55); filter: blur(8px); } 40% { opacity: 1; } to { opacity: 1; transform: none; filter: none; } }
+@keyframes bubbleIn { from { opacity: 0; transform: translateY(10px) scale(.82); filter: blur(6px); } to { opacity: 1; transform: none; filter: none; } }
+@keyframes fadeBlur { from { opacity: 0; filter: blur(4px); } }
+/* 사진·카드(설문·약속·돌림판·파일)는 흐릿하게 커지며 선명해짐 */
+.msg.msg-in-me .bubble.img, .msg.msg-in .bubble.img, .msg.msg-in-me .bubble.rich, .msg.msg-in .bubble.rich,
+.msg.msg-in-me .bubble.video-msg, .msg.msg-in .bubble.video-msg, .msg.msg-in-me .bubble.file-msg, .msg.msg-in .bubble.file-msg {
+  animation: bloom .8s var(--spring) both;
+}
+@keyframes bloom { from { filter: blur(14px) saturate(1.6); transform: scale(.9); opacity: .2; } 60% { opacity: 1; } to { filter: none; transform: none; opacity: 1; } }
+
+/* 화면 넘김 그림자 (뒤에 남는 화면) */
+.push-ghost { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); pointer-events: none; overflow: hidden; }
+.push-ghost > * { flex: 1; min-height: 0; }
+.push-shadow { box-shadow: -18px 0 40px rgba(0,0,0,.14); }
+
+/* 모션 줄이기를 켠 사람에게는 움직임 최소화 */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0ms !important; transition-duration: .01ms !important; }
+}
