@@ -450,7 +450,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '17.9';
+const APP_VERSION = '17.10';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -3513,6 +3513,7 @@ function viewChat(cid) {
     if (m.wheel) return tk("🎡 돌림판: {0}", (m.wheel.o || [])[m.wheel.r] ?? '');
     if (m.lots) return `🎟️ ${m.lots.title || tk("제비뽑기")}`;
     if (m.meet) return tk("📅 약속 잡기{0}", m.meet.t ? `: ${m.meet.t}` : '');
+    if (m.card) return cardPreview(m.card);
     if (m.weather) return tk("{0} 날씨: {1}", WMO(m.weather.c)[0], m.weather.place || '');
     return '';
   }
@@ -5228,6 +5229,7 @@ function viewChat(cid) {
         : m.meet ? meetBubble(m)
         : m.wheel ? wheelBubble(m)
         : m.lots ? lotsBubble(m)
+        : m.card ? h('div', { class: 'bubble rich cweather' }, miniCardEl(m.card))
         : m.weather ? h('div', { class: 'bubble rich cweather' }, weatherCard(m.weather))
         : (m.quick && QUICK_KINDS[m.quick])
           ? h('div', { class: `bubble quick-msg q-${m.quick} lv${Math.min(3, Math.max(1, m.level || 1))}`, 'aria-label': QUICK_KINDS[m.quick].preview },
@@ -5311,10 +5313,12 @@ function viewChat(cid) {
     const first = !convLoaded;
     convLoaded = true;
     conv = s.exists() ? { id: cid, ...s.data({ serverTimestamps: 'estimate' }) } : null;
-    // 날씨 미니앱에서 '보내기'를 누르고 들어온 경우: 방이 준비되면 날씨 카드를 바로 보내요
-    if (first && conv && pendingWeatherShare?.cid === cid && pendingWeatherShare.w) {
-      const w = pendingWeatherShare.w; pendingWeatherShare = null;
-      setTimeout(() => send({ ext: { data: { weather: w }, preview: tk("{0} 날씨: {1}", WMO(w.c)[0], w.place || '') } }).catch((e) => { console.error(e); toast(t("보내지 못했어요")); }), 350);
+    // 미니앱에서 '보내기'를 누르고 들어온 경우: 방이 준비되면 카드를 바로 보내요
+    if (first && conv && pendingChatShare?.cid === cid) {
+      const { data, preview, text } = pendingChatShare; pendingChatShare = null;
+      setTimeout(() => send({ ext: { data, preview } })
+        .catch((e) => { if (text && e?.code === 'permission-denied') return send({ text }); throw e; }) // 서버 규칙이 아직 카드를 모르면 글로 대신 보냄
+        .catch((e) => { console.error(e); toast(t("보내지 못했어요")); }), 350);
     }
     if (unreadSince === null && conv) unreadSince = ms(conv.lastRead?.[me.uid]); // 읽음 처리 전에 한 번만
     if (!conv && !dmOtherUid) {
@@ -6451,15 +6455,92 @@ function weatherCard(w) {
       h('div', {}, h('div', { class: 'wxc-t' }, `${w.hi}° / ${w.lo}°`), h('div', { class: 'wxc-txt' }, txt))),
     h('div', { class: 'wxc-p' }, tt("비 올 확률 {0}%", w.p)));
 }
-// 미니앱 → 날씨 공유: 날짜 고르고 → 보낼 채팅 고르기
-let pendingWeatherShare = null;
+// ── 미니앱 카드 (더치페이 · 계산기 · 단위 · 환율 · 월급): 디엠 말풍선과 공유 미리보기에서 같이 써요 ──
+//  메시지에는 card { k: 종류, d: 내용(JSON 글자) } 로 담겨요. 새 미니앱이 생겨도 Firebase 규칙은 그대로 쓸 수 있어요.
+//  내용 { t: 메모, l: 작은 제목, v: 큰 값, r: [[이름, 값], …] } 의 값은 보는 사람 언어로 풀어요:
+//   '글자' → 그대로 / 숫자 → 1,234 / ['문구 {0}', 값…] → 번역 / { m: ['KR', 1000] } → 돈 / { mon: '2026-12' } → 12월
+const CARD_KINDS = {
+  dutch: ['💸', "더치페이"], calc: ['🧮', "계산기"], unit: ['📏', "단위 변환"], fx: ['💵', "환율"], sal: ['💰', "월급 계산기"],
+};
+function cardVal(x) {
+  if (x === null || x === undefined) return '';
+  if (typeof x === 'number') return fmtNum(x);
+  if (Array.isArray(x)) return tt(String(x[0]), ...x.slice(1, 6).map(cardVal));
+  if (typeof x === 'object') {
+    if (Array.isArray(x.m)) { const v = Number(x.m[1]) || 0; return x.m[0] === 'KR' || !SAL_INTL[x.m[0]] ? fmtWon(v) : fmtCur(x.m[0], v); }
+    if (x.mon) { const [y, m] = String(x.mon).split('-').map(Number); return new Date(y, m - 1, 1).toLocaleDateString(LOCALE, { month: 'long' }); }
+    return '';
+  }
+  return String(x);
+}
+function cardData(c) { try { const d = JSON.parse(c.d); return d && typeof d === 'object' ? d : {}; } catch { return {}; } }
+function miniCardEl(c) {
+  const [em, name] = CARD_KINDS[c.k] || ['🧩', "미니앱"], d = cardData(c);
+  const v = cardVal(d.v);
+  return h('div', { class: `wxc mcard k-${CARD_KINDS[c.k] ? c.k : 'etc'}` },
+    h('div', { class: 'wxc-top' }, h('span', {}, `${em} ${t(name)}`), h('span', { class: 'wxc-place' }, cardVal(d.t))),
+    d.l ? h('div', { class: 'mc-l' }, cardVal(d.l)) : null,
+    v ? h('div', { class: 'mc-v' + (v.length > 14 ? ' long' : '') }, v) : null,
+    Array.isArray(d.r) && d.r.length ? h('div', { class: 'mc-rows' }, d.r.slice(0, 10).map((row) => (Array.isArray(row) && row.length === 2
+      ? h('div', {}, h('span', {}, cardVal(row[0])), h('b', {}, cardVal(row[1]))) : null))) : null);
+}
+// 메시지함·알림 미리보기 (저장되는 글자라 한국어 원문). 월급은 금액을 넣지 않아요 — 잠금 화면 알림에 보일 수 있어서
+function cardPreview(c) {
+  const d = cardData(c);
+  if (c.k === 'dutch') return tk("💸 더치페이{0}: 1인당 {1}원", d.t ? ` · ${d.t}` : '', Number(d.v?.m?.[1] || 0).toLocaleString('en-US'));
+  if (c.k === 'calc') return tk("🧮 계산 결과: {0}", typeof d.v === 'number' ? Number(d.v.toPrecision(12)).toLocaleString('en-US', { maximumFractionDigits: 10 }) : '');
+  if (c.k === 'unit') return "📏 단위 변환 결과";
+  if (c.k === 'fx') return tk("💱 환율: {0}", String(d.v || ''));
+  if (c.k === 'sal') return "💰 월급 계산 결과";
+  return "🧩 미니앱 카드";
+}
+// 카드를 글로 (Firebase 규칙을 아직 안 올렸을 때 대신 보내요)
+function cardText(c) {
+  const [em, name] = CARD_KINDS[c.k], d = cardData(c);
+  return [`${em} ${t(name)}${d.t ? ` · ${cardVal(d.t)}` : ''}`, [cardVal(d.l), cardVal(d.v)].filter(Boolean).join(' '), ...(d.r || []).map(([l, v]) => `${cardVal(l)} ${cardVal(v)}`)].filter(Boolean).join('\n');
+}
+const mkCard = (k, d) => ({ k, d: JSON.stringify(d) });
+// '채팅방에 보내기' 버튼. make(): 지금 결과로 카드를 만들어요 (보낼 게 없으면 null) / chips(다시 그리기): 고를 게 있을 때
+function cardSendBtn(make, chips) {
+  return h('button', { class: 'btn primary block mc-send', type: 'button', onclick: () => {
+    if (!make()) { toast(t("먼저 계산할 값을 넣어 주세요")); return; }
+    const prev = h('div', { class: 'wxs-prev' });
+    const paint = () => prev.replaceChildren(miniCardEl(make()));
+    const top = chips ? [chips(paint), prev] : [prev];
+    paint();
+    openChatShare({ title: t("채팅방에 보내기"), sub: t("보낼 채팅을 눌러 주세요"), top,
+      pick: () => { const c = make(); return { data: { card: c }, preview: cardPreview(c), text: cardText(c) }; } });
+  } }, t("채팅방에 보내기"));
+}
+// 미니앱 → 채팅방에 카드 보내기 (모든 미니앱 공용): 채팅을 고르면 그 방으로 들어가면서 보내요
+//  pick()이 돌려주는 것: { data: 메시지에 담을 카드, preview: 메시지함 미리보기(한국어 원문), text: 카드를 못 보낼 때 대신 보낼 글 }
+let pendingChatShare = null;
+function openChatShare({ title, sub, top, pick }) {
+  const back = h('div', { class: 'sheet-back fixed' });
+  const close = () => back.remove();
+  back.addEventListener('click', (e) => { if (e.target === back) close(); });
+  const list = h('div', { class: 'wxs-list' });
+  const rows = convs.filter((c) => !isDeletedForMe(c) && !isRequestForMe(c)).sort((a, b) => ms(b.updatedAt) - ms(a.updatedAt)).slice(0, 30);
+  if (!rows.length) list.append(h('div', { class: 'qa-sheet-s' }, t("아직 대화가 없어요")));
+  for (const c of rows) {
+    const row = h('button', { class: 'sheet-item wxs-row', type: 'button', onclick: () => {
+      close();
+      pendingChatShare = { cid: c.id, ...pick() };
+      go(`#/c/${c.id}`);
+    } });
+    list.append(row);
+    convDisplay(c).then(({ title: name, users }) => row.replaceChildren(convAvatar(c, users.slice(0, 2), 36), h('span', {}, name))).catch(() => {});
+  }
+  back.append(h('div', { class: 'sheet qa-sheet wxs-sheet' },
+    h('div', { class: 'qa-sheet-t' }, title), h('div', { class: 'qa-sheet-s' }, sub),
+    ...top, h('div', { class: 'label' }, t("보낼 채팅")), list));
+  document.body.append(back);
+}
+// 날씨 공유: 날짜 고르고 → 보낼 채팅 고르기
 async function openWeatherShare() {
   let d = wxCached();
   if (!d) { try { d = await wxFetch(); } catch { toast(t("날씨를 불러오지 못했어요")); return; } }
   const dl = d.w.daily;
-  const back = h('div', { class: 'sheet-back fixed' });
-  const close = () => back.remove();
-  back.addEventListener('click', (e) => { if (e.target === back) close(); });
   let sel = dl.time[0];
   const chips = h('div', { class: 'mini-chips wxs-days no-swipe-back' });
   const prev = h('div', { class: 'wxs-prev' });
@@ -6469,23 +6550,10 @@ async function openWeatherShare() {
   };
   dl.time.forEach((ds, i) => chips.append(h('button', { type: 'button', 'data-d': ds, onclick: () => { sel = ds; paint(); } },
     `${WMO(dl.weather_code[i])[0]} ${i === 0 ? t("오늘") : i === 1 ? t("내일") : wxDateLabel(ds, { month: 'numeric', day: 'numeric', weekday: 'short' })}`)));
-  const list = h('div', { class: 'wxs-list' });
-  const rows = convs.filter((c) => !isDeletedForMe(c) && !isRequestForMe(c)).sort((a, b) => ms(b.updatedAt) - ms(a.updatedAt)).slice(0, 30);
-  if (!rows.length) list.append(h('div', { class: 'qa-sheet-s' }, t("아직 대화가 없어요")));
-  for (const c of rows) {
-    const row = h('button', { class: 'sheet-item wxs-row', type: 'button', onclick: () => {
-      close();
-      pendingWeatherShare = { cid: c.id, w: wxDay(sel, d) };
-      go(`#/c/${c.id}`);
-    } });
-    list.append(row);
-    convDisplay(c).then(({ title, users }) => row.replaceChildren(convAvatar(c, users.slice(0, 2), 36), h('span', {}, title))).catch(() => {});
-  }
-  back.append(h('div', { class: 'sheet qa-sheet wxs-sheet' },
-    h('div', { class: 'qa-sheet-t' }, t("날씨 공유하기")),
-    h('div', { class: 'qa-sheet-s' }, t("날짜를 고르고 보낼 채팅을 눌러 주세요 (최대 16일 뒤까지)")),
-    chips, prev, h('div', { class: 'label' }, t("보낼 채팅")), list));
-  document.body.append(back);
+  openChatShare({
+    title: t("날씨 공유하기"), sub: t("날짜를 고르고 보낼 채팅을 눌러 주세요 (최대 16일 뒤까지)"), top: [chips, prev],
+    pick: () => { const w = wxDay(sel, d); return { data: { weather: w }, preview: tk("{0} 날씨: {1}", WMO(w.c)[0], w.place || '') }; },
+  });
   paint();
   requestAnimationFrame(() => chips.querySelector('.on')?.scrollIntoView({ inline: 'center', block: 'nearest' }));
 }
@@ -6586,7 +6654,7 @@ function miniCalc(body) {
 }
 function calcPad(pane) {
   // 식은 [숫자, 기호, 숫자, ...] 로 들고 있다가 '=' 때 ×÷ 먼저 계산
-  let tk = [], done = false;
+  let tk = [], done = false, lastExpr = '';
   const exprEl = h('div', { class: 'calc-expr' }), outEl = h('div', { class: 'calc-out' }, '0');
   const isOp = (t) => ['+', '−', '×', '÷'].includes(t);
   const evalTk = (arr) => {
@@ -6599,6 +6667,7 @@ function calcPad(pane) {
     return ops.reduce((v, op, i) => (op === '+' ? v + nums[i + 1] : v - nums[i + 1]), nums[0]);
   };
   const showNum = (t) => { if (isOp(t)) return ` ${t} `; const [i, f] = t.split('.'); const neg = i.startsWith('-'); const n = Number(neg ? i.slice(1) : i || '0').toLocaleString(LOCALE); return (neg ? '-' : '') + n + (f !== undefined ? '.' + f : ''); };
+  const exprOf = (arr) => { const a = [...arr]; if (isOp(a[a.length - 1])) a.pop(); return a.map(showNum).join('').trim(); };
   const paint = () => {
     exprEl.textContent = tk.map(showNum).join('') || '';
     const v = evalTk(tk);
@@ -6609,7 +6678,7 @@ function calcPad(pane) {
   const press = (k) => {
     if (navigator.vibrate) try { navigator.vibrate(5); } catch { /* 무시 */ }
     if (k === 'C') { tk = []; done = false; return paint(); }
-    if (k === '=') { const v = evalTk(tk); if (!tk.length) return; tk = Number.isFinite(v) ? [String(Number(v.toPrecision(12)))] : []; done = true; paint(); if (!Number.isFinite(v)) outEl.textContent = t("정의되지 않음"); return; }
+    if (k === '=') { const v = evalTk(tk); if (!tk.length) return; if (!done) lastExpr = exprOf(tk); tk = Number.isFinite(v) ? [String(Number(v.toPrecision(12)))] : []; done = true; paint(); if (!Number.isFinite(v)) outEl.textContent = t("정의되지 않음"); return; }
     if (/^[0-9]$/.test(k) || k === '.') {
       if (done) { tk = []; done = false; }
       if (!tk.length || isOp(last())) tk.push(k === '.' ? '0.' : k);
@@ -6632,7 +6701,12 @@ function calcPad(pane) {
   };
   const KEYS = [['C', 'fn'], ['±', 'fn'], ['%', 'fn'], ['÷', 'op'], ['7'], ['8'], ['9'], ['×', 'op'], ['4'], ['5'], ['6'], ['−', 'op'], ['1'], ['2'], ['3'], ['+', 'op'], ['0'], ['.'], ['⌫', 'fn'], ['=', 'eq']];
   const pad = h('div', { class: 'calc-pad' }, KEYS.map(([k, c]) => h('button', { type: 'button', class: 'calc-k' + (c ? ' ' + c : ''), onclick: () => press(k) }, k)));
-  pane.append(h('div', { class: 'calc-disp' }, exprEl, outEl), pad);
+  const card = () => {
+    const v = evalTk(tk); if (!tk.length || !Number.isFinite(v)) return null;
+    const ex = done ? lastExpr : exprOf(tk);
+    return mkCard('calc', { l: ex && ex !== fmtNum(v) ? `${ex.length > 140 ? '…' + ex.slice(-140) : ex} =` : '', v: Number(v.toPrecision(12)) });
+  };
+  pane.append(h('div', { class: 'calc-disp' }, exprEl, outEl), pad, cardSendBtn(card));
   // 키보드로도 (컴퓨터)
   const onKey = (e) => {
     if (e.target.closest?.('input, textarea')) return;
@@ -6652,6 +6726,8 @@ const UNITS = {
   온도: [['°C'], ['°F'], ['K']],
   속도: [['km/h', 1 / 3.6], ['m/s', 1], ['mph', .44704], [t("노트"), 1852 / 3600]],
 };
+const UNIT_KO = ['근', '돈', '평', '에이커', '컵(200mL)', '노트'];
+const unitSpec = (u) => { const k = UNIT_KO.find((x) => t(x) === u); return k ? [k] : u; }; // 받는 사람 언어로 보이게
 let unitCat = '길이', unitFrom = {};
 function unitConv(pane) {
   const cats = h('div', { class: 'mini-chips no-swipe-back' });
@@ -6660,6 +6736,11 @@ function unitConv(pane) {
   const list = h('div', { class: 'mini-card cv-list' });
   const toC = (v, u) => (u === '°C' ? v : u === '°F' ? (v - 32) * 5 / 9 : v - 273.15);
   const fromC = (c, u) => (u === '°C' ? c : u === '°F' ? c * 9 / 5 + 32 : c + 273.15);
+  const conv1 = (v, from, u) => (unitCat === '온도' ? Number(fromC(toC(v, from), u).toFixed(2)) : Number((v * UNITS[unitCat].find(([x]) => x === from)[1] / UNITS[unitCat].find(([x]) => x === u)[1]).toFixed(6)));
+  const card = () => {
+    const v = parseFloat(inp.value.replace(/,/g, '')), from = sel.value; if (!Number.isFinite(v)) return null;
+    return mkCard('unit', { t: [unitCat], v: ["{0} {1}", v, unitSpec(from)], r: UNITS[unitCat].filter(([u]) => u !== from).map(([u]) => [unitSpec(u), conv1(v, from, u)]) });
+  };
   const calc = () => {
     const units = UNITS[unitCat], from = sel.value, v = parseFloat(inp.value.replace(/,/g, ''));
     unitFrom[unitCat] = from;
@@ -6680,13 +6761,13 @@ function unitConv(pane) {
   };
   for (const c in UNITS) cats.append(h('button', { type: 'button', 'data-c': c, onclick: () => setCat(c) }, t(c))); // 종류 이름은 내부 값(한국어), 화면만 번역
   inp.addEventListener('input', calc); sel.addEventListener('change', calc);
-  pane.append(cats, h('div', { class: 'mini-inrow' }, inp, sel), h('div', { class: 'mini-eq' }, '='), list);
+  pane.append(cats, h('div', { class: 'mini-inrow' }, inp, sel), h('div', { class: 'mini-eq' }, '='), list, cardSendBtn(card));
   setCat(unitCat);
 }
 const FX = [['KRW', '🇰🇷', t("대한민국 원")], ['USD', '🇺🇸', t("미국 달러")], ['JPY', '🇯🇵', t("일본 엔")], ['EUR', '🇪🇺', t("유로")], ['CNY', '🇨🇳', t("중국 위안")], ['GBP', '🇬🇧', t("영국 파운드")],
   ['HKD', '🇭🇰', t("홍콩 달러")], ['TWD', '🇹🇼', t("대만 달러")], ['VND', '🇻🇳', t("베트남 동")], ['THB', '🇹🇭', t("태국 바트")], ['PHP', '🇵🇭', t("필리핀 페소")], ['SGD', '🇸🇬', t("싱가포르 달러")], ['AUD', '🇦🇺', t("호주 달러")], ['CAD', '🇨🇦', t("캐나다 달러")]];
 const FX_KEY = 'mini.fx';
-let fxFrom = 'USD';
+let fxFrom = 'USD', fxPick = ['KRW'];
 function fxConv(pane) {
   let alive = true, rates = null, at = 0;
   const inp = h('input', { class: 'field mini-amt', inputmode: 'decimal', placeholder: t("금액 입력"), value: '1' });
@@ -6706,7 +6787,26 @@ function fxConv(pane) {
     foot.textContent = tt("{0} 기준 · 참고용 환율이에요 (실제 환전 금액과 다를 수 있어요)", new Date(at).toLocaleString(LOCALE, { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' }));
   };
   inp.addEventListener('input', calc); sel.addEventListener('change', calc);
-  pane.append(h('div', { class: 'mini-inrow' }, inp, sel), h('div', { class: 'mini-eq' }, '='), list, foot);
+  // 보낼 때는 필요한 통화만 골라요 (최대 6개)
+  const card = () => {
+    const v = parseFloat(inp.value.replace(/,/g, '')); if (!rates || !Number.isFinite(v)) return null;
+    fxPick = fxPick.filter((c) => rates[c]);
+    const show = FX.filter(([c]) => fxPick.includes(c) && c !== fxFrom);
+    return mkCard('fx', { v: `${v.toLocaleString('en-US', { maximumFractionDigits: 6 })} ${fxFrom}`,
+      r: show.map(([c, f]) => { const d = ['KRW', 'JPY', 'VND'].includes(c) ? 0 : 2; return [`${f} ${c}`, Number((v / rates[fxFrom] * rates[c]).toFixed(d))]; }) });
+  };
+  const chips = (paint) => {
+    const el = h('div', { class: 'mini-chips wxs-days no-swipe-back' });
+    if (!fxPick.some((c) => c !== fxFrom)) fxPick.push(fxFrom === 'KRW' ? 'USD' : 'KRW');
+    for (const [c, f] of FX) if (c !== fxFrom && rates[c]) el.append(h('button', { type: 'button', class: fxPick.includes(c) ? 'on' : '', onclick: (e) => {
+      const shown = fxPick.filter((x) => x !== fxFrom);
+      if (fxPick.includes(c)) { if (shown.length < 2) return; fxPick = fxPick.filter((x) => x !== c); }
+      else { if (shown.length >= 6) { toast(t("통화는 6개까지 고를 수 있어요")); return; } fxPick.push(c); }
+      e.currentTarget.classList.toggle('on', fxPick.includes(c)); paint();
+    } }, `${f} ${c}`));
+    return el;
+  };
+  pane.append(h('div', { class: 'mini-inrow' }, inp, sel), h('div', { class: 'mini-eq' }, '='), list, cardSendBtn(card, chips), foot);
   let cached = null; try { cached = JSON.parse(lsGet(FX_KEY) || 'null'); } catch { /* 없음 */ }
   if (cached?.rates) { rates = cached.rates; at = cached.at; calc(); }
   else list.append(h('div', { class: 'mini-loading' }, h('div', { class: 'spinner' }), t("환율을 불러오는 중...")));
@@ -6725,7 +6825,7 @@ function fxConv(pane) {
 function miniDutch(body) {
   let people = 2, unit = 100;
   const what = h('input', { class: 'field', placeholder: t("어디에 쓴 돈인가요? (선택)"), maxlength: '30' });
-  const amt = h('input', { class: 'field dutch-amt', inputmode: 'numeric', placeholder: '0' });
+  const amt = h('input', { class: 'field dutch-amt', inputmode: 'numeric', placeholder: '0', maxlength: '15' });
   const cnt = h('div', { class: 'dutch-cnt' });
   const units = h('div', { class: 'mini-chips' });
   const res = h('div', { class: 'dutch-res' });
@@ -6740,13 +6840,16 @@ function miniDutch(body) {
     let each = Math.ceil(tv / people / unit) * unit, payer = tv - each * (people - 1);
     if (payer < 0) { each = Math.floor(tv / people / unit) * unit; payer = tv - each * (people - 1); }
     const even = payer === each;
+    const card = () => mkCard('dutch', { t: what.value.trim().slice(0, 30), l: ["1인당"], v: { m: ['KR', each] },
+      r: [[["총 금액"], { m: ['KR', tv] }], [["인원"], ["{0}명", people]], ...(even ? [] : [[["결제한 사람 몫"], { m: ['KR', payer] }]])] });
     res.replaceChildren(
       h('div', { class: 'dutch-big' }, h('span', {}, t("1인당")), h('b', {}, fmtWon(each))),
       even ? h('div', { class: 'dutch-sub' }, tt("{0}명이 똑같이 {1}씩 내면 돼요.", people, fmtWon(each)))
         : h('div', { class: 'dutch-sub' }, tt("{0}명은 {1}, 결제한 사람은 {2}만 내면 딱 맞아요.", people - 1, fmtWon(each), fmtWon(payer))),
+      cardSendBtn(card),
       h('div', { class: 'dutch-btns' },
         h('button', { class: 'btn', onclick: () => copyText(text) }, t("복사하기")),
-        navigator.share ? h('button', { class: 'btn primary', onclick: () => navigator.share({ text }).catch(() => {}) }, t("공유하기")) : null));
+        navigator.share ? h('button', { class: 'btn', onclick: () => navigator.share({ text }).catch(() => {}) }, t("공유하기")) : null));
     text = tt("💸 더치페이{0}\n총 {1} / {2}명\n1인당 {3}", what.value.trim() ? ` · ${what.value.trim()}` : '', fmtWon(tv), people, fmtWon(each)) + (even ? '' : tt("\n(결제한 사람은 {0})", fmtWon(payer)));
   };
   amt.addEventListener('input', () => {
@@ -6833,6 +6936,7 @@ function salaryOffice(body) {
         h('div', { class: 'sal-l' }, t("한 달 예상 실수령액")),
         h('div', { class: 'sal-v' }, fmtWon(r.net)),
         h('div', { class: 'sal-s' }, tt("연 {0} · 세전 월 {1}", fmtWon(r.net * 12), fmtWon(month)))),
+      cardSendBtn(() => mkCard('sal', { l: ["한 달 예상 실수령액"], v: { m: ['KR', r.net] }, r: [[["세전 월급"], { m: ['KR', month] }], [["공제 합계"], { m: ['KR', r.total] }], [["1년 실수령액"], { m: ['KR', r.net * 12] }]] })),
       h('div', { class: 'mini-card' }, h('div', { class: 'mini-card-t' }, tt("공제 내역 (월 {0})", fmtWon(r.total))),
         row(t("국민연금 (4.75%)"), -r.pension), row(t("건강보험 (3.595%)"), -r.health), row(t("장기요양 (건강보험의 13.14%)"), -r.care), row(t("고용보험 (0.9%)"), -r.employ),
         row(t("소득세 (근사치)"), -r.tax), row(t("지방소득세 (소득세의 10%)"), -r.local), row(t("공제 합계"), -r.total, 'sum')),
@@ -7001,6 +7105,8 @@ function miniAlba(body) {
         h('div', { class: 'sal-l' }, tt(ded.length ? "{0} 예상 실수령액" : "{0} 예상 월급", new Date(y, m, 1).toLocaleDateString(LOCALE, { month: 'long' }))),
         h('div', { class: 'sal-v' }, fmtWon(gross - dsum)),
         h('div', { class: 'sal-s' }, tt("{0}일 · {1}시간 · 시급 {2}원", days.length, +hours.toFixed(1), W.toLocaleString(LOCALE)))),
+      cardSendBtn(() => mkCard('sal', { l: [ded.length ? "{0} 예상 실수령액" : "{0} 예상 월급", { mon: key() }], v: { m: ['KR', gross - dsum] },
+        r: [[["일한 날"], ["{0}일 · {1}시간", days.length, +hours.toFixed(1)]], [["시급"], { m: ['KR', W] }], ...(ded.length ? [[["세전 합계"], { m: ['KR', gross] }], [["공제 합계"], { m: ['KR', dsum] }]] : [])] })),
       warns.length ? h('div', { class: 'alba-warn' }, warns.map((w) => h('div', {}, `⚠️ ${w}`))) : '',
       h('div', { class: 'mini-card' }, h('div', { class: 'mini-card-t' }, t("계산 내역")),
         row(tt("기본급 ({0}시간 × {1}원)", +hours.toFixed(1), W.toLocaleString(LOCALE)), base),
@@ -7124,6 +7230,7 @@ function salaryOfficeIntl(body, R) {
         h('div', { class: 'sal-l' }, t("한 달 예상 실수령액")),
         h('div', { class: 'sal-v' }, fmtCur(R, r.net)),
         h('div', { class: 'sal-s' }, tt("연 {0} · 세전 월 {1}", fmtCur(R, r.net * 12), fmtCur(R, annual / 12)))),
+      cardSendBtn(() => mkCard('sal', { l: ["한 달 예상 실수령액"], v: { m: [R, r.net] }, r: [[["세전 월급"], { m: [R, annual / 12] }], [["공제 합계"], { m: [R, r.total] }], [["1년 실수령액"], { m: [R, r.net * 12] }]] })),
       h('div', { class: 'mini-card' }, h('div', { class: 'mini-card-t' }, tt("공제 내역 (월 {0})", fmtCur(R, r.total))),
         ...r.rows.map(([l, v]) => row(l, -v)), row(t("공제 합계"), -r.total, 'sum')),
       h('div', { class: 'mini-foot' }, t(SAL_FOOT[R])));
@@ -7333,6 +7440,8 @@ function miniAlbaIntl(body, R) {
         h('div', { class: 'sal-l' }, tt(ded.length ? "{0} 예상 실수령액" : "{0} 예상 월급", new Date(y, m, 1).toLocaleDateString(LOCALE, { month: 'long' }))),
         h('div', { class: 'sal-v' }, money(gross - dsum)),
         h('div', { class: 'sal-s' }, tt("{0}일 · {1}시간 · 시급 {2}", days.length, +hours.toFixed(1), money(W)))),
+      cardSendBtn(() => mkCard('sal', { l: [ded.length ? "{0} 예상 실수령액" : "{0} 예상 월급", { mon: key() }], v: { m: [R, gross - dsum] },
+        r: [[["일한 날"], ["{0}일 · {1}시간", days.length, +hours.toFixed(1)]], [["시급"], { m: [R, W] }], ...(ded.length ? [[["세전 합계"], { m: [R, gross] }], [["공제 합계"], { m: [R, dsum] }]] : [])] })),
       warns.length ? h('div', { class: 'alba-warn' }, warns.map((w) => h('div', {}, `⚠️ ${w}`))) : '',
       h('div', { class: 'mini-card' }, h('div', { class: 'mini-card-t' }, t("계산 내역")),
         row(tt("기본급 ({0}시간 × {1})", +hours.toFixed(1), money(W)), base),

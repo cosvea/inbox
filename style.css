@@ -2928,3 +2928,22 @@ html:lang(hi) body { line-height: 1.45; }
 .q-pips b::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: var(--accent); transform: scale(var(--f, 0)); }
 .q-ring { position: absolute; left: -17px; top: -17px; width: 34px; height: 34px; border-radius: 50%; border: 2px solid var(--accent); }
 .q-wind { position: absolute; left: -7px; top: -1px; width: 14px; height: 2px; border-radius: 2px; background: var(--accent); }
+
+/* 미니앱 카드 · 채팅방에 보내기 (17.10) */
+.mcard { width: 240px; text-shadow: none; background: linear-gradient(160deg, #64748b, #334155); box-shadow: 0 6px 18px rgba(51,65,85,.25); }
+.mcard.k-dutch { background: linear-gradient(160deg, #1fa855, #157a3c); box-shadow: 0 6px 18px rgba(21,122,60,.25); }
+.mcard.k-calc { background: linear-gradient(160deg, #4b5563, #1f2937); box-shadow: 0 6px 18px rgba(31,41,55,.28); }
+.mcard.k-unit { background: linear-gradient(160deg, #7c5ce6, #5535b8); box-shadow: 0 6px 18px rgba(85,53,184,.25); }
+.mcard.k-fx { background: linear-gradient(160deg, #1487a8, #0c5b78); box-shadow: 0 6px 18px rgba(12,91,120,.25); }
+.mcard.k-sal { background: linear-gradient(160deg, #c2620c, #8f3f0b); box-shadow: 0 6px 18px rgba(143,63,11,.25); }
+.mc-l { font-size: 13px; font-weight: 600; opacity: .92; margin-top: 12px; overflow-wrap: anywhere; line-height: 1.4; }
+.mc-v { font-size: 26px; font-weight: 800; letter-spacing: -.5px; line-height: 1.2; margin-top: 2px; overflow-wrap: anywhere; }
+.wxc-top + .mc-v { margin-top: 12px; }
+.mc-v.long { font-size: 20px; }
+.mc-rows { margin-top: 10px; padding-top: 9px; border-top: 1px solid rgba(255,255,255,.22); display: grid; gap: 4px; font-size: 13px; line-height: 1.4; }
+.mc-rows > div { display: flex; justify-content: space-between; gap: 12px; }
+.mc-rows span { opacity: .9; }
+.mc-rows span { min-width: 0; }
+.mc-rows b { font-weight: 700; text-align: right; flex-shrink: 0; max-width: 72%; overflow-wrap: anywhere; }
+.mc-send { height: 48px; margin-top: 16px; }
+.mc-send + .dutch-btns { margin-top: 8px; }
