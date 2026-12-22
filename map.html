@@ -945,9 +945,9 @@ function editNick(box,myId){
  wrap.innerHTML=__tt("<small>다른 사람에게 보이는 이름</small>\n  <div class=\"nedit\"><input id=\"nin\" maxlength=\"12\" autocomplete=\"off\" enterkeyhint=\"done\" aria-label=\"새 닉네임\"><button type=\"button\" class=\"nbtn\" id=\"ndice\" aria-label=\"무작위 닉네임\">🎲</button></div>\n  <div class=\"nhint\" id=\"nhint\">2~12글자 · 실명이나 연락처는 적지 마세요</div>\n  <div class=\"nacts\"><button type=\"button\" class=\"nbtn\" id=\"nreset\">자동 이름으로</button><span style=\"flex:1\"></span><button type=\"button\" class=\"nbtn\" id=\"ncancel\">취소</button><button type=\"button\" class=\"nbtn ok2\" id=\"nsave\">저장</button></div>");
  const inp=wrap.querySelector('#nin'),hintEl=wrap.querySelector('#nhint');inp.value=myNick()||nick(myId);rebuildNames();
  setTimeout(()=>{try{inp.focus();inp.select()}catch(_){}},40);
- const bad=v=>{const t=v.trim();if(t.length<2||t.length>12)return__t("2~12글자로 적어 주세요");if(t==='나')return__t("다른 이름을 골라 주세요");if(/#/.test(t))return__t("# 기호는 쓸 수 없어요");
+ const bad=v=>{const t=v.trim();if(t.length<2||t.length>12)return __t("2~12글자로 적어 주세요");if(t==='나')return __t("다른 이름을 골라 주세요");if(/#/.test(t))return __t("# 기호는 쓸 수 없어요");
   const taken=new Set(Object.entries(disp).filter(([k])=>k!==me).map(([,n])=>normN(n)));for(const [k,v] of Object.entries(nicks))if(k!==me)taken.add(normN(v.n));
-  if(taken.has(normN(t)))return__t("이미 누군가 쓰는 이름이에요");return''};
+  if(taken.has(normN(t)))return __t("이미 누군가 쓰는 이름이에요");return''};
  inp.oninput=()=>{const e=bad(inp.value);hintEl.textContent=e||__t("좋아요!");hintEl.classList.toggle('err',!!e)};
  wrap.querySelector('#ndice').onclick=()=>{let t;for(let i=0;i<8;i++){t=nick(Math.random().toString(36));if(!bad(t))break}inp.value=t;inp.oninput()};
  wrap.querySelector('#ncancel').onclick=()=>drawProfile();
@@ -1143,7 +1143,7 @@ $('compose').addEventListener('submit',async e=>{
  }catch(err){hint(err&&err.message==='nocf'?__t("친한 친구 목록이 비어 있어요. inbox 설정 → 친한 친구에서 먼저 골라 주세요."):__t("저장하지 못했어요. 이 지도에 글을 쓸 권한이 있는지 확인해 주세요."));$('save').disabled=false}
 });
 
-function ago(t){const s=(Date.now()-t)/1000;if(s<60)return__t("방금");if(s<3600)return Math.floor(s/60)+__t("분 전");if(s<86400)return Math.floor(s/3600)+__t("시간 전");const d=new Date(t);return __tt("{0}월 {1}일", d.getMonth()+1, d.getDate())}
+function ago(t){const s=(Date.now()-t)/1000;if(s<60)return __t("방금");if(s<3600)return Math.floor(s/60)+__t("분 전");if(s<86400)return Math.floor(s/3600)+__t("시간 전");const d=new Date(t);return __tt("{0}월 {1}일", d.getMonth()+1, d.getDate())}
 let names={},hearts={},myHearts=new Set(),pops={};
 // 핀 저장 구조: pins/<내 아이디> 문서 하나에 내 핀 목록(items)을 모아 둠 → 내 문서는 나만 쓰고 지울 수 있고, 모두가 읽을 수 있음
 // 하트: hearts/<내 아이디> 문서에 내가 하트를 누른 핀 목록(p)을 모아 둠 → 하트 수는 모든 사람의 목록을 세어서 보여 줌
@@ -1194,7 +1194,7 @@ function rebuildNames(){
 }
 const nameOf=id=>disp[id]||autoName(id);
 let profiles={};// inbox 프로필 (이름·아이디·사진)
-const who=p=>{if(p.by===me)return__t("나");const pr=profiles[p.by];return pr?(pr.name||(pr.user?'@'+pr.user:__t("inbox 사용자"))):'…'};
+const who=p=>{if(p.by===me)return __t("나");const pr=profiles[p.by];return pr?(pr.name||(pr.user?'@'+pr.user:__t("inbox 사용자"))):'…'};
 function drawPop(p){
  const o=pops[keyOf(p)];if(!o)return;o.p=p;const own=p.by===me||local,k=keyOf(p),n=hearts[k]||0,mine=myHearts.has(k);
  const pr=profiles[p.by]||{};const av=pr.photo?`<img alt="" src="${esc(pr.photo)}">`:`<span>${esc((who(p)||'?').replace('@','').slice(0,1))}</span>`;
