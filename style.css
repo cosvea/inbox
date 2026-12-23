@@ -2973,3 +2973,29 @@ html:lang(ja) body { font-family: -apple-system, BlinkMacSystemFont, "Hiragino S
 html[data-ui="dot"] .radial-ic, html[data-ui="dot"] .radial-row, html[data-ui="dot"] .radial-t { border-radius: 0; }
 @media (prefers-reduced-motion: reduce) { .radial, .radial * { transition: none !important; } }
 @media (prefers-color-scheme: light) { .radial-ic { background: var(--bg); } }
+
+/* 함께 팔로우하는 사람 (프로필) · 알 수도 있는 사람 (17.16) */
+.mutual { display: flex; align-items: center; gap: 10px; padding: 10px 16px 0; font-size: 13px; line-height: 1.35; color: var(--fg2); }
+.mutual[hidden], .pp[hidden] { display: none; }
+.mutual:active { opacity: .6; }
+.mutual b { color: var(--fg); font-weight: 600; overflow-wrap: anywhere; }
+.mutual-avs { display: flex; flex-shrink: 0; }
+.mutual-avs .avatar { box-shadow: 0 0 0 2px var(--bg); }
+.mutual-avs > * + * { margin-left: -9px; }
+.mutual-ic { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--bg2); flex-shrink: 0; }
+.mutual-ic svg { width: 16px; height: 16px; }
+.mutual-t { min-width: 0; display: flex; flex-direction: column; }
+.pp { padding: 14px 0 16px; border-bottom: 1px solid var(--line); }
+.pp-head { display: flex; justify-content: space-between; align-items: center; padding: 0 16px 10px; font-size: 15px; }
+.pp-head a { color: var(--accent); font-weight: 600; font-size: 13px; padding: 4px 0; }
+.pp-row { display: flex; gap: 10px; overflow-x: auto; padding: 0 16px; scrollbar-width: none; -webkit-overflow-scrolling: touch; touch-action: pan-x pan-y; overscroll-behavior-x: contain; }
+.pp-row::-webkit-scrollbar { display: none; }
+.pp-card { position: relative; flex: 0 0 148px; display: flex; flex-direction: column; padding: 16px 10px 12px; border-radius: 16px; background: var(--bg2); text-align: center; }
+.pp-card > a { flex: 1; display: flex; flex-direction: column; align-items: center; min-width: 0; margin-bottom: 10px; }
+.pp-n { margin-top: 9px; font-weight: 700; font-size: 14px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-w { margin-top: 3px; font-size: 12px; line-height: 1.35; color: var(--fg2); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.pp-card .btn { width: 100%; }
+.pp-x { width: 32px; height: 32px; color: var(--fg2); font-size: 13px; flex-shrink: 0; }
+.pp-card .pp-x { position: absolute; top: 2px; right: 2px; }
+.pp-note { padding: 18px 24px 30px; text-align: center; font-size: 12px; color: var(--fg2); line-height: 1.5; }
+.pp-w { word-break: keep-all; }

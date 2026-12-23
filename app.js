@@ -14,7 +14,7 @@ import {
 import {
   getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, collection, query,
   where, orderBy, limit, limitToLast, onSnapshot, serverTimestamp, writeBatch,
-  getDocs, getCountFromServer, arrayRemove, arrayUnion, addDoc, deleteField, startAfter, startAt, endBefore, increment,
+  getDocs, getCountFromServer, arrayRemove, arrayUnion, addDoc, deleteField, startAfter, startAt, endBefore, increment, documentId,
 } from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js';
 
 // 계정 전환: 계정마다 Firebase 로그인 정보를 따로 저장해 두고, 고른 계정으로 앱을 시작해요.
@@ -294,6 +294,7 @@ let me = null;            // { uid, username, displayName, photo, bio, isPrivate
 let convs = [];           // 내가 속한 대화 목록
 let followReqs = [];      // 나에게 온 팔로우 요청
 let followers = [];       // 나를 팔로우하는 사람 (최신순)
+let myFollowsReady = false;
 let myFollows = new Map(); // 내가 팔로우한 사람 uid → 'accepted' | 'pending'
 let pendingQuestions = 0;   // 답변을 기다리는 질문 수
 let myBlocks = new Set();   // 내가 차단한 사람
@@ -452,7 +453,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '17.15';
+const APP_VERSION = '17.16';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -1625,7 +1626,7 @@ function teardown() {
   globalUnsubs.forEach((u) => u());
   globalUnsubs = [];
   if (viewCleanup) { viewCleanup(); viewCleanup = null; }
-  convs = []; followReqs = []; followers = []; myFollows = new Map(); me = null; userCache.clear();
+  convs = []; followReqs = []; followers = []; myFollows = new Map(); myFollowsReady = false; mutualCache.clear(); peopleLoading = null; me = null; userCache.clear();
   storiesFeed = []; myStories = [];
 }
 
@@ -1706,7 +1707,7 @@ async function startApp(user) {
   globalUnsubs.push(onSnapshot(
     query(collection(db, 'follows'), where('follower', '==', me.uid)),
     (s) => {
-      myFollows = new Map(s.docs.map((d) => [d.data().followee, d.data().status]));
+      myFollows = new Map(s.docs.map((d) => [d.data().followee, d.data().status])); myFollowsReady = true;
       watchFollowPosts(); // 팔로잉의 새 엽서 알림
       convWatchers.forEach((f) => f());
     },
@@ -1953,6 +1954,8 @@ const ROUTES = [
   [/^#\/u\/([\w-]+)$/, (m) => viewProfile(m[1])],
   [/^#\/u\/([\w-]+)\/qna$/, (m) => viewProfile(m[1], 'qna')],
   [/^#\/u\/([\w-]+)\/(followers|following)$/, (m) => viewFollowList(m[1], m[2])],
+  [/^#\/u\/([\w-]+)\/mutual$/, (m) => viewMutual(m[1])],
+  [/^#\/people$/, () => viewPeople()],
   [/^#\/edit$/, () => viewEdit()],
   [/^#\/settings$/, () => viewSettings()],
   [/^#\/my-history$/, () => viewMyHistory()],
@@ -6144,7 +6147,8 @@ function threadFeed() {
   const tabs = h('div', { class: 'th-tabs' });
   const list = h('div', {});
   const more = h('button', { class: 'th-moreload', type: 'button' }, t("더 보기"));
-  box.append(tabs, list);
+  const people = h('div', {}, peopleStrip()); // 알 수도 있는 사람 ('추천'에서만)
+  box.append(tabs, people, list);
   // 추천: 최근 공개 엽서 200개 + 내가 팔로우한 비공개 계정의 엽서 → 나에게 맞춰 순서 정하기
   let pubPosts = [], privPosts = [], shown = 30, unsub = null, loaded = false, alive = true;
   let order = null; // 추천 순서 (한 번 정하면 좋아요 수가 바뀌어도 화면이 뒤섞이지 않게 유지)
@@ -6153,6 +6157,7 @@ function threadFeed() {
   const draw = () => {
     if (!alive) return;
     tabs.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.k === thTab));
+    people.hidden = thTab !== 'all';
     if (!loaded) { list.replaceChildren(h('div', { class: 'mini-loading' }, h('div', { class: 'spinner' }))); return; }
     const all = byId();
     let rows;
@@ -8538,6 +8543,7 @@ function viewProfile(param, initialTab = 'wall') {
   let destroyed = false;
   let wall = null; // 담벼락 (한 번만 만들고 다시 그릴 때 재사용)
   let tabs = null;  // 담벼락 | Q&A 탭
+  let mutual = null; // 함께 팔로우하는 사람 줄
 
   const loadCounts = async () => {
     try {
@@ -8600,6 +8606,7 @@ function viewProfile(param, initialTab = 'wall') {
         h('div', { class: 'name-row' },
           h('div', { class: 'name' }, user.displayName || user.username)),
         user.bio ? h('div', { class: 'bio' }, user.bio) : null),
+      isMe ? null : (mutual || (mutual = mutualRow(uid))),
       h('div', { class: 'profile-actions' }, actions),
       canSee ? highlightsRow(uid, isMe) : null,
       !canSee ? h('div', { class: 'locked' }, h('span', { html: ICON.lock, style: 'display:block' }),
@@ -8645,6 +8652,169 @@ function viewProfile(param, initialTab = 'wall') {
     }, () => {}));
   }
   return () => { destroyed = true; unsubs.forEach((u) => u()); };
+}
+
+// =====================================================================
+//  알 수도 있는 사람 · 함께 팔로우하는 사람
+//  위치는 쓰지 않아요. 이미 앱이 읽을 수 있는 것(팔로우, 나를 팔로우한 사람, 같이 있는 그룹)이 겹치는 정도로만 골라요.
+// =====================================================================
+const mutualCache = new Map(); // uid → { at, ids } (5분)
+let peopleLoading = null;
+const followingIds = () => [...myFollows].filter(([, v]) => v === 'accepted').map(([u]) => u);
+const chunk = (a, n) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, (i + 1) * n));
+const commonGroups = (uid) => convs.filter((c) => c.isGroup && (c.members || []).includes(uid));
+const waitFollows = async () => { for (let i = 0; i < 50 && !myFollowsReady; i++) await new Promise((ok) => setTimeout(ok, 100)); };
+// 내가 팔로우하는 사람 중에 이 사람을 팔로우하는 사람. 문서 ID(팔로워_대상)로 바로 찾아서 겹치는 만큼만 읽어요
+async function mutualFollowers(uid) {
+  const hit = mutualCache.get(uid);
+  if (hit && Date.now() - hit.at < 300000) return hit.ids;
+  await waitFollows();
+  const mine = followingIds().filter((u) => u !== uid && !myBlocks.has(u)).slice(0, 300);
+  const res = await Promise.all(chunk(mine.map((u) => `${u}_${uid}`), 30).map((ids) => getDocs(query(collection(db, 'follows'), where(documentId(), 'in', ids)))));
+  const found = new Set(res.flatMap((x) => x.docs.map((d) => d.data())).filter((f) => f.status === 'accepted').map((f) => f.follower));
+  // 나와도 맞팔인 사람을 먼저
+  const back = new Set(followers.map((f) => f.follower));
+  const ids = mine.filter((u) => found.has(u)).sort((a, b) => back.has(b) - back.has(a));
+  mutualCache.set(uid, { at: Date.now(), ids });
+  return ids;
+}
+const PEOPLE_IC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.6"/><path d="M2.5 19.5c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><path d="M15.5 4.7a3.6 3.6 0 010 6.6M18 14.6c2 .8 3.2 2.5 3.5 4.9"/></svg>';
+// 이름만 굵게: 번역마다 이름 자리가 달라서 표시를 넣고 나눠요
+const boldNames = (say, names, ...rest) => say(...names.map((n) => `\u0001${n}\u0002`), ...rest).split(/(\u0001[^\u0002]*\u0002)/).filter(Boolean).map((p) => (p[0] === '\u0001' ? h('b', {}, p.slice(1, -1)) : p));
+// 프로필 소개 아래 한 줄: 겹쳐진 사진 + "a님, b님 외 3명이 함께 팔로우해요"
+function mutualRow(uid) {
+  const el = h('a', { class: 'mutual', href: `#/u/${uid}/mutual`, hidden: true });
+  (async () => {
+    const ids = await mutualFollowers(uid).catch((e) => { console.warn('함께 팔로우', e); return []; });
+    const users = (await getUsers(ids.slice(0, 3))).filter((u) => !u.missing);
+    const groups = commonGroups(uid).length, n = ids.length;
+    if (!users.length && !groups) return;
+    const name = (u) => u.username;
+    const text = !users.length ? null
+      : n === 1 || users.length === 1 ? boldNames((...a) => tt("{0}님이 함께 팔로우해요", ...a), [name(users[0])])
+        : n === 2 ? boldNames((...a) => tt("{0}님, {1}님이 함께 팔로우해요", ...a), users.slice(0, 2).map(name))
+          : boldNames((...a) => tt("{0}님, {1}님 외 {2}명이 함께 팔로우해요", ...a), users.slice(0, 2).map(name), n - 2);
+    el.replaceChildren(
+      users.length ? h('span', { class: 'mutual-avs' }, users.map((u) => avatar(u, 26))) : h('span', { class: 'mutual-ic', html: PEOPLE_IC }),
+      h('span', { class: 'mutual-t' }, text ? h('span', {}, text) : null, groups ? h('span', { class: 'mutual-g' }, tt("같이 있는 그룹 {0}개", groups)) : null));
+    el.hidden = false;
+  })().catch((e) => console.warn(e));
+  return el;
+}
+function viewMutual(uid) {
+  setTabs(null);
+  const list = h('div', { class: 'scroll' }, h('div', { class: 'splash', style: 'padding:40px' }, h('div', { class: 'spinner' })));
+  mount(h('div', { class: 'screen' }, header({ back: true, title: t("함께 아는 사이") }), list));
+  (async () => {
+    const ids = await mutualFollowers(uid);
+    const users = (await getUsers(ids)).filter((u) => !u.missing);
+    const groups = commonGroups(uid);
+    const rows = [];
+    if (users.length) rows.push(h('div', { class: 'section-title' }, tt("함께 팔로우하는 사람 {0}명", users.length)), ...users.map((u) => personRow(u, displayName(u))));
+    if (groups.length) {
+      rows.push(h('div', { class: 'section-title' }, tt("같이 있는 그룹 {0}개", groups.length)));
+      for (const c of groups) {
+        const mem = await getUsers((c.members || []).filter((m) => m !== me.uid).slice(0, 3));
+        rows.push(h('a', { class: 'row', href: `#/c/${c.id}` }, convAvatar(c, mem, 44),
+          h('div', { class: 'main' }, h('div', { class: 'l1' }, c.name?.trim() || mem.map((u) => u.username).join(', ')), h('div', { class: 'l2' }, tt("{0}명", c.members.length)))));
+      }
+    }
+    list.replaceChildren(...(rows.length ? rows : [h('div', { class: 'empty' }, t("아직 아무도 없어요."))]));
+  })().catch((e) => { console.error(e); list.replaceChildren(h('div', { class: 'empty' }, t("목록을 볼 수 없어요."))); });
+}
+
+// ── 알 수도 있는 사람 ──
+const peopleKey = () => `people_${me?.uid}`, peopleHideKey = () => `peopleHide_${me?.uid}`;
+const readJson = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch { return d; } };
+const peopleOk = (u) => u !== me.uid && !myFollows.has(u) && !myBlocks.has(u) && !readJson(peopleHideKey(), []).includes(u);
+// 후보 고르기. 읽는 양을 아끼려고 결과를 12시간 기억해요 (팔로우가 바뀌면 10분 뒤부터 다시)
+async function computePeople() {
+  await waitFollows();
+  const saved = readJson(peopleKey(), null), mineN = followingIds().length;
+  const age = saved ? Date.now() - saved.at : Infinity;
+  if (age < 43200000 && (saved.n === mineN || age < 600000)) return saved.list;
+  const cand = new Map(); // uid → { via, me, g }
+  const add = (u) => { if (!peopleOk(u)) return {}; if (!cand.has(u)) cand.set(u, { u, via: [], me: 0, g: 0 }); return cand.get(u); };
+  followers.forEach((f) => { add(f.follower).me = 1; });
+  convs.filter((c) => c.isGroup && (c.members || []).length <= 30).forEach((c) => c.members.forEach((u) => { const x = add(u); x.g = (x.g || 0) + 1; }));
+  // 내가 팔로우하는 사람(많으면 30명을 무작위로)이 팔로우하는 사람
+  const seeds = followingIds().map((u) => [Math.random(), u]).sort((a, b) => a[0] - b[0]).slice(0, 30).map((x) => x[1]);
+  const res = await Promise.all(chunk(seeds, 10).map((ids) => getDocs(query(collection(db, 'follows'), where('follower', 'in', ids), where('status', '==', 'accepted'), limit(150)))));
+  res.forEach((x) => x.docs.forEach((d) => { const f = d.data(); add(f.followee).via?.push(f.follower); }));
+  const top = [...cand.values()].map((x) => ({ ...x, score: x.via.length * 3 + x.me * 4 + Math.min(3, x.g) * 2 + Math.random() }))
+    .sort((a, b) => b.score - a.score).slice(0, 30);
+  // 탈퇴했거나 나를 차단한 사람은 빼기
+  const ok = await Promise.all(top.map(async (x) => !(await getUser(x.u)).missing && !(await getDoc(doc(db, 'blocks', `${x.u}_${me.uid}`)).then((b) => b.exists(), () => false))));
+  const list = top.filter((_, i) => ok[i]).map((x) => ({ u: x.u, via: x.via.slice(0, 1), n: x.via.length, me: x.me, g: x.g }));
+  lsSet(peopleKey(), JSON.stringify({ at: Date.now(), n: mineN, list }));
+  return list;
+}
+async function loadPeople() {
+  if (!peopleLoading) peopleLoading = computePeople().finally(() => { peopleLoading = null; });
+  const list = (await peopleLoading).filter((x) => peopleOk(x.u));
+  const users = await getUsers(list.map((x) => x.u)), via = await getUsers(list.map((x) => x.via[0] || x.u));
+  return list.map((x, i) => ({ user: users[i], why:
+    x.n > 1 ? tt("{0}님 외 {1}명이 팔로우해요", via[i].username, x.n - 1)
+      : x.n === 1 ? tt("{0}님이 팔로우해요", via[i].username)
+        : x.me ? t("회원님을 팔로우해요") : t("같은 그룹에 있어요") })).filter((x) => !x.user.missing);
+}
+// 누르면 스스로 모양이 바뀌는 팔로우 버튼
+function followToggle(uid) {
+  const b = h('button', { class: 'btn sm', type: 'button' });
+  const paint = (v) => { b.dataset.s = v || ''; b.classList.toggle('primary', !v); b.textContent = v === 'accepted' ? t("팔로잉") : v === 'pending' ? t("요청됨") : t("팔로우"); };
+  paint(myFollows.get(uid));
+  b.addEventListener('click', async (e) => {
+    e.preventDefault(); e.stopPropagation();
+    const v = b.dataset.s;
+    if (v && !confirm(v === 'accepted' ? t("팔로우를 취소할까요?") : t("팔로우 요청을 취소할까요?"))) return;
+    b.disabled = true;
+    try {
+      if (v) { await unfollowUser(uid); paint(null); } else { await followUser(uid); paint((await getUser(uid)).isPrivate ? 'pending' : 'accepted'); haptic(); }
+    } catch (err) { console.error(err); toast(authErrorText(err)); }
+    b.disabled = false;
+  });
+  return b;
+}
+function personRow(u, sub, extra) {
+  return h('div', { class: 'row' },
+    h('a', { href: `#/u/${u.uid}`, style: 'display:flex;gap:12px;align-items:center;flex:1;min-width:0' }, avatar(u, 44),
+      h('div', { class: 'main' }, h('div', { class: 'l1' }, u.username), h('div', { class: 'l2' }, sub || ''))),
+    u.uid === me.uid ? null : followToggle(u.uid), extra);
+}
+const hidePerson = (uid) => lsSet(peopleHideKey(), JSON.stringify([...readJson(peopleHideKey(), []), uid].slice(-300)));
+const hideBtn = (uid, onHide) => h('button', { class: 'pp-x', type: 'button', 'aria-label': t("추천에서 숨기기"), onclick: (e) => { e.preventDefault(); e.stopPropagation(); hidePerson(uid); onHide(); } }, '✕');
+// 옆으로 넘기는 카드 줄 (검색 탭)
+function peopleStrip() {
+  const row = h('div', { class: 'pp-row no-swipe-back no-tab-swipe' });
+  const el = h('div', { class: 'pp', hidden: true },
+    h('div', { class: 'pp-head' }, h('b', {}, t("알 수도 있는 사람")), h('a', { href: '#/people' }, t("모두 보기"))), row);
+  if (offTarget && !readJson(peopleKey(), null)) return el;
+  loadPeople().then((list) => {
+    if (!list.length) return;
+    row.replaceChildren(...list.slice(0, 12).map(({ user: u, why }) => {
+      const card = h('div', { class: 'pp-card' },
+        h('a', { href: `#/u/${u.uid}` }, avatar(u, 68), h('div', { class: 'pp-n' }, u.username), h('div', { class: 'pp-w' }, why)),
+        followToggle(u.uid),
+        hideBtn(u.uid, () => {
+          const gone = () => { card.remove(); if (!row.children.length) el.hidden = true; };
+          if (REDUCED()) { gone(); return; }
+          card.animate([{ transform: 'none', opacity: 1 }, { transform: 'scale(.7)', opacity: 0 }], { duration: 180, easing: 'ease-in', fill: 'forwards' }).finished.then(gone, gone);
+        }));
+      return card;
+    }));
+    el.hidden = false;
+  }).catch((e) => console.warn('알 수도 있는 사람', e));
+  return el;
+}
+function viewPeople() {
+  setTabs(null);
+  const list = h('div', { class: 'scroll' }, h('div', { class: 'splash', style: 'padding:40px' }, h('div', { class: 'spinner' })));
+  mount(h('div', { class: 'screen' }, header({ back: true, title: t("알 수도 있는 사람") }), list));
+  loadPeople().then((ps) => {
+    if (!ps.length) { list.replaceChildren(h('div', { class: 'empty' }, h('div', { class: 'big' }, t("아직 추천할 사람이 없어요")), t("친구를 팔로우하면 아는 사람을 찾아 드려요."))); return; }
+    list.replaceChildren(...ps.map(({ user: u, why }) => { const r = personRow(u, why, hideBtn(u.uid, () => r.remove())); return r; }),
+      h('div', { class: 'pp-note' }, t("함께 팔로우하는 사람과 같이 있는 그룹을 바탕으로 추천해요. 위치나 연락처는 쓰지 않아요.")));
+  }).catch((e) => { console.error(e); list.replaceChildren(h('div', { class: 'empty' }, t("목록을 볼 수 없어요."))); });
 }
 
 function viewFollowList(param, kind) {
