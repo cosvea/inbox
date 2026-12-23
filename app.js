@@ -453,7 +453,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '17.16';
+const APP_VERSION = '17.17';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -1040,6 +1040,7 @@ async function markConvRead(c) {
 }
 async function deleteConvForMe(c) {
   await updateDoc(doc(db, 'conversations', c.id), { [`deletedAt.${me.uid}`]: serverTimestamp(), [`lastRead.${me.uid}`]: serverTimestamp(), ...(isConvPinned(c) ? { [`pinnedAt.${me.uid}`]: deleteField() } : {}) });
+  obList(c.id).forEach((e) => { if (!obFlying.has(e.id)) obDrop(e.id); });
   toast(t("채팅을 삭제했어요"));
 }
 const BELL_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.7 3.9A6 6 0 0118 9c0 3.2.7 5.3 1.5 6.6M6.3 6.3A6 6 0 006 9c0 5-2.5 7-2.5 7h13"/><path d="M10.3 20a2 2 0 003.4 0"/><path d="M3 3l18 18"/></svg>';
@@ -1618,15 +1619,24 @@ onAuthStateChanged(auth, async (user) => {
     if (!document.querySelector('.auth')) renderAuth('login');
     return;
   }
-  try { await startApp(user); } catch (e) { console.error(e); toast(authErrorText(e)); }
+  try { await startApp(user); } catch (e) { console.error(e); if (!me && obTemporary(e)) renderNoNet(); else toast(authErrorText(e)); }
 });
+// 인터넷 없이 앱을 열었을 때: 연결되면 저절로 다시 열려요
+function renderNoNet() {
+  hideLaunch();
+  const again = () => location.reload();
+  window.addEventListener('online', again, { once: true });
+  document.getElementById('app').replaceChildren(h('div', { class: 'no-net' }, h('div', { class: 'no-net-ic', html: OB_CLOCK }),
+    h('b', {}, t("인터넷에 연결되어 있지 않아요")), h('p', {}, t("연결되면 자동으로 열려요. 보내지 못한 메시지는 이 기기에 그대로 있어요.")),
+    h('button', { class: 'btn primary', type: 'button', onclick: again }, t("다시 시도"))));
+}
 
 function teardown() {
   if (activeCall) hangup(activeCall);
   globalUnsubs.forEach((u) => u());
   globalUnsubs = [];
   if (viewCleanup) { viewCleanup(); viewCleanup = null; }
-  convs = []; followReqs = []; followers = []; myFollows = new Map(); myFollowsReady = false; mutualCache.clear(); peopleLoading = null; me = null; userCache.clear();
+  convs = []; followReqs = []; followers = []; myFollows = new Map(); myFollowsReady = false; mutualCache.clear(); peopleLoading = null; outbox.clear(); me = null; userCache.clear();
   storiesFeed = []; myStories = [];
 }
 
@@ -1664,6 +1674,7 @@ async function startApp(user) {
   registerLoginId(user);
 
   renderShell();
+  obStart();
 
   let lastMsgKey = null; const lastMsgAt = new Map();
   globalUnsubs.push(startForegroundBeat());
@@ -2041,6 +2052,8 @@ function fmtDur(msv, withSec = false) {
 //  - 지도에서 나갈 때는 아래 탭 버튼으로만 (지도를 움직이는 손가락과 겹치지 않게 밀기로는 안 나가요)
 // =====================================================================
 const MAP_SKY = '#a3f6f9';
+let mapPin = null; // 지도를 열면서 바로 보여 줄 핀 (기록에서 눌렀을 때)
+const mapShownMsg = () => ({ type: 'muffin:shown', ...(mapPin ? { pin: mapPin } : {}) });
 let mapLayer = null, mapFrame = null, mapShown = false, mapSwipeIn = false, mapTintSaved = null;
 function mapEls() {
   if (mapLayer && mapLayer.isConnected) return mapLayer;
@@ -2099,12 +2112,13 @@ function showMapLayer(animate) {
     setMapX(-w, 0);
     requestAnimationFrame(() => requestAnimationFrame(() => setMapX(0, 420)));
   } else setMapX(0, 0);
-  setTimeout(() => mapFrame?.contentWindow?.postMessage({ type: 'muffin:shown' }, location.origin), animate ? 300 : 30);
+  setTimeout(() => mapFrame?.contentWindow?.postMessage(mapShownMsg(), location.origin), animate ? 300 : 30);
 }
 function hideMapLayer(animate) {
   if (!mapLayer || !mapShown) return;
   mapShown = false;
   mapLayer.setAttribute('aria-hidden', 'true');
+  mapFrame?.contentWindow?.postMessage({ type: 'muffin:hidden' }, location.origin);
   const w = mapLayer.offsetWidth || innerWidth;
   const done = () => { if (!mapShown) { mapLayer.classList.remove('on'); mapLayer.style.transform = ''; mapTint(false); } };
   // 다른 탭으로 갈 때: 지도가 왼쪽으로 미끄러져 나감
@@ -2127,9 +2141,12 @@ addEventListener('message', (e) => {
   if (d.type === 'muffin:ready') {
     mapLayer?.classList.add('ready');
     // 지도가 다 준비되기 전에 탭을 열었으면, 준비된 지금 '보이는 중'이라고 다시 알려 줌 (처음 내 위치 맞추기용)
-    if (mapShown) mapFrame?.contentWindow?.postMessage({ type: 'muffin:shown' }, location.origin);
+    if (mapShown) mapFrame?.contentWindow?.postMessage(mapShownMsg(), location.origin);
   }
+  else if (d.type === 'muffin:pinok') mapPin = null; // 지도가 받았어요
   else if (d.type === 'muffin:close') go('#/');
+  else if (d.type === 'muffin:photo' && typeof d.src === 'string' && d.src.startsWith('data:image/jpeg;base64,')) showLightbox(d.src, Number(d.at) || 0);
+  else if (d.type === 'muffin:report' && typeof d.uid === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(d.uid)) openReportSheet({ kind: 'user', target: d.uid, label: t("머핀 핀"), excerpt: `[머핀 핀 ${String(d.id || '').slice(0, 60)}] ${String(d.text || '').slice(0, 200)}` });
   else if (d.type === 'muffin:profile' && typeof d.uid === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(d.uid)) go(`#/u/${d.uid}`);
 });
 // 컴퓨터: Alt+M 으로 지도 탭 ↔ 메시지 탭
@@ -2935,6 +2952,9 @@ function convRow(c) {
   const l2 = typing
     ? h('div', { class: 'l2 typing-text' }, t("입력 중..."))
     : h('div', { class: 'l2' }, previewText(c.lastMessage) + (c.lastMessage ? ` · ${timeAgo(c.lastMessage.at)}` : ''));
+  // 아직 못 보낸 메시지가 있으면 마지막 메시지 대신 알려 줘요
+  const heldOnes = obHeld(c.id), heldLast = heldOnes[heldOnes.length - 1], heldFail = heldOnes.some((e) => e.state === 'fail');
+  if (heldLast && !typing) l2.replaceChildren(h('span', { class: 'held-l2' + (heldFail ? ' fail' : '') }, heldFail ? t("전송 실패") : t("전송 대기")), ` · ${obPreview(heldLast)}`);
   row.append(avSlot, h('div', { class: 'main' }, l1, l2));
   if (isMuted(c)) row.append(h('span', { class: 'muted-ic', title: t("알림 꺼짐"), html: BELL_OFF }));
   if (isConvPinned(c)) row.append(h('span', { class: 'pin-ic', title: t("상단 고정"), html: PIN_IC }));
@@ -2960,7 +2980,7 @@ function convRow(c) {
     l1.textContent = title;
     avSlot.replaceChildren(c.isGroup ? convAvatar(c, users, 56) : avatarWithDot(users[0], 56));
     // 1:1 대화에서 새 메시지가 없으면, 마지막 메시지 대신 '활동 중' / 'N분 전 활동' (인스타처럼)
-    if (!c.isGroup && !typing && !isUnread(c)) {
+    if (!c.isGroup && !typing && !isUnread(c) && !heldLast) {
       const act = activityOf(users[0]);
       if (act) l2.replaceChildren(h('span', { class: 'act-text' + (act.now ? ' now' : '') }, act.text));
     }
@@ -3031,6 +3051,7 @@ function viewInbox() {
   // 평소 메시지함
   function renderNormal() {
     listBody.replaceChildren();
+    if (!online()) listBody.append(h('div', { class: 'net-bar' }, h('i', { html: OB_CLOCK }), t("인터넷 연결 없음 · 디엠은 연결되면 자동으로 보내요")));
     const pushTip = pushTipBanner();
     if (pushTip) listBody.append(pushTip);
     if (!isStandalone() && !tipClosed) {
@@ -3135,7 +3156,7 @@ function viewInbox() {
   }, 4000);
   // 활동 중 초록 점: 1분마다 1:1 상대 정보를 새로 받아서 다시 그림
   const presenceTick = setInterval(() => {
-    if (!activityShownToMe() || q.trim() || searchFocused) return;
+    if (!activityShownToMe() || q.trim() || searchFocused || !online()) return; // 끊긴 동안은 이미 받아 둔 정보를 그대로
     convs.filter((c) => !c.isGroup).forEach((c) => { const o = c.members.find((u) => u !== me.uid); if (o) userCache.delete(o); });
     render();
   }, 60000);
@@ -3299,6 +3320,116 @@ async function needsRequest(otherUid) {
   return !(f.exists() && f.data().status === 'accepted');
 }
 
+// =====================================================================
+//  전송 대기함: 디엠을 보내면 먼저 이 기기(IndexedDB)에 적어 두고, 서버에 닿은 게 확인되면 지워요.
+//  · 인터넷이 없으면 '전송 대기'로 남아 있다가 연결되면 쓴 순서대로 보내요. 앱을 껐다 켜도 남아 있어요.
+//  · 메시지 번호(id)를 미리 정해 두고, 다시 보내기 전에 서버에 이미 있는지 확인해서 두 번 가지 않아요.
+// =====================================================================
+const outbox = new Map(); // id → { id, uid, cid, at, data, preview, state: 'send'|'wait'|'fail' }
+const obFlying = new Set(); // 지금 서버로 가고 있는 메시지 (Firestore가 연결되면 알아서 마저 보내요)
+const obWatchers = new Set();
+let obBusy = false;
+const online = () => navigator.onLine !== false;
+let obDbP = null;
+const obDb = () => obDbP || (obDbP = new Promise((ok, no) => {
+  const q = indexedDB.open('inbox-outbox', 1);
+  q.onupgradeneeded = () => q.result.createObjectStore('m', { keyPath: 'id' });
+  q.onsuccess = () => { q.result.onclose = () => { obDbP = null; }; ok(q.result); };
+  q.onerror = () => no(q.error);
+}).catch((e) => { obDbP = null; throw e; }));
+const obStore = async (mode, fn) => {
+  const d = await obDb();
+  return new Promise((ok, no) => { const x = d.transaction('m', mode), q = fn(x.objectStore('m')); x.oncomplete = () => ok(q?.result); x.onerror = x.onabort = () => no(x.error); });
+};
+// 저장은 차례대로 (넣기 전에 지우기가 먼저 끝나는 일이 없게)
+let obChain = Promise.resolve();
+const obWrite = (fn) => (obChain = obChain.then(() => obStore('readwrite', fn)).catch((e) => { console.warn('전송 대기함', e); obDbP = null; }));
+const obList = (cid) => [...outbox.values()].filter((e) => !cid || e.cid === cid).sort((a, b) => a.at - b.at);
+const obHeld = (cid) => obList(cid).filter((e) => e.state !== 'send');
+const obTell = () => { obWatchers.forEach((f) => f()); convWatchers.forEach((f) => f()); };
+function obAdd(e) { outbox.set(e.id, e); obWrite((o) => o.put(e)); }
+function obDrop(id) { if (!outbox.delete(id)) return; obWrite((o) => o.delete(id)); obTell(); }
+function obMark(e, state) { if (!outbox.has(e.id) || e.state === state) return; e.state = state; obWrite((o) => o.put(e)); obTell(); }
+// 다시 해 보면 될 오류인지 (연결 문제) / 아예 안 되는 오류인지 (차단·권한 등)
+const obTemporary = (e) => !online() || ['unavailable', 'deadline-exceeded', 'cancelled', 'aborted', 'internal', 'resource-exhausted', 'unauthenticated', 'unknown'].includes(e?.code) || (!e?.code && e instanceof TypeError);
+const obLast = (e, now) => { const d = e.data; return { text: d.image ? '' : (e.preview ?? d.text ?? '').slice(0, 200), image: !!d.image, senderId: e.uid, at: now, system: false, ...(d.quick ? { quick: d.quick, level: d.level } : {}), ...(d.audio ? { audio: true } : {}) }; };
+async function obDeliver(e) {
+  const ref = doc(db, 'conversations', e.cid), mref = doc(ref, 'messages', e.id);
+  const c = await getDoc(ref), other = dmOther(e.cid), now = serverTimestamp(), b = writeBatch(db);
+  if (c.exists()) {
+    if ((await getDoc(mref)).exists()) return; // 지난번에 이미 도착했어요
+    const upd = { updatedAt: now, lastMessage: obLast(e, now), [`lastRead.${e.uid}`]: now };
+    if ((c.data().requestFor || []).includes(e.uid)) upd.requestFor = arrayRemove(e.uid);
+    b.update(ref, upd);
+  } else {
+    if (!other) throw Object.assign(new Error('no conversation'), { code: 'not-found' });
+    const req = await needsRequest(other);
+    b.set(ref, { members: [e.uid, other].sort(), isGroup: false, name: '', createdBy: e.uid, requestFor: req ? [other] : [], createdAt: now, updatedAt: now, lastRead: { [e.uid]: now }, lastMessage: obLast(e, now) });
+  }
+  b.set(mref, { ...e.data, createdAt: now });
+  await b.commit();
+  notifyServer({ type: 'message', convId: e.cid });
+}
+// 정해진 시간 안에 끝나지 않으면 'late' (보내기는 뒤에서 계속돼요)
+const obRace = (p, msec) => Promise.race([p.then(() => 'ok'), new Promise((ok) => setTimeout(() => ok('late'), msec))]);
+function obFly(e) {
+  obFlying.add(e.id);
+  const uid = e.uid;
+  return obDeliver(e).then(() => { if (me?.uid === uid) obDrop(e.id); }).finally(() => obFlying.delete(e.id));
+}
+async function obFlush() {
+  if (obBusy || !me || !online() || !outbox.size) return;
+  obBusy = true;
+  const uid = me.uid, stuck = new Set(); // 앞 메시지가 막힌 방은 순서가 바뀌지 않게 건너뜀
+  try {
+    for (const e of obList()) {
+      if (me?.uid !== uid || !online()) break;
+      if (!outbox.has(e.id) || stuck.has(e.cid) || e.state === 'fail') continue;
+      if (obFlying.has(e.id)) { stuck.add(e.cid); continue; }
+      const p = obFly(e);
+      try { if (await obRace(p, 15000) === 'late') { stuck.add(e.cid); p.catch((x) => obMark(e, obTemporary(x) ? 'wait' : 'fail')); obMark(e, 'wait'); } }
+      catch (x) { console.warn('다시 보내기', x); if (obTemporary(x)) { stuck.add(e.cid); obMark(e, 'wait'); } else obMark(e, 'fail'); }
+    }
+  } finally { obBusy = false; }
+}
+async function obStart() {
+  const uid = me.uid;
+  outbox.clear();
+  const all = await obStore('readonly', (o) => o.getAll()).catch((e) => { console.warn('전송 대기함', e); obDbP = null; return []; });
+  if (me?.uid !== uid) return;
+  all.filter((e) => e.uid === uid && !outbox.has(e.id)).forEach((e) => { if (e.state === 'send') e.state = 'wait'; outbox.set(e.id, e); });
+  if (outbox.size) { obTell(); obFlush(); }
+}
+window.addEventListener('offline', () => { if (me) obTell(); });
+window.addEventListener('online', () => {
+  if (!me) return;
+  const n = obHeld().filter((e) => e.state === 'wait').length;
+  if (n) toast(tt("다시 연결됐어요. 메시지 {0}개를 보내는 중…", n), 2200);
+  obTell(); obFlush();
+  [3000, 8000].forEach((d) => setTimeout(obFlush, d)); // 막 연결된 직후엔 서버와 아직 안 이어졌을 수 있어서
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) obFlush(); });
+setInterval(() => { if (!document.hidden && outbox.size) obFlush(); }, 20000);
+const OB_CLOCK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5.2l3.3 2"/></svg>';
+const obPreview = (e) => previewText({ ...obLast(e, null), text: e.data.image ? '' : (e.preview ?? e.data.text ?? '') });
+// 전송 대기·실패한 메시지를 눌렀을 때
+function openHeldSheet(e) {
+  const back = h('div', { class: 'sheet-back fixed' });
+  const close = () => back.remove();
+  back.addEventListener('click', (x) => { if (x.target === back) close(); });
+  back.append(h('div', { class: 'sheet' },
+    h('button', { class: 'menu-item', onclick: () => {
+      close();
+      if (e.state === 'fail') obMark(e, 'wait');
+      if (online()) obFlush(); else toast(t("인터넷에 연결되면 자동으로 보내요"));
+    } }, t("다시 보내기")),
+    e.data.text ? h('button', { class: 'menu-item', onclick: () => { close(); copyText(e.data.text); } }, t("복사")) : null,
+    // 이미 서버로 가고 있는 건 취소할 수 없어요
+    obFlying.has(e.id) ? null : h('button', { class: 'menu-item danger', onclick: () => { close(); if (obFlying.has(e.id)) toast(t("이미 보내는 중이에요")); else obDrop(e.id); } }, t("보내기 취소")),
+    h('button', { class: 'menu-item cancel', onclick: close }, t("닫기"))));
+  document.body.append(back);
+}
+
 function viewChat(cid) {
   setTabs(null);
   const convRef = doc(db, 'conversations', cid);
@@ -3306,7 +3437,15 @@ function viewChat(cid) {
   let conv = null;
   let convLoaded = false;
   let msgs = [];
-  let pending = [];   // 보내는 중인 메시지
+  const obMsg = (e) => ({ ...e.data, id: e.id, createdAt: new Date(e.at), pending: true, ob: true });
+  let pending = obList(cid).map(obMsg);   // 보내는 중인 메시지 (전송 대기함에 남아 있던 것도 함께)
+  const syncOutbox = () => {
+    const have = new Set(pending.map((p) => p.id));
+    obList(cid).forEach((e) => { if (!have.has(e.id)) pending.push(obMsg(e)); });
+    pending = pending.filter((p) => !p.ob || outbox.has(p.id));
+    if (convLoaded) renderMessages();
+  };
+  obWatchers.add(syncOutbox);
   let unsubMsgs = null;
   const unsubs = [];
   let members = new Map();
@@ -3777,6 +3916,7 @@ function viewChat(cid) {
   async function sendFile(f) {
     if (f.size > FILE_MAX_BYTES) { toast(t("10MB보다 큰 파일은 보낼 수 없어요")); return; }
     if (!f.size) { toast(t("빈 파일은 보낼 수 없어요")); return; }
+    if (!online()) { toast(t("파일과 동영상은 인터넷에 연결된 뒤에 보낼 수 있어요")); return; }
     const fid = doc(collection(convRef, 'files')).id;
     const n = Math.ceil(f.size / FILE_CHUNK);
     const meta = { id: fid, name: String(f.name || t("파일")).slice(0, 200), size: f.size, type: String(f.type || '').slice(0, 120), n };
@@ -3803,6 +3943,7 @@ function viewChat(cid) {
   // ----- 동영상(미디어에서 고름): 파일처럼 조각내서 올리고, 말풍선엔 첫 장면 + ▶ (누르면 그 영상 하나만 크게) -----
   async function sendVideo(f) {
     if (!/^video\//.test(f.type || '')) { toast(t("동영상 파일만 보낼 수 있어요")); return; }
+    if (!online()) { toast(t("파일과 동영상은 인터넷에 연결된 뒤에 보낼 수 있어요")); return; }
     f = await prepareVideo(f); // 아이폰(HEVC)·큰 영상은 어디서나 재생되는 MP4로 바꿔요
     if (!f) return;
     const fid = doc(collection(convRef, 'files')).id;
@@ -4538,9 +4679,21 @@ function viewChat(cid) {
     const tempId = msgRef.id;
     const replyTo = replyingTo;
     cancelReply();
-    pending.push({ id: tempId, senderId: me.uid, text, image, w, h: hh, quick, level, audio, dur, wave, replyTo, createdAt: new Date(), pending: true, ...(ext ? ext.data : {}) });
+    pending.push({ id: tempId, senderId: me.uid, text, image, w, h: hh, quick, level, audio, dur, wave, replyTo, createdAt: new Date(), pending: true, ob: true, ...(ext ? ext.data : {}) });
+    // 먼저 기기에 적어 두기 → 보내다가 끊기거나 앱이 꺼져도 사라지지 않아요
+    const data = { senderId: me.uid, text: text.slice(0, MAX_TEXT) };
+    if (image) Object.assign(data, { image, w, h: hh });
+    if (quick) Object.assign(data, { quick, level });
+    if (audio) Object.assign(data, { audio, dur, wave });
+    if (ext) Object.assign(data, ext.data);
+    if (replyTo) data.replyTo = replyTo;
+    const hold = !online() || obHeld(cid).length > 0; // 앞에 밀린 게 있으면 순서대로
+    const entry = { id: tempId, uid: me.uid, cid, at: Date.now(), data, ...(ext ? { preview: ext.preview } : {}), state: hold ? 'wait' : 'send' };
+    obAdd(entry);
     renderMessages(true);
-    try {
+    if (hold) { obTell(); obFlush(); return; }
+    obFlying.add(tempId);
+    const go1 = (async () => {
       // 첫 메시지를 연달아 보낼 때 대화방을 두 번 만들지 않도록 기다림
       if (creating) await creating;
       const isCreate = !conv && !created;
@@ -4552,10 +4705,15 @@ function viewChat(cid) {
       } finally {
         if (isCreate) { creating = null; doneCreate(); }
       }
-    } finally {
-      pending = pending.filter((p) => p.id !== tempId);
-      renderMessages();
-    }
+    })().finally(() => obFlying.delete(tempId));
+    const ended = go1.then(() => obDrop(tempId), (e) => {
+      if (obTemporary(e)) { obMark(entry, 'wait'); return; } // 연결 문제 → 대기로 남겨 두고 나중에 다시
+      if (late) { obMark(entry, 'fail'); return; }
+      obDrop(tempId); throw e;
+    });
+    let late = false;
+    // 연결이 불안해서 오래 걸리면 '전송 대기'로 표시하고, 보내기는 뒤에서 계속
+    if (await obRace(ended, 6000) === 'late') { late = true; ended.catch(() => {}); obMark(entry, 'wait'); }
   }
 
   async function commitSend(isCreate, { msgRef, text, image, w, h: hh, replyTo, quick, level, audio, dur, wave, ext = null }) {
@@ -5417,7 +5575,15 @@ function viewChat(cid) {
       row.append(h('div', { class: 'msg-time' }, new Date(ms(m.createdAt) || Date.now()).toLocaleTimeString(LOCALE, { hour: 'numeric', minute: '2-digit' })));
       frag.append(row);
 
-      if (i === myLastIdx && conv && !m.pending) {
+      const held = mine && outbox.get(m.id);
+      if (held && held.state !== 'send') {
+        row.classList.add('held'); row.classList.remove('sending');
+        bubble.addEventListener('click', (e) => { e.preventDefault(); e.stopImmediatePropagation(); openHeldSheet(held); }, true);
+        const next = all[i + 1], nx = next && outbox.get(next.id);
+        if (held.state === 'fail') frag.append(h('button', { class: 'held-tag fail', type: 'button', onclick: () => openHeldSheet(held) }, t("전송 실패 · 눌러서 다시 보내기")));
+        else if (nx?.state !== 'wait') frag.append(h('div', { class: 'held-tag' }, h('i', { html: OB_CLOCK }), online() ? t("전송 대기 · 보내는 중…") : t("전송 대기 · 연결되면 자동으로 보내요")));
+      }
+      if (i === myLastIdx && conv && !m.pending && !(held && held.state !== 'send')) {
         const readers = conv.members.filter((u) => u !== me.uid && ms(conv.lastRead?.[u]) >= tv);
         receiptEl = h('div', { class: 'receipt' });
         if (!isGroup) {
@@ -5496,7 +5662,7 @@ function viewChat(cid) {
     footer.replaceChildren();
   }));
 
-  return () => { unsubs.forEach((u) => u()); if (unsubMsgs) unsubMsgs(); clearInterval(receiptTimer); };
+  return () => { obWatchers.delete(syncOutbox); unsubs.forEach((u) => u()); if (unsubMsgs) unsubMsgs(); clearInterval(receiptTimer); };
 }
 
 // ---------------------------------------------------------------------
@@ -9061,7 +9227,7 @@ function settingsGroups() {
       { ic: 'key', label: t("비밀번호"), keys: t("변경 이메일"), href: '#/settings/password' },
     ] },
     { title: t("내 활동"), items: [
-      { ic: 'clock', label: t("기록"), sub: t("내가 올린 스토리·엽서, 누른 좋아요"), keys: t("활동 기록 스토리 엽서 좋아요 보관함 내 글"), href: '#/my-history' },
+      { ic: 'clock', label: t("기록"), sub: t("내가 올린 스토리·엽서·머핀 핀, 누른 좋아요"), keys: t("활동 기록 스토리 엽서 머핀 핀 좋아요 보관함 내 글"), href: '#/my-history' },
       { ic: 'bookmark', label: t("저장 항목"), sub: t("내가 저장한 엽서"), keys: t("저장 북마크 엽서 모아보기"), href: '#/saved' },
     ] },
     { title: t("내 콘텐츠를 볼 수 있는 사람"), items: [
@@ -9108,7 +9274,7 @@ function viewSettings() {
       ...groups.map((g) => h('div', { class: 'set-group' }, h('div', { class: 'set-gtitle' }, g.title), ...g.items.map(row))),
       !q ? h('div', { class: 'set-group' }, h('div', { class: 'set-gtitle' }, t("로그인")),
         h('button', { class: 'set-row plain', type: 'button', onclick: () => openAccountSheet() }, h('span', { class: 'set-txt' }, h('span', { class: 'set-label accent' }, t("계정 추가")))),
-        h('button', { class: 'set-row plain', type: 'button', onclick: async () => { if (confirm(t("로그아웃할까요?"))) { await disablePush().catch(() => {}); await logoutCurrent(); } } },
+        h('button', { class: 'set-row plain', type: 'button', onclick: async () => { if (confirm(obHeld().length ? tt("아직 보내지 못한 메시지 {0}개가 있어요. 로그아웃하면 지워져요. 로그아웃할까요?", obHeld().length) : t("로그아웃할까요?"))) { await disablePush().catch(() => {}); await logoutCurrent(); } } },
           h('span', { class: 'set-txt' }, h('span', { class: 'set-label danger' }, tt("{0} 로그아웃", me.username)))),
         h('button', { class: 'set-row plain', type: 'button', onclick: () => go('#/delete-account') }, h('span', { class: 'set-txt' }, h('span', { class: 'set-label muted' }, t("계정 탈퇴"))))) : null,
       q && !groups.length ? h('div', { class: 'empty' }, t("찾는 설정이 없어요")) : null,
@@ -9129,6 +9295,7 @@ function viewSettings() {
 //  스토리 = 지금 올라가 있는 것 + 보관함(24시간 지난 것), 좋아요 = 최근 공개 엽서 300개 안에서
 // =====================================================================
 let histTab = 'stories';
+const HP_PIN = '<svg viewBox="0 0 22 30" aria-hidden="true"><path d="M11 29C11 29 2 17 2 11a9 9 0 0 1 18 0c0 6-9 18-9 18z" fill="currentColor"/><circle cx="11" cy="11" r="3.4" fill="#fff"/></svg>';
 function viewMyHistory() {
   setTabs(null);
   const seg = h('div', { class: 'mini-seg hist-seg' });
@@ -9188,13 +9355,33 @@ function viewMyHistory() {
     if (!rows.length) { empty(t("좋아요 누른 엽서가 없어요"), t("마음에 드는 엽서에 ♡를 눌러 보세요.")); return; }
     pane.replaceChildren(h('div', { class: 'hist-count' }, tt("좋아요 {0}개", rows.length)), ...rows.map((p) => thCard(p)), h('div', { class: 'mini-foot' }, t("최근 공개 엽서 300개 안에서 보여줘요.")));
   }
+  // 내가 머핀 지도에 꽂은 핀. 누르면 지도에서 그 자리로 가서 핀이 열려요
+  async function showPins(tk) {
+    let rows = [], failed = false;
+    await Promise.all(['mapPosts', 'mapPostsCF'].map((col) => getDocs(query(collection(db, col), where('uid', '==', me.uid)))
+      .then((x) => { rows.push(...x.docs.map((d) => ({ id: d.id, cf: col === 'mapPostsCF', ...d.data() }))); }).catch((e) => { failed = true; console.warn(e); })));
+    if (!alive || tk !== token) return;
+    rows.sort((a, b) => ms(b.at) - ms(a.at));
+    if (!rows.length) { if (failed) empty(t("목록을 볼 수 없어요.")); else empty(t("꽂은 핀이 없어요"), t("머핀 지도에서 첫 핀을 꽂아 보세요.")); return; }
+    pane.replaceChildren(h('div', { class: 'hist-count' }, tt("머핀 핀 {0}개", rows.length)), ...rows.map((p) => {
+      const th = /^data:image\/jpeg;base64,/.test(p.th || '') ? p.th : '';
+      const song = p.music ? [p.music.t, p.music.a].filter(Boolean).join(' · ') : '';
+      return h('button', { class: 'hist-pin', type: 'button', onclick: () => { mapPin = { id: p.id, by: me.uid, lat: +p.lat, lng: +p.lng }; go('#/map'); } },
+        th ? h('img', { class: 'hp-img', src: th, alt: '' }) : h('span', { class: 'hp-img', style: `color:${p.color === '#ffb400' ? '#ffb400' : '#e6261f'}`, html: HP_PIN }),
+        h('span', { class: 'hp-main' },
+          h('b', {}, p.text || (song ? `♪ ${song}` : t("사진"))),
+          p.text && song ? h('span', { class: 'hp-song' }, `♪ ${song}`) : null,
+          h('small', {}, [p.cf ? `★ ${t("친한 친구")}` : '', p.place || '', fmtDay(p.at), `♥ ${p.hearts || 0}`].filter(Boolean).join(' · '))),
+        h('span', { class: 'hp-go', 'aria-hidden': 'true' }, '›'));
+    }));
+  }
   function show(k) {
     histTab = k; token++;
     seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.k === k));
     loading();
-    (k === 'stories' ? showStories : k === 'posts' ? showPosts : showLikes)(token);
+    (k === 'stories' ? showStories : k === 'posts' ? showPosts : k === 'pins' ? showPins : showLikes)(token);
   }
-  for (const [k, l] of [['stories', t("스토리")], ['posts', t("엽서")], ['likes', t("좋아요")]]) seg.append(h('button', { type: 'button', 'data-k': k, onclick: () => show(k) }, l));
+  for (const [k, l] of [['stories', t("스토리")], ['posts', t("엽서")], ['pins', t("머핀")], ['likes', t("좋아요")]]) seg.append(h('button', { type: 'button', 'data-k': k, onclick: () => show(k) }, l));
   if (!offTarget) show(histTab);
   return () => { alive = false; };
 }
@@ -9992,6 +10179,13 @@ async function deleteAccount(password, onProgress = () => {}) {
   ]);
   await runInBatches([...mine.docs, ...theirs.docs].map((d) => (b) => b.delete(d.ref)));
 
+  // 머핀 핀(사진 포함) 삭제
+  for (const col of ['mapPosts', 'mapPostsCF']) {
+    try {
+      const mp = await getDocs(query(collection(db, col), where('uid', '==', uid)));
+      await runInBatches(mp.docs.flatMap((d) => [...(d.data().img ? [(b) => b.delete(doc(d.ref, 'media', '0'))] : []), (b) => b.delete(d.ref)]));
+    } catch (e) { console.warn('머핀 핀 정리', e); }
+  }
   // 3-5) 내가 보낸 메시지 삭제 (1:1·그룹 모두, 탈퇴 안내 메시지는 남김)
   onProgress(t("보낸 메시지 지우는 중..."));
   for (const c of convs.filter((c2) => (c2.members || []).includes(uid))) {
@@ -10375,6 +10569,164 @@ function pollOptsRaw(it) { // 저장용 (한국어 원문 그대로)
   return o.length >= 2 ? o : ['예', '아니요'];
 }
 function pollOpts(it) { return pollOptsRaw(it).map((x) => tAuto(String(x))); } // 화면용: 기본 '예/아니요'는 보는 사람 언어로
+// =====================================================================
+//  음악 (스토리): 노래 파일은 올리거나 틀지 않고, Apple Music·Spotify 가 공식으로 주는 플레이어를 띄워요.
+//  (가입하지 않은 사람은 30초 미리듣기) 스토리에는 노래 번호·제목과 스티커 자리만 저장해요.
+//   music = { s, id, al, cc, t, a, art } · mpos = { x, y, z(가로 크기), r(기울기), k('pill'|'card') }
+// =====================================================================
+const MU_ART = /^https:\/\/(?:[a-z0-9-]+\.mzstatic\.com|i\.scdn\.co|image-cdn-[a-z0-9-]+\.spotifycdn\.com)\/[^\s"'<>]+$/;
+const MU_CC = { en: 'us', zh: 'cn', zht: 'tw', hi: 'in', ja: 'jp' }[LANG] || 'kr';
+function cleanMusic(v) {
+  if (!v || typeof v !== 'object') return null;
+  const id = String(v.id || ''), al = String(v.al || ''), cc = String(v.cc || ''), art = String(v.art || ''), apple = v.s === 'apple';
+  if (!/^[A-Za-z0-9]{1,40}$/.test(id) || (!apple && v.s !== 'spotify')) return null;
+  if (apple && (!/^\d+$/.test(id) || !/^\d{1,20}$/.test(al) || !/^[a-z]{2}$/.test(cc))) return null;
+  return { s: v.s, id, al: apple ? al : '', cc: apple ? cc : '', t: String(v.t || '').slice(0, 120), a: String(v.a || '').slice(0, 120), art: MU_ART.test(art) && art.length <= 300 ? art : '' };
+}
+const muBrand = (v) => (v.s === 'apple' ? 'Apple Music' : 'Spotify');
+const muName = (v) => [v.t || muBrand(v), v.a].filter(Boolean).join(' · ');
+let muN = 0, muViaServer = false;
+const muApple = (path, q) => new Promise((ok, no) => {
+  const cb = `__mus${++muN}`, el = document.createElement('script');
+  const end = () => { clearTimeout(timer); el.remove(); window[cb] = () => {}; };
+  const timer = setTimeout(() => { end(); no(new Error('late')); }, 5000);
+  window[cb] = (d) => { end(); ok(d?.results || []); };
+  el.onerror = () => { end(); no(new Error('net')); };
+  el.src = `https://itunes.apple.com/${path}?${new URLSearchParams({ ...q, callback: cb })}`;
+  document.head.append(el);
+});
+async function muServer(path, q) { // 아이폰 사파리에서 위 주소가 막힐 때는 알림 서버를 거쳐서
+  if (!PUSH_SERVER || !auth.currentUser) throw new Error('noserver');
+  const res = await fetch(`${PUSH_SERVER}/music?${new URLSearchParams({ ...q, path })}`, { headers: { Authorization: `Bearer ${await auth.currentUser.getIdToken()}` } });
+  if (!res.ok) throw new Error('server');
+  return (await res.json()).results || [];
+}
+async function muAsk(path, q) {
+  if (!muViaServer) { try { return await muApple(path, q); } catch { muViaServer = true; } }
+  try { return await muServer(path, q); } catch (e) { muViaServer = false; throw e; }
+}
+const muFromApple = (x, cc) => cleanMusic({ s: 'apple', id: x.trackId, al: x.collectionId, cc, t: x.trackName, a: x.artistName, art: String(x.artworkUrl100 || '').replace('http://', 'https://').replace('100x100', '300x300') });
+async function muFromLink(u) {
+  let m = u.match(/open\.spotify\.com\/(?:intl-[a-z-]+\/)?track\/([A-Za-z0-9]+)/);
+  if (m) {
+    let o = {};
+    try { o = await (await fetch(`https://open.spotify.com/oembed?url=${encodeURIComponent(`https://open.spotify.com/track/${m[1]}`)}`)).json(); } catch { /* 제목 없이 */ }
+    return cleanMusic({ s: 'spotify', id: m[1], t: o.title, a: 'Spotify', art: o.thumbnail_url });
+  }
+  m = u.match(/music\.apple\.com\/([a-z]{2})\/album\/(?:([^/?#]+)\/)?(\d+)\?(?:[^#]*&)?i=(\d+)/);
+  const g = m ? null : u.match(/music\.apple\.com\/([a-z]{2})\/song\/(?:[^/?#]+\/)?(\d+)/);
+  if (!m && !g) return null;
+  const cc = (m || g)[1], id = m ? m[4] : g[2];
+  try { const x = (await muAsk('lookup', { id, country: cc }))[0]; if (x?.trackId) return muFromApple(x, cc); } catch { /* 주소만으로 */ }
+  return m ? cleanMusic({ s: 'apple', id, al: m[3], cc, t: decodeURIComponent(m[2] || '').replace(/-/g, ' '), a: 'Apple Music' }) : null;
+}
+// 노래 고르기 창 (검색 또는 링크 붙여넣기)
+function openMusicPicker(host, onPick, onRemove = null) {
+  const list = h('div', { class: 'mu-list' });
+  const inp = h('input', { class: 'mu-in', type: 'search', placeholder: t("노래 검색 또는 링크 붙여넣기"), autocomplete: 'off', autocorrect: 'off', enterkeyhint: 'search' });
+  const say = (x) => list.replaceChildren(x ? h('div', { class: 'mu-note' }, x) : '');
+  let timer = 0, n = 0;
+  const close = () => { clearTimeout(timer); n++; ov.remove(); };
+  const pick = (v) => { close(); onPick(v); };
+  const find = async () => {
+    const q = inp.value.trim(), my = ++n;
+    if (!q) { say(''); return; }
+    say(t("찾는 중…"));
+    try {
+      if (/https?:\/\//.test(q)) {
+        const v = await muFromLink(q);
+        if (my !== n) return;
+        if (v) pick(v); else say(t("Apple Music이나 Spotify의 노래 링크를 붙여 넣어 주세요"));
+        return;
+      }
+      const res = (await muAsk('search', { term: q, media: 'music', entity: 'song', limit: 25, country: MU_CC })).map((x) => muFromApple(x, MU_CC)).filter(Boolean);
+      if (my !== n) return;
+      if (!res.length) { say(t("찾는 노래가 없어요")); return; }
+      list.replaceChildren(...res.map((v) => h('button', { class: 'mu-row', type: 'button', onclick: () => pick(v) },
+        v.art ? h('img', { src: v.art, alt: '', loading: 'lazy' }) : h('span', { class: 'mu-noart' }, '♪'), h('span', { class: 'mu-tx' }, h('b', {}, v.t), h('small', {}, v.a)))));
+    } catch (e) { console.warn(e); if (my === n) say(t("지금은 검색할 수 없어요. 노래 링크를 붙여 넣어 주세요")); }
+  };
+  inp.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(find, 400); });
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); clearTimeout(timer); find(); } });
+  const ov = h('div', { class: 'mu-pick' },
+    h('div', { class: 'mu-top' }, inp, h('button', { class: 'mu-x', type: 'button', onclick: close }, t("닫기"))),
+    onRemove ? h('button', { class: 'mu-del', type: 'button', onclick: () => { close(); onRemove(); } }, t("음악 빼기")) : null, list,
+    h('div', { class: 'mu-foot' }, t("음악은 Apple Music·Spotify 플레이어로 들려요. 가입하지 않아도 30초를 들을 수 있어요.")));
+  host.append(ov);
+  setTimeout(() => inp.focus(), 30);
+}
+// 스티커에 쓰는 앨범 표지. cors: 결과 사진에 그려 넣으려면 필요 (안 되면 ♪ 그림으로 대신)
+const muArts = new Map();
+function muArt(url, cors, onReady) {
+  if (!url) return null;
+  const k = (cors ? 'c:' : 'v:') + url;
+  if (!muArts.has(k)) {
+    const im = new Image(); const e = { im: null, wait: new Set() };
+    if (cors) im.crossOrigin = 'anonymous';
+    im.onload = () => { e.im = im; e.wait.forEach((f) => f()); e.wait.clear(); };
+    im.onerror = () => e.wait.clear();
+    muArts.set(k, e); im.src = url;
+  }
+  const e = muArts.get(k);
+  if (!e.im && onReady) e.wait.add(onReady);
+  return e.im;
+}
+// 스티커 모양: 알약(pill) = 작은 표지 + 제목 / 카드(card) = 큰 앨범 표지 아래 제목
+function musicGeom(it, W) {
+  const w = it.size * W;
+  return it.look === 'card' ? { w, h: w * 1.3, card: true, art: w, r: w * 0.075 } : { w, h: w * 0.26, card: false, art: w * 0.2, r: w * 0.07 };
+}
+const muFit = (ctx, s2, max) => { if (ctx.measureText(s2).width <= max) return s2; let a = [...s2]; while (a.length > 1 && ctx.measureText(a.join('') + '…').width > max) a.pop(); return a.join('').trimEnd() + '…'; };
+function drawMusicAt(ctx, it, g, img) {
+  const { w, h: hh } = g, m = it.music, x0 = -w / 2, y0 = -hh / 2, F = '-apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Noto Sans JP", "Noto Sans SC", sans-serif';
+  ctx.save();
+  seRoundRect(ctx, x0, y0, w, hh, g.r); ctx.fillStyle = '#fff'; ctx.fill();
+  const p = g.card ? 0 : (hh - g.art) / 2, ax = x0 + p, ay = y0 + p;
+  ctx.save();
+  if (g.card) seRoundRect(ctx, x0, y0, w, hh, g.r); else seRoundRect(ctx, ax, ay, g.art, g.art, g.art * 0.2);
+  ctx.clip();
+  if (img) ctx.drawImage(img, ax, ay, g.art, g.art);
+  else {
+    const gr = ctx.createLinearGradient(ax, ay, ax + g.art, ay + g.art); gr.addColorStop(0, '#ff5f8f'); gr.addColorStop(1, '#7a5cff');
+    ctx.fillStyle = gr; ctx.fillRect(ax, ay, g.art, g.art);
+    ctx.fillStyle = '#fff'; ctx.font = `700 ${g.art * 0.5}px ${F}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('♪', ax + g.art / 2, ay + g.art / 2);
+  }
+  ctx.restore();
+  const tx = g.card ? x0 + w * 0.07 : ax + g.art + w * 0.045, max = g.card ? w * 0.86 : x0 + w - tx - w * 0.17; // 알약은 오른쪽에 ▶ 자리를 비워 둠
+  const cy = g.card ? y0 + w + (hh - w) / 2 : 0, f1 = w * (g.card ? 0.09 : 0.072), f2 = w * (g.card ? 0.072 : 0.056);
+  ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#111'; ctx.font = `700 ${f1}px ${F}`; ctx.fillText(muFit(ctx, m.t || muBrand(m), max), tx, cy - f2 * 0.72);
+  ctx.fillStyle = '#6b6b70'; ctx.font = `500 ${f2}px ${F}`; ctx.fillText(muFit(ctx, m.a || muBrand(m), max), tx, cy + f1 * 0.72);
+  ctx.restore();
+}
+function seDrawMusic(ctx, it, W, onReady) {
+  ctx.save();
+  ctx.translate(it.x * W, it.y * (W * 16 / 9)); ctx.rotate(it.rot || 0);
+  drawMusicAt(ctx, it, musicGeom(it, W), muArt(it.music.art, true, onReady || it.redraw));
+  ctx.restore();
+}
+// 화면에 올리는 스티커 (볼 때·동영상 스토리 편집): 사진에 그린 것과 똑같은 모양
+function musicSticker(m, look, px) {
+  const it = { music: m, look, size: 1 }, g = musicGeom(it, px), d = Math.min(3, devicePixelRatio || 1);
+  const cv = h('canvas', { width: Math.round(g.w * d), height: Math.round(g.h * d), style: `width:${g.w}px;height:${g.h}px` });
+  const paint = () => { const c = cv.getContext('2d'); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, cv.width, cv.height); c.scale(d, d); c.translate(g.w / 2, g.h / 2); drawMusicAt(c, it, g, muArt(m.art, false, paint)); };
+  paint();
+  return h('button', { class: 'mu-stk', type: 'button', 'aria-label': tt("{0} 듣기", muName(m)) }, cv);
+}
+const musicPos = (it) => { const r3 = (v) => Math.round(v * 1000) / 1000, c1 = (v) => r3(Math.min(1, Math.max(0, v))); return { x: c1(it.x), y: c1(it.y), z: r3(Math.min(0.95, Math.max(0.2, it.size))), r: r3(((it.rot || 0) + Math.PI * 3) % (Math.PI * 2) - Math.PI), k: it.look === 'card' ? 'card' : 'pill' }; };
+// 공식 플레이어 창
+function openMusicPlayer(host, m, onClose) {
+  const apple = m.s === 'apple';
+  const f = h('iframe', { class: 'mu-frame', src: apple ? `https://embed.music.apple.com/${m.cc}/album/song/${m.al}?i=${m.id}` : `https://open.spotify.com/embed/track/${m.id}`, title: muName(m), allow: 'autoplay *; encrypted-media *; clipboard-write', style: `height:${apple ? 175 : 152}px` });
+  f.setAttribute('sandbox', 'allow-forms allow-popups allow-popups-to-escape-sandbox allow-same-origin allow-scripts allow-storage-access-by-user-activation');
+  const close = () => { back.remove(); onClose?.(); };
+  const back = h('div', { class: 'sheet-back mu-back', onclick: (e) => { if (e.target === back) close(); } },
+    h('div', { class: 'sheet mu-sheet' }, f,
+      h('a', { class: 'menu-item', href: apple ? `https://music.apple.com/${m.cc}/album/song/${m.al}?i=${m.id}` : `https://open.spotify.com/track/${m.id}`, target: '_blank', rel: 'noopener' }, tt("{0}에서 열기", muBrand(m))),
+      h('button', { class: 'menu-item cancel', type: 'button', onclick: close }, t("닫기"))));
+  host.append(back);
+  return close;
+}
 function seRoundRect(ctx, x, y, w, hgt, r) {
   ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + hgt, r); ctx.arcTo(x + w, y + hgt, x, y + hgt, r);
   ctx.arcTo(x, y + hgt, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
@@ -10413,6 +10765,7 @@ function seDrawPoll(ctx, it, W) {
 // 글자·스티커 하나를 캔버스에 그리기 (편집 화면과 결과 사진이 같은 모양이 되도록 같은 함수 사용)
 function seDrawItem(ctx, it, W) {
   if (it.kind === 'poll') { seDrawPoll(ctx, it, W); return; }
+  if (it.kind === 'music') { seDrawMusic(ctx, it, W); return; }
   const size = it.size * W;
   ctx.save();
   ctx.translate(it.x * W, it.y * (W * 16 / 9));
@@ -10465,6 +10818,7 @@ function seDrawItem(ctx, it, W) {
 function seItemBox(ctx, it, W) {
   // 대략적인 크기(손가락으로 잡을 영역)
   if (it.kind === 'poll') { const g = pollGeom(it, W, ctx); return { w: g.cw, h: g.ch }; }
+  if (it.kind === 'music') { const g = musicGeom(it, W); return { w: g.w, h: g.h }; }
   const size = it.size * W;
   if (it.kind === 'emoji') return { w: size * 1.1, h: size * 1.1 };
   ctx.font = SE_FONT[it.style || 'classic'].replace('{s}', size);
@@ -10692,7 +11046,7 @@ async function openStoryComposer() {
     } else if (g.kind === 'itemPinch' && ptrs.size >= 2) {
       const p = pinchInfo();
       root.classList.add('se-dragging');
-      g.it.size = g.it.kind === 'poll' ? Math.min(0.95, Math.max(0.3, g.s0 * p.d / g.d0)) : Math.min(0.5, Math.max(0.02, g.s0 * p.d / g.d0));
+      g.it.size = g.it.kind === 'poll' || g.it.kind === 'music' ? Math.min(0.95, Math.max(0.3, g.s0 * p.d / g.d0)) : Math.min(0.5, Math.max(0.02, g.s0 * p.d / g.d0));
       // 회전: 0°·90°·180°·270° 근처(±5°)면 반듯하게 붙음
       let rot = g.r0 + (p.ang - g.a0);
       const deg = degOf(rot);
@@ -10728,6 +11082,7 @@ async function openStoryComposer() {
       if (g.moved && nearTrash(e)) { items.splice(items.indexOf(g.it), 1); renderTop(); if (navigator.vibrate) navigator.vibrate(12); }
       else if (!g.moved && g.it.kind === 'text') openTextEditor(g.it); // 글자를 톡 → 고치기
       else if (!g.moved && g.it.kind === 'poll') openPollEditor(g.it); // 투표를 톡 → 고치기
+      else if (!g.moved && g.it.kind === 'music') { g.it.look = g.it.look === 'card' ? 'pill' : 'card'; g.it.size = g.it.look === 'card' ? 0.48 : 0.66; edited = true; haptic(); renderTop(); } // 음악을 톡 → 모양 바꾸기 (알약 ↔ 앨범 표지)
       trash.classList.remove('show', 'hot');
       clearGuides();
       g = null; return;
@@ -10901,6 +11256,15 @@ async function openStoryComposer() {
     setTimeout(() => qIn.focus(), 30);
   }
 
+  // ---------------- 음악 ----------------
+  function openMusic() {
+    const cur = items.find((x) => x.kind === 'music');
+    openMusicPicker(root, (m) => {
+      if (cur) { cur.music = m; } else items.push({ kind: 'music', music: m, look: 'card', x: 0.5, y: 0.42, size: 0.48, rot: 0, redraw: () => { if (root.isConnected) renderTop(); } });
+      edited = true; renderTop(); showFlash(t("톡 누르면 모양이 바뀌어요"));
+    }, cur ? () => { items.splice(items.indexOf(cur), 1); renderTop(); } : null);
+  }
+
   // ---------------- 스티커 ----------------
   function openStickers() {
     const now = new Date();
@@ -10921,6 +11285,7 @@ async function openStoryComposer() {
       h('div', { class: 'se-stk-panel' },
         h('div', { class: 'se-stk-chips' },
           h('button', { class: 'se-chip se-chip-poll', onclick: () => { sheet.remove(); const ex = items.find((x) => x.kind === 'poll'); if (ex) { toast(t("투표는 스토리 하나에 한 개만 넣을 수 있어요")); openPollEditor(ex); } else openPollEditor(null); } }, t("📊 투표")),
+          h('button', { class: 'se-chip se-chip-mu', onclick: () => { sheet.remove(); openMusic(); } }, t("🎵 음악")),
           h('button', { class: 'se-chip', onclick: () => add({ kind: 'chip', text: `🕒 ${timeTxt}`, size: 0.06, color: '#111111', style: 'box' }) }, `🕒 ${timeTxt}`),
           h('button', { class: 'se-chip', onclick: () => add({ kind: 'chip', text: `📅 ${dateTxt}`, size: 0.055, color: '#111111', style: 'box' }) }, `📅 ${dateTxt}`),
           wxChip),
@@ -10963,7 +11328,8 @@ async function openStoryComposer() {
       const pl = items.find((x) => x.kind === 'poll');
       const r3 = (v) => Math.round(v * 1000) / 1000;
       const poll = pl ? { q: pl.q || '', o: pollOptsRaw(pl), x: r3(Math.min(1, Math.max(0, pl.x))), y: r3(Math.min(1, Math.max(0, pl.y))), s: r3(pl.size), r: r3(((pl.rot || 0) + Math.PI * 3) % (Math.PI * 2) - Math.PI) } : null;
-      await postStory(img, '', closeFriends, { x: 0.5, y: 0.5 }, poll);
+      const mu = items.find((x) => x.kind === 'music');
+      await postStory(img, '', closeFriends, { x: 0.5, y: 0.5 }, poll, mu ? { music: mu.music, mpos: musicPos(mu) } : null);
       toast(closeFriends ? t("친한 친구 스토리를 올렸어요") : t("스토리를 올렸어요"));
       close();
     } catch (e) {
@@ -10979,6 +11345,7 @@ async function openStoryComposer() {
   const tool = (label, ic, fn) => h('button', { class: 'se-tool', 'aria-label': label, onclick: fn }, h('span', { class: 'se-ic' }, ic), h('span', { class: 'se-tl' }, label));
   const tools = h('div', { class: 'se-tools' },
     tool(t("글자"), 'Aa', () => openTextEditor(null)),
+    tool(t("음악"), '🎵', openMusic),
     tool(t("그리기"), '✏️', () => setMode('draw')),
     tool(t("스티커"), '😊', openStickers),
     tool(t("필터"), '✨', () => { strip.classList.toggle('open'); }),
@@ -11013,13 +11380,32 @@ async function openVideoStoryComposer(file0) {
   const mute = h('button', { class: 'vs-mute', type: 'button', 'aria-label': t("소리") }, '🔇');
   mute.addEventListener('click', () => { v.muted = !v.muted; mute.textContent = v.muted ? '🔇' : '🔊'; });
   const root = h('div', { class: 'story-composer vs-root' });
-  const close = () => { root.remove(); URL.revokeObjectURL(url); };
+  // 음악 스티커: 끌어서 옮기고, 톡 누르면 모양이 바뀌어요
+  let mu = null, muEl = null;
+  const vRect = () => { const W = v.offsetWidth, H = v.offsetHeight, nw = v.videoWidth || meta.w || W, nh = v.videoHeight || meta.h || H, k = Math.min(W / nw, H / nh); return { l: v.offsetLeft + (W - nw * k) / 2, t: v.offsetTop + (H - nh * k) / 2, w: nw * k, h: nh * k }; };
+  const drawMu = () => {
+    muEl?.remove(); muEl = null;
+    if (!mu) return;
+    const r = vRect();
+    muEl = musicSticker(mu.music, mu.look, r.w * mu.size); muEl.classList.add('drag');
+    const place = () => { muEl.style.left = `${r.l + mu.x * r.w}px`; muEl.style.top = `${r.t + mu.y * r.h}px`; };
+    place();
+    let d = null;
+    muEl.addEventListener('pointerdown', (e) => { d = { x: e.clientX, y: e.clientY, ox: mu.x, oy: mu.y, moved: false }; try { muEl.setPointerCapture(e.pointerId); } catch { /* 무시 */ } });
+    muEl.addEventListener('pointermove', (e) => { if (!d) return; const dx = e.clientX - d.x, dy = e.clientY - d.y; if (!d.moved && Math.hypot(dx, dy) < 6) return; d.moved = true; mu.x = Math.min(1, Math.max(0, d.ox + dx / r.w)); mu.y = Math.min(1, Math.max(0, d.oy + dy / r.h)); place(); });
+    muEl.addEventListener('pointerup', () => { const tap = d && !d.moved; d = null; if (tap) { mu.look = mu.look === 'card' ? 'pill' : 'card'; mu.size = mu.look === 'card' ? 0.48 : 0.66; haptic(); drawMu(); } });
+    stage.append(muEl);
+  };
+  const muBtn = h('button', { class: 'vs-mute', type: 'button', 'aria-label': t("음악"), onclick: () => openMusicPicker(root, (m) => { mu = mu ? { ...mu, music: m } : { music: m, look: 'pill', x: 0.5, y: 0.24, size: 0.66 }; drawMu(); }, mu ? () => { mu = null; drawMu(); } : null) }, '🎵');
+  const stage = h('div', { class: 'vs-stage' }, v, cap);
+  window.addEventListener('resize', drawMu);
+  const close = () => { window.removeEventListener('resize', drawMu); root.remove(); URL.revokeObjectURL(url); };
   let busy = false;
   const post = async (cf, btn) => {
     if (busy) return; busy = true;
     const label = btn.textContent;
     try {
-      await postVideoStory(file, meta, cap.value.trim(), cf, (p) => { btn.textContent = tt("올리는 중 {0}%", p); });
+      await postVideoStory(file, meta, cap.value.trim(), cf, (p) => { btn.textContent = tt("올리는 중 {0}%", p); }, mu ? { music: mu.music, mpos: musicPos(mu) } : null);
       toast(t("스토리를 올렸어요")); close();
     } catch (e) { console.error(e); toast(e?.message && !/permission/i.test(e.message) ? e.message : t("스토리를 올리지 못했어요")); btn.textContent = label; busy = false; }
   };
@@ -11028,12 +11414,12 @@ async function openVideoStoryComposer(file0) {
   btnAll.addEventListener('click', () => post(false, btnAll));
   btnCF.addEventListener('click', () => post(true, btnCF));
   root.append(
-    h('div', { class: 'vs-stage' }, v, cap),
-    h('div', { class: 'sc-top vs-top' }, h('button', { class: 'sc-close', 'aria-label': t("닫기"), onclick: close }, '✕'), h('span', { class: 'vs-len' }, `🎬 ${fmtClip(meta.dur)}`), mute),
+    stage,
+    h('div', { class: 'sc-top vs-top' }, h('button', { class: 'sc-close', 'aria-label': t("닫기"), onclick: close }, '✕'), h('span', { class: 'vs-len' }, `🎬 ${fmtClip(meta.dur)}`), h('div', { style: 'display:flex;gap:8px' }, muBtn, mute)),
     h('div', { class: 'sc-bottom vs-bottom' }, h('div', { class: 'se-share' }, btnAll, btnCF)));
   document.body.append(root);
 }
-async function postVideoStory(file, meta, caption, closeFriends, onPct) {
+async function postVideoStory(file, meta, caption, closeFriends, onPct, mus = null) {
   const followerUids = followers.map((f) => f.follower);
   let audience = followerUids;
   if (closeFriends) {
@@ -11051,19 +11437,19 @@ async function postVideoStory(file, meta, caption, closeFriends, onPct) {
     public: !me.isPrivate && !closeFriends,
     audience: audience.slice(0, 1000), createdAt: serverTimestamp(),
     expiresAt: new Date(Date.now() + 24 * 3600 * 1000), w: meta.w || 0, h: meta.h || 0,
-    capX: 0.5, capY: 0.78,
+    capX: 0.5, capY: 0.78, ...(mus || {}),
     video: { n, size: file.size, type: String(file.type).slice(0, 120), dur: Math.round((meta.dur || 0) * 10) / 10 },
   });
   // 첫 장면 (목록 표지·보관함용). 첫 장면을 못 만들었으면 검은 화면
   b.set(doc(collection(ref, 'media'), 'main'), { image: meta.thumb || 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==' });
   try { await b.commit(); } catch (e) {
     for (let i = 0; i < n; i++) deleteDoc(doc(db, 'tmedia', `${ref.id}_${i}`)).catch(() => {});
-    if (String(e?.code || '').includes('permission')) throw new Error(t("스토리를 올리지 못했어요. 폰의 날짜·시간이 맞는지 확인해 주세요."));
+    if (String(e?.code || '').includes('permission')) throw new Error(mus ? t("음악 스토리는 아직 준비 중이에요. 음악을 빼고 올려 주세요.") : t("스토리를 올리지 못했어요. 폰의 날짜·시간이 맞는지 확인해 주세요."));
     throw e;
   }
 }
 
-async function postStory(img, caption, closeFriends, pos = { x: 0.5, y: 0.5 }, poll = null) {
+async function postStory(img, caption, closeFriends, pos = { x: 0.5, y: 0.5 }, poll = null, mus = null) {
   // 볼 수 있는 사람 정하기: 팔로워 전체 또는 친한 친구(그중 지금도 팔로워인 사람)
   const followerUids = followers.map((f) => f.follower);
   let audience = followerUids;
@@ -11081,14 +11467,14 @@ async function postStory(img, caption, closeFriends, pos = { x: 0.5, y: 0.5 }, p
     audience: audience.slice(0, 1000), createdAt: serverTimestamp(),
     expiresAt: new Date(Date.now() + 24 * 3600 * 1000), w: img.w, h: img.h,
     capX: Math.round(pos.x * 1000) / 1000, capY: Math.round(pos.y * 1000) / 1000,
-    ...(poll ? { poll } : {}),
+    ...(poll ? { poll } : {}), ...(mus || {}),
   });
   b.set(doc(collection(ref, 'media'), 'main'), { image: img.url });
   if (poll) b.set(doc(ref, 'poll', 'tally'), { c0: 0, c1: 0, c2: 0, c3: 0 }); // 선택지별 투표 수 (누구나 1씩만 올릴 수 있음)
   try {
     await b.commit();
   } catch (e) {
-    if (String(e?.code || '').includes('permission')) throw new Error(t("스토리를 올리지 못했어요. 폰의 날짜·시간이 맞는지 확인해 주세요."));
+    if (String(e?.code || '').includes('permission')) throw new Error(mus ? t("음악 스토리는 아직 준비 중이에요. 음악을 빼고 올려 주세요.") : t("스토리를 올리지 못했어요. 폰의 날짜·시간이 맞는지 확인해 주세요."));
     throw e;
   }
 }
@@ -11163,6 +11549,29 @@ function openStoryViewer(groups, startGroup = 0, opts = {}) {
   const nameEl = h('div', { class: 'sv-name' });
   const timeEl = h('div', { class: 'sv-time' });
   const cfBadge = h('div', { class: 'sv-cf' }, t("★ 친한 친구"));
+  // 이름 아래에 흐르는 '♪ 노래 · 가수' (누르면 플레이어)
+  const songEl = h('button', { class: 'sv-song', type: 'button', style: 'display:none', onclick: (e) => { e.stopPropagation(); playSong(); } });
+  let musEl = null, closePlayer = null;
+  function playSong() {
+    const m = cleanMusic(story()?.music);
+    if (!m || closePlayer) return;
+    paused = true;
+    closePlayer = openMusicPlayer(root, m, () => { closePlayer = null; paused = false; lastTick = performance.now(); });
+  }
+  function clearMusic() { musEl?.remove(); musEl = null; songEl.style.display = 'none'; if (closePlayer) closePlayer(); }
+  function placeMusic(st) {
+    musEl?.remove(); musEl = null;
+    const m = cleanMusic(st.music), p = st.mpos;
+    if (!m || !p) return;
+    const r = imgRect();
+    musEl = musicSticker(m, p.k, Math.min(0.95, Math.max(0.2, +p.z || 0.5)) * r.width);
+    musEl.append(h('span', { class: 'mu-play', html: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 001.5.9l10.4-6.5a1 1 0 000-1.8L9.5 4.6A1 1 0 008 5.5z"/></svg>' }));
+    musEl.style.left = `${r.left + (+p.x || 0) * r.width}px`; musEl.style.top = `${r.top + (+p.y || 0) * r.height}px`;
+    musEl.style.transform = `translate(-50%,-50%) rotate(${+p.r || 0}rad)`;
+    ['pointerdown', 'pointerup'].forEach((ev) => musEl.addEventListener(ev, (e) => e.stopPropagation()));
+    musEl.addEventListener('click', (e) => { e.stopPropagation(); playSong(); });
+    stage.append(musEl);
+  }
   const imgEl = h('img', { class: 'sv-img', alt: '' });
   // 동영상 스토리: 첫 장면(imgEl) 위에 영상을 겹쳐 틀어요
   const vidEl = h('video', { class: 'sv-img sv-vid', playsinline: true, preload: 'auto' });
@@ -11181,7 +11590,7 @@ function openStoryViewer(groups, startGroup = 0, opts = {}) {
       h('div', { class: 'sv-head' },
         h('button', { class: 'sv-user', onclick: () => { const uid = groups[gi].uid; close(); go(`#/u/${uid === me.uid ? 'me' : uid}`); } },
           avSlot, h('div', {}, h('div', { style: 'display:flex;gap:6px;align-items:baseline' }, nameEl, timeEl), cfBadge)),
-        muteBtn,
+        songEl, muteBtn,
         h('button', { class: 'sv-x', 'aria-label': t("닫기"), onclick: () => close() }, '✕'))),
     bottom);
   document.body.append(root);
@@ -11229,7 +11638,8 @@ function openStoryViewer(groups, startGroup = 0, opts = {}) {
     cfBadge.style.display = st.closeFriends ? '' : 'none';
     captionEl.textContent = st.caption || '';
     captionEl.style.display = 'none'; // 사진이 뜬 뒤 위치를 맞춰서 보여줌
-    clearPoll();
+    clearPoll(); clearMusic();
+    { const m = cleanMusic(st.music); if (m) { songEl.replaceChildren(h('i', {}, '♪'), h('span', { class: 'sv-song-w' }, h('span', {}, muName(m)))); songEl.style.display = ''; } }
     renderBottom(g, st, u);
     imgEl.style.opacity = '0';
     // 동영상 스토리는 첫 장면을 영상과 같은 크기로 (글자·투표 위치를 영상에 맞추려고)
@@ -11246,7 +11656,7 @@ function openStoryViewer(groups, startGroup = 0, opts = {}) {
       spinner.style.display = 'none';
       imgEl.style.opacity = '1';
       placeViewerCaption(st);
-      placePoll(st, g);
+      placePoll(st, g); placeMusic(st);
       if (st.video?.n && !st.hl) { startVideo(st); } else { loaded = true; }
       lastTick = performance.now();
       if (!st.hl) markStorySeen(st.id);
@@ -11365,8 +11775,9 @@ function openStoryViewer(groups, startGroup = 0, opts = {}) {
       }
       if (!paused && loaded) {
         elapsed += t - lastTick;
-        setFill(elapsed / STORY_MS);
-        if (elapsed >= STORY_MS) { next(); return; }
+        const len = story().music ? STORY_MS * 2 : STORY_MS; // 음악이 있으면 들어 볼 틈이 있게 10초
+        setFill(elapsed / len);
+        if (elapsed >= len) { next(); return; }
       }
       lastTick = t;
       tick();
@@ -11409,7 +11820,7 @@ function openStoryViewer(groups, startGroup = 0, opts = {}) {
   function close() {
     if (closed) return;
     closed = true;
-    clearPoll();
+    clearPoll(); clearMusic();
     stopVid();
     window.removeEventListener('popstate', onPop);
     if (!closedByPop && history.state && history.state.sv) {
@@ -11755,6 +12166,7 @@ const storyMeta = (st) => ({
   caption: String(st.caption || '').slice(0, 200),
   capX: typeof st.capX === 'number' ? st.capX : 0.5, capY: typeof st.capY === 'number' ? st.capY : 0.5,
   w: Number(st.w) || 0, h: Number(st.h) || 0,
+  ...(cleanMusic(st.music) && st.mpos ? { music: cleanMusic(st.music), mpos: st.mpos } : {}), // 보관함·하이라이트에서도 음악이 남게
 });
 async function archiveStory(st) {
   const m = await getDoc(doc(db, 'stories', st.id, 'media', 'main'));
@@ -12272,6 +12684,7 @@ function addAccount() {
 }
 async function logoutCurrent() {
   navStack.length = 0;
+  obList().forEach((e) => obDrop(e.id)); await obChain;
   removeAccount(ACTIVE_APP);
   await signOut(auth).catch(() => {});
   const rest = loadAccounts();
@@ -13061,11 +13474,11 @@ async function unblockUser(uid) {
 //  신고: 계정·메시지·스토리를 신고하면 reports 컬렉션에 남아요 (운영자만 Firebase 콘솔에서 확인)
 // ---------------------------------------------------------------------
 const REPORT_REASONS = [t("스팸 또는 광고"), t("괴롭힘 또는 따돌림"), t("혐오 발언"), t("성적인 내용"), t("폭력 또는 위협"), t("자해 또는 자살 관련"), t("사칭 (다른 사람인 척)"), t("불법 행위"), t("기타")];
-function openReportSheet({ kind, target, targetName = '', convId = '', msgId = '', storyId = '', threadId = '', excerpt = '', onClose = null }) {
+function openReportSheet({ kind, target, targetName = '', convId = '', msgId = '', storyId = '', threadId = '', excerpt = '', label = '', onClose = null }) {
   const back = h('div', { class: 'sheet-back fixed report-back' });
   const close = () => { back.remove(); onClose?.(); };
   back.addEventListener('click', (e) => { if (e.target === back) close(); });
-  const what = kind === 'message' ? t("메시지") : kind === 'story' ? t("스토리") : kind === 'thread' ? t("엽서") : t("계정");
+  const what = label ? label : kind === 'message' ? t("메시지") : kind === 'story' ? t("스토리") : kind === 'thread' ? t("엽서") : t("계정");
   const sheet = h('div', { class: 'sheet report-sheet' });
   const step1 = () => sheet.replaceChildren(
     h('div', { class: 'report-title' }, tt("{0} 신고", what)),

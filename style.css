@@ -2999,3 +2999,51 @@ html[data-ui="dot"] .radial-ic, html[data-ui="dot"] .radial-row, html[data-ui="d
 .pp-card .pp-x { position: absolute; top: 2px; right: 2px; }
 .pp-note { padding: 18px 24px 30px; text-align: center; font-size: 12px; color: var(--fg2); line-height: 1.5; }
 .pp-w { word-break: keep-all; }
+
+/* 전송 대기 (17.17) */
+.msg.held .bubble { opacity: .62; cursor: pointer; }
+.held-tag { display: flex; justify-content: flex-end; align-items: center; gap: 4px; margin-left: auto; padding: 3px 4px 2px; font-size: 12px; color: var(--fg2); text-align: right; }
+.held-tag.fail { color: var(--danger); font-weight: 600; }
+.held-tag i, .net-bar i { width: 13px; height: 13px; display: inline-grid; flex-shrink: 0; }
+.held-l2 { font-weight: 600; color: var(--fg); }
+.held-l2.fail { color: var(--danger); }
+.net-bar { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 8px 16px 4px; padding: 9px 12px; border-radius: 12px; background: var(--bg2); color: var(--fg2); font-size: 13px; text-align: center; }
+.no-net { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 32px; text-align: center; }
+.no-net p { margin: 0 0 10px; color: var(--fg2); font-size: 14px; line-height: 1.5; max-width: 280px; }
+.no-net-ic { width: 44px; height: 44px; color: var(--fg2); }
+
+/* 기록 › 머핀 핀 (17.17) */
+.hist-pin { display: flex; align-items: center; gap: 12px; width: 100%; padding: 11px 0; text-align: left; border-bottom: 1px solid var(--line); }
+.hist-pin:active { opacity: .6; }
+.hp-img { width: 52px; height: 52px; border-radius: 13px; flex-shrink: 0; object-fit: cover; background: var(--bg2); display: grid; place-items: center; }
+.hp-img svg { width: 20px; height: 28px; }
+.hp-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.hp-main b { font-weight: 600; font-size: 15px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.hp-song, .hp-main small { font-size: 12.5px; color: var(--fg2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hp-go { color: var(--fg2); font-size: 20px; }
+
+/* 스토리 음악 (17.17) */
+.mu-pick { position: absolute; inset: 0; z-index: 8; display: flex; flex-direction: column; gap: 8px; padding: calc(12px + var(--safe-top)) 14px calc(12px + var(--safe-bottom)); background: rgba(18,18,20,.96); color: #fff; }
+.mu-top { display: flex; align-items: center; gap: 10px; }
+.mu-in { flex: 1; min-width: 0; height: 44px; border: 0; border-radius: 14px; padding: 0 14px; background: rgba(255,255,255,.14); color: #fff; font: inherit; font-size: 16px; }
+.mu-in::placeholder { color: rgba(255,255,255,.55); }
+.mu-x, .mu-del { color: #fff; font-weight: 700; font-size: 15px; padding: 10px 2px; }
+.mu-del { color: #ff6b81; align-self: flex-start; padding: 4px 2px; }
+.mu-list { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.mu-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 2px; text-align: left; color: #fff; }
+.mu-row:active { opacity: .6; }
+.mu-row img, .mu-noart { width: 50px; height: 50px; border-radius: 9px; object-fit: cover; flex-shrink: 0; background: rgba(255,255,255,.12); display: grid; place-items: center; }
+.mu-tx { min-width: 0; } .mu-tx b, .mu-tx small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .mu-tx b { font-size: 15px; } .mu-tx small { font-size: 13px; color: rgba(255,255,255,.6); margin-top: 2px; }
+.mu-note, .mu-foot { font-size: 13px; color: rgba(255,255,255,.6); padding: 12px 4px; line-height: 1.5; } .mu-foot { font-size: 12px; text-align: center; padding: 4px; }
+.mu-stk { position: absolute; z-index: 4; padding: 0; border: 0; background: none; transform: translate(-50%, -50%); filter: drop-shadow(0 4px 14px rgba(0,0,0,.28)); }
+.mu-stk canvas { display: block; } .mu-stk.drag { touch-action: none; cursor: grab; }
+.mu-play { position: absolute; right: 7%; top: 0; bottom: 0; margin: auto 0; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: rgba(17,17,17,.88); color: #fff; animation: muPulse 1.8s ease-in-out infinite; }
+.mu-play svg { width: 15px; height: 15px; }
+@keyframes muPulse { 50% { transform: scale(1.12); } }
+.sv-song { flex: 0 1 auto; min-width: 0; max-width: 42%; margin-left: auto; display: flex; align-items: center; gap: 5px; color: #fff; font-size: 12.5px; font-weight: 600; padding: 6px 10px; border-radius: 14px; background: rgba(0,0,0,.32); }
+.sv-song i { font-style: normal; } .sv-song-w { overflow: hidden; white-space: nowrap; -webkit-mask: linear-gradient(90deg, #000 84%, transparent); mask: linear-gradient(90deg, #000 84%, transparent); }
+.sv-song-w > span { display: inline-block; padding-right: 14px; animation: muSlide 9s ease-in-out infinite alternate; }
+@keyframes muSlide { 0%, 18% { transform: none; } 82%, 100% { transform: translateX(min(0px, calc(110px - 100%))); } }
+.mu-back { z-index: 30; } .mu-sheet { padding-top: 12px; } .mu-frame { display: block; width: calc(100% - 24px); margin: 0 12px 6px; border: 0; border-radius: 12px; background: var(--bg2); }
+.mu-sheet a.menu-item { display: block; text-align: center; }
+@media (prefers-reduced-motion: reduce) { .mu-play, .sv-song-w > span { animation: none; } }

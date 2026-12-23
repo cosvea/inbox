@@ -127,6 +127,14 @@ service cloud.firestore {
     // ---------------- 스토리 (24시간) ----------------
     // public = 공개 계정의 일반 스토리 → 누구나 볼 수 있음
     // audience = 올릴 때의 팔로워(또는 친한 친구) 목록 → 그 사람들은 항상 볼 수 있음
+    function validStoryMusic(d) {
+      return ('music' in d) == ('mpos' in d)
+        && (!('music' in d) || (validPinMusic(d.music)
+          && d.mpos is map && d.mpos.keys().hasOnly(['x', 'y', 'z', 'r', 'k'])
+          && d.mpos.x is number && d.mpos.x >= 0 && d.mpos.x <= 1 && d.mpos.y is number && d.mpos.y >= 0 && d.mpos.y <= 1
+          && d.mpos.z is number && d.mpos.z >= 0.2 && d.mpos.z <= 1 && d.mpos.r is number && d.mpos.r >= -4 && d.mpos.r <= 4
+          && d.mpos.k in ['pill', 'card']));
+    }
     function storyPath(sid) { return /databases/$(database)/documents/stories/$(sid); }
     function canSeeStory(st) {
       return request.auth.uid == st.author
@@ -145,7 +153,9 @@ service cloud.firestore {
     match /stories/{sid} {
       allow read: if signedIn() && canSeeStory(resource.data);
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['author', 'caption', 'closeFriends', 'public', 'audience', 'createdAt', 'expiresAt', 'w', 'h', 'capX', 'capY', 'poll', 'video'])
+        && request.resource.data.keys().hasOnly(['author', 'caption', 'closeFriends', 'public', 'audience', 'createdAt', 'expiresAt', 'w', 'h', 'capX', 'capY', 'poll', 'video', 'music', 'mpos'])
+        // 음악 스티커 (노래 번호·제목·자리만, 음악 파일은 저장하지 않아요)
+        && validStoryMusic(request.resource.data)
         // 동영상 스토리: 30초까지 (영상 조각은 tmedia/{스토리id}_{번호})
         && (!('video' in request.resource.data) || (request.resource.data.video is map
           && request.resource.data.video.keys().hasOnly(['n', 'size', 'type', 'dur'])
@@ -314,12 +324,12 @@ service cloud.firestore {
       return d.caption is string && d.caption.size() <= 200
         && d.capX is number && d.capX >= 0 && d.capX <= 1
         && d.capY is number && d.capY >= 0 && d.capY <= 1
-        && d.w is number && d.h is number && d.at is timestamp;
+        && d.w is number && d.h is number && d.at is timestamp && validStoryMusic(d);
     }
     match /storyArchive/{owner}/items/{sid} {
       allow read, delete: if signedIn() && request.auth.uid == owner;
       allow create: if signedIn() && request.auth.uid == owner
-        && request.resource.data.keys().hasOnly(['caption', 'capX', 'capY', 'w', 'h', 'at', 'thumb'])
+        && request.resource.data.keys().hasOnly(['caption', 'capX', 'capY', 'w', 'h', 'at', 'thumb', 'music', 'mpos'])
         && validStoryMeta(request.resource.data)
         && request.resource.data.thumb is string && request.resource.data.thumb.size() <= 30000;
       allow update: if false;
@@ -355,7 +365,7 @@ service cloud.firestore {
       match /items/{iid} {
         allow read: if signedIn() && canSeeProfileOf(owner);
         allow create: if signedIn() && request.auth.uid == owner
-          && request.resource.data.keys().hasOnly(['caption', 'capX', 'capY', 'w', 'h', 'at', 'addedAt'])
+          && request.resource.data.keys().hasOnly(['caption', 'capX', 'capY', 'w', 'h', 'at', 'addedAt', 'music', 'mpos'])
           && validStoryMeta(request.resource.data)
           && request.resource.data.addedAt == request.time;
         allow update: if false;
@@ -761,13 +771,47 @@ service cloud.firestore {
     //  mapPosts/{글}/likes/{사람} : 하트 (한 사람 한 번, 자기 글에는 못 누름)
     //  mapUsers  : 나만 읽고 쓰는 지도 기록 (노란 핀, 내가 하트 누른 글)
     // =================================================================
+    // 핀에 붙이는 사진·음악 (17.17)
+    //  th    : 지도에 보이는 아주 작은 미리보기 / img : 사진 크기 / 큰 사진은 {핀}/media/0 에 따로
+    //  music : Apple Music·Spotify 노래 번호와 제목 (음악 파일은 저장하지 않아요)
+    function validPinMusic(m) {
+      return m is map && m.keys().hasOnly(['s', 'id', 'al', 'cc', 't', 'a', 'art'])
+        && m.s in ['apple', 'spotify']
+        && m.id is string && m.id.matches('^[A-Za-z0-9]{1,40}$')
+        && m.al is string && m.al.matches('^[0-9]{0,20}$')
+        && m.cc is string && m.cc.matches('^([a-z]{2})?$')
+        && m.t is string && m.t.size() <= 120
+        && m.a is string && m.a.size() <= 120
+        && m.art is string && m.art.size() <= 300 && (m.art == '' || m.art.matches('^https://.*'));
+    }
+    function validPinExtra(d) {
+      return ('th' in d) == ('img' in d)
+        && (!('th' in d) || (d.th is string && d.th.size() <= 8000 && d.th.matches('^data:image/jpeg;base64,.*')))
+        && (!('img' in d) || (d.img is map && d.img.keys().hasOnly(['w', 'h'])
+            && d.img.w is int && d.img.w > 0 && d.img.w <= 4000 && d.img.h is int && d.img.h > 0 && d.img.h <= 4000))
+        && (!('music' in d) || validPinMusic(d.music))
+        && d.text is string && d.text.size() <= 100
+        && (d.text.size() > 0 || 'img' in d || 'music' in d);
+    }
+    function validPinPhoto() {
+      return request.resource.data.keys().hasOnly(['uid', 'd'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.d is string && request.resource.data.d.size() <= 700000
+        && request.resource.data.d.matches('^data:image/jpeg;base64,.*');
+    }
+    match /mapPosts/{postId}/media/{m} {
+      allow read: if signedIn();
+      allow create: if signedIn() && m == '0' && validPinPhoto()
+        && getAfter(/databases/$(database)/documents/mapPosts/$(postId)).data.uid == request.auth.uid
+        && 'img' in getAfter(/databases/$(database)/documents/mapPosts/$(postId)).data;
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+    }
     match /mapPosts/{postId} {
       allow read: if signedIn();
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['uid','lat','lng','cell','place','text','color','at','hearts'])
+        && request.resource.data.keys().hasOnly(['uid','lat','lng','cell','place','text','color','at','hearts','th','img','music'])
         && request.resource.data.uid == request.auth.uid
-        && request.resource.data.text is string
-        && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 100
+        && validPinExtra(request.resource.data)
         && request.resource.data.lat is number && request.resource.data.lng is number
         && request.resource.data.cell is string && request.resource.data.place is string
         && request.resource.data.at is number
@@ -822,10 +866,9 @@ service cloud.firestore {
     match /mapPostsCF/{postId} {
       allow read: if signedIn() && canSeeMapCF(resource.data);
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['uid','lat','lng','cell','place','text','color','at','hearts','aud'])
+        && request.resource.data.keys().hasOnly(['uid','lat','lng','cell','place','text','color','at','hearts','aud','th','img','music'])
         && request.resource.data.uid == request.auth.uid
-        && request.resource.data.text is string
-        && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 100
+        && validPinExtra(request.resource.data)
         && request.resource.data.lat is number && request.resource.data.lng is number
         && request.resource.data.cell is string && request.resource.data.place is string
         && request.resource.data.at is number
@@ -851,6 +894,13 @@ service cloud.firestore {
         allow read: if signedIn() && (request.auth.uid == uid || mapCF(postId).uid == request.auth.uid);
         allow create, delete: if signedIn() && request.auth.uid == uid
           && mapCF(postId).uid != uid && uid in mapCF(postId).aud;
+      }
+      match /media/{m} {
+        allow read: if signedIn() && canSeeMapCF(mapCF(postId));
+        allow create: if signedIn() && m == '0' && validPinPhoto()
+          && getAfter(/databases/$(database)/documents/mapPostsCF/$(postId)).data.uid == request.auth.uid
+          && 'img' in getAfter(/databases/$(database)/documents/mapPostsCF/$(postId)).data;
+        allow delete: if signedIn() && resource.data.uid == request.auth.uid;
       }
       match /comments/{cid} {
         allow read: if signedIn() && canSeeMapCF(mapCF(postId));

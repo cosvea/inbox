@@ -1,6 +1,6 @@
 // 서비스 워커: 앱 화면 파일을 저장해 두어 빨리 열리게 하고, "홈 화면에 추가"를 가능하게 해요.
 // 파일을 고쳐서 다시 올릴 때는 아래 버전 숫자를 올려 주세요. (예: v2 → v3)
-const CACHE = 'dm-shell-17.16';
+const CACHE = 'dm-shell-17.17';
 const SHELL = [
   './',
   './index.html',
@@ -30,7 +30,16 @@ self.addEventListener('activate', (e) => {
 // 우리 사이트 파일만: 인터넷에서 먼저 받아오고, 안 되면 저장해 둔 것 사용
 self.addEventListener('fetch', (e) => {
   const req = e.request;
-  if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
+  if (req.method !== 'GET') return;
+  // Firebase 프로그램 파일(주소에 버전이 있어 내용이 바뀌지 않음): 저장해 둔 것을 먼저 → 인터넷 없이도 앱이 켜져요
+  if (req.url.startsWith('https://www.gstatic.com/firebasejs/')) {
+    e.respondWith(caches.match(req).then((hit) => hit || fetch(req).then((res) => {
+      if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => {}); }
+      return res;
+    })));
+    return;
+  }
+  if (new URL(req.url).origin !== self.location.origin) return;
   // 브라우저에 잠깐 저장된 옛 파일(GitHub Pages는 최대 10분)을 쓰지 않고, 항상 서버에 새 버전이 있는지 확인
   let fresh = req;
   // 페이지 이동은 redirect: 'manual' — 사이트 주소가 바뀌어 서버가 새 주소로 넘기면(301), 브라우저가 그대로 따라가게
