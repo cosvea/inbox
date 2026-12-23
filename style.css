@@ -3063,3 +3063,29 @@ html[data-ui="dot"] .radial-ic, html[data-ui="dot"] .radial-row, html[data-ui="d
 .cam-tip { position: absolute; left: 50%; top: calc(74px + var(--safe-top)); transform: translateX(-50%); z-index: 2; padding: 8px 14px; border-radius: 16px; background: rgba(0,0,0,.5); color: #fff; font-size: 13px; font-weight: 600; white-space: nowrap; opacity: 0; transition: opacity .2s; pointer-events: none; }
 .cam-tip.on { opacity: 1; }
 .cam-pill:disabled { opacity: .55; }
+
+/* 카메라 보정 (17.22) */
+.cam-bty { position: absolute; right: 12px; top: calc(66px + var(--safe-top)); z-index: 3; display: flex; flex-direction: column; align-items: center; gap: 2px; color: #fff; padding: 0; min-width: 46px; }
+.cam-bty > span { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; background: rgba(0,0,0,.35); } .cam-bty svg { width: 23px; height: 23px; display: block; }
+.cam-bty small { font-size: 11px; font-weight: 700; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
+.cam-bty.on > span { background: var(--accent); } .cam-bty.open > span { box-shadow: 0 0 0 2px #fff; }
+.bty { position: absolute; left: 10px; right: 10px; bottom: calc(122px + var(--safe-bottom)); z-index: 3; padding: 12px 12px 10px; border-radius: 22px; background: rgba(18,18,20,.5); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); color: #fff; display: flex; flex-direction: column; gap: 7px; touch-action: manipulation; }
+.bty[hidden], .bty-lips[hidden], .bty-sets[hidden] { display: none; } .camera.reviewing .bty { bottom: calc(98px + var(--safe-bottom)); }
+.bty-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; } .bty-sets { display: flex; gap: 6px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.bty-set, .bty-cmp { flex-shrink: 0; color: #fff; font-size: 13px; font-weight: 700; padding: 7px 12px; border-radius: 15px; background: rgba(255,255,255,.14); -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.bty-set.on { background: #fff; color: #111; } .bty-cmp { background: none; border: 1.5px solid rgba(255,255,255,.5); padding: 5.5px 11px; touch-action: none; } .bty-cmp.on { background: #fff; color: #111; }
+.bty-slide { display: flex; align-items: center; gap: 12px; padding: 0 4px; } .bty-val { width: 30px; text-align: right; font-size: 14px; font-variant-numeric: tabular-nums; }
+.bty-range { flex: 1; min-width: 0; height: 30px; margin: 0; background: none; -webkit-appearance: none; appearance: none; touch-action: none; }
+.bty-range::-webkit-slider-runnable-track { height: 5px; border-radius: 3px; background: linear-gradient(90deg, #fff var(--v, 0%), rgba(255,255,255,.28) var(--v, 0%)); }
+.bty-range::-webkit-slider-thumb { -webkit-appearance: none; width: 24px; height: 24px; margin-top: -9.5px; border-radius: 50%; background: #fff; box-shadow: 0 1px 6px rgba(0,0,0,.4); }
+.bty-range::-moz-range-track { height: 5px; border-radius: 3px; background: linear-gradient(90deg, #fff var(--v, 0%), rgba(255,255,255,.28) var(--v, 0%)); } .bty-range::-moz-range-thumb { width: 24px; height: 24px; border: 0; border-radius: 50%; background: #fff; }
+.bty-tools { display: grid; grid-template-columns: repeat(5, 1fr); }
+.bty-tool { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; color: rgba(255,255,255,.62); padding: 4px 0; min-width: 0; } .bty-tool svg { width: 25px; height: 25px; display: block; } .bty-tool small { font-size: 11.5px; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bty-tool.on { color: #fff; } .bty-tool.used::after { content: ""; position: absolute; top: 2px; left: calc(50% + 14px); width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.bty-lips { display: flex; gap: 12px; padding: 1px 4px; } .bty-lip { width: 28px; height: 28px; border-radius: 50%; background: var(--c); border: 2px solid rgba(255,255,255,.35); } .bty-lip.on { border-color: #fff; box-shadow: 0 0 0 2px var(--c); }
+
+/* 세로 영상 스토리: 9:16 틀을 꽉 채움 (17.22) */
+.vs-stage, .sv-stage { container-type: size; }
+.vs-video.full, .sv-vid.full { width: min(100%, 56.25cqh); height: auto; aspect-ratio: 9 / 16; object-fit: cover; }
+.sv-vid.full { margin: auto; } .vs-video.full { border-radius: 16px; }
+.vs-fit { display: grid; place-items: center; padding: 0; } .vs-fit svg { width: 19px; height: 19px; display: block; }

@@ -453,7 +453,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '17.21';
+const APP_VERSION = '17.22';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -10855,6 +10855,8 @@ function seDrawStroke(ctx, st, W, H) {
   if (st.mode === 'neon') { ctx.shadowBlur = st.size * W * 0.6; ctx.strokeStyle = st.color; ctx.lineWidth = st.size * W * 0.55; ctx.globalCompositeOperation = 'lighter'; ctx.stroke(); }
   ctx.restore();
 }
+// 세로로 긴 사진·영상(3:4 포함)은 처음부터 9:16 화면을 꽉 채워요. 가로나 정사각형은 잘리지 않게 맞춰요
+const isTall = (w, hh) => w > 0 && hh / w >= 4 / 3 - 0.01;
 async function openStoryComposer() {
   const file = await openCamera({ confirmLabel: t("다음"), story: true });
   if (!file) return;
@@ -10872,7 +10874,8 @@ async function openStoryComposer() {
 
   // ---------------- 상태 ----------------
   let fi = 0;                                  // 필터 번호
-  const tf = { s: 1, x: 0, y: 0 };              // 사진 위치 (s: 확대, x·y: 화면 너비 기준 이동)
+  const fillS = (() => { const a = 9 / base.width, b = 16 / base.height; return Math.max(a, b) / Math.min(a, b); })(); // 빈틈없이 꽉 차는 확대
+  const tf = { s: isTall(base.width, base.height) ? fillS : 1, x: 0, y: 0 }; // 사진 위치 (s: 확대, x·y: 화면 너비 기준 이동)
   const items = [];                            // 글자·스티커
   const strokes = [];                          // 그린 선
   let mode = 'idle';                           // idle | text | draw
@@ -11080,10 +11083,11 @@ async function openStoryComposer() {
       const f = {};
       tf.s = Math.min(5, Math.max(0.4, g.s0 * p.d / g.d0));
       if (Math.abs(tf.s - 1) < 0.04) { tf.s = 1; f.snapped = f.fit = true; } // 원래 크기(화면에 맞춤)에서 멈춤
+      else if (Math.abs(tf.s - fillS) < 0.05) { tf.s = fillS; f.snapped = f.full = true; } // 꽉 채운 크기에서도 멈춤
       tf.x = g.x0 + (p.mx - g.mx0) / FW; tf.y = g.y0 + (p.my - g.my0) / FW;
       if (Math.abs(tf.x * FW) < SNAP) { tf.x = 0; f.v = f.snapped = true; }
       if (Math.abs(tf.y * FW) < SNAP) { tf.y = 0; f.h = f.snapped = true; }
-      setGuides(f, f.fit ? t("화면에 맞춤") : tt("확대 {0}%", Math.round(tf.s * 100)));
+      setGuides(f, f.fit ? t("화면에 맞춤") : f.full ? t("화면에 꽉 채움") : tt("확대 {0}%", Math.round(tf.s * 100)));
       edited = true; renderPhoto();
     }
   });
@@ -11394,9 +11398,17 @@ async function openVideoStoryComposer(file0) {
   const mute = h('button', { class: 'vs-mute', type: 'button', 'aria-label': t("소리") }, '🔇');
   mute.addEventListener('click', () => { v.muted = !v.muted; mute.textContent = v.muted ? '🔇' : '🔊'; });
   const root = h('div', { class: 'story-composer vs-root' });
+  // 세로 영상은 9:16 틀을 꽉 채우고, 단추로 원래 비율과 바꿔요
+  let full = isTall(meta.w, meta.h);
+  const fitBtn = h('button', { class: 'vs-mute vs-fit', type: 'button' });
+  const drawFit = () => {
+    v.classList.toggle('full', full); fitBtn.setAttribute('aria-label', full ? t("화면에 맞춤") : t("화면에 꽉 채움"));
+    fitBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="${full ? 'M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5' : 'M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5'}"/></svg>`;
+  };
+  fitBtn.addEventListener('click', () => { full = !full; haptic(); drawFit(); drawMu(); });
   // 음악 스티커: 끌어서 옮기고, 톡 누르면 모양이 바뀌어요
   let mu = null, muEl = null;
-  const vRect = () => { const W = v.offsetWidth, H = v.offsetHeight, nw = v.videoWidth || meta.w || W, nh = v.videoHeight || meta.h || H, k = Math.min(W / nw, H / nh); return { l: v.offsetLeft + (W - nw * k) / 2, t: v.offsetTop + (H - nh * k) / 2, w: nw * k, h: nh * k }; };
+  const vRect = () => { const W = v.offsetWidth, H = v.offsetHeight, nw = v.videoWidth || meta.w || W, nh = v.videoHeight || meta.h || H, k = Math.min(W / nw, H / nh); if (full) return { l: v.offsetLeft, t: v.offsetTop, w: W, h: H }; return { l: v.offsetLeft + (W - nw * k) / 2, t: v.offsetTop + (H - nh * k) / 2, w: nw * k, h: nh * k }; };
   const drawMu = () => {
     muEl?.remove(); muEl = null;
     if (!mu) return;
@@ -11412,6 +11424,7 @@ async function openVideoStoryComposer(file0) {
   };
   const muBtn = h('button', { class: 'vs-mute', type: 'button', 'aria-label': t("음악"), onclick: () => openMusicPicker(root, (m) => { mu = mu ? { ...mu, music: m } : { music: m, look: 'pill', x: 0.5, y: 0.24, size: 0.66 }; drawMu(); }, mu ? () => { mu = null; drawMu(); } : null) }, '🎵');
   const stage = h('div', { class: 'vs-stage' }, v, cap);
+  drawFit();
   window.addEventListener('resize', drawMu);
   const close = () => { window.removeEventListener('resize', drawMu); root.remove(); URL.revokeObjectURL(url); };
   let busy = false;
@@ -11419,7 +11432,7 @@ async function openVideoStoryComposer(file0) {
     if (busy) return; busy = true;
     const label = btn.textContent;
     try {
-      await postVideoStory(file, meta, cap.value.trim(), cf, (p) => { btn.textContent = tt("올리는 중 {0}%", p); }, mu ? { music: mu.music, mpos: musicPos(mu) } : null);
+      await postVideoStory(file, full ? await fillMeta(meta) : meta, cap.value.trim(), cf, (p) => { btn.textContent = tt("올리는 중 {0}%", p); }, mu ? { music: mu.music, mpos: musicPos(mu) } : null);
       toast(t("스토리를 올렸어요")); close();
     } catch (e) { console.error(e); toast(e?.message && !/permission/i.test(e.message) ? e.message : t("스토리를 올리지 못했어요")); btn.textContent = label; busy = false; }
   };
@@ -11429,9 +11442,23 @@ async function openVideoStoryComposer(file0) {
   btnCF.addEventListener('click', () => post(true, btnCF));
   root.append(
     stage,
-    h('div', { class: 'sc-top vs-top' }, h('button', { class: 'sc-close', 'aria-label': t("닫기"), onclick: close }, '✕'), h('span', { class: 'vs-len' }, `🎬 ${fmtClip(meta.dur)}`), h('div', { style: 'display:flex;gap:8px' }, muBtn, mute)),
+    h('div', { class: 'sc-top vs-top' }, h('button', { class: 'sc-close', 'aria-label': t("닫기"), onclick: close }, '✕'), h('span', { class: 'vs-len' }, `🎬 ${fmtClip(meta.dur)}`), h('div', { style: 'display:flex;gap:8px' }, fitBtn, muBtn, mute)),
     h('div', { class: 'sc-bottom vs-bottom' }, h('div', { class: 'se-share' }, btnAll, btnCF)));
   document.body.append(root);
+}
+// 꽉 채운 영상은 크기를 9:16으로 적어요 → 보는 쪽도 같은 틀로 꽉 채워 보여 주고, 첫 장면 사진도 같은 모양으로 잘라요
+async function fillMeta(meta) {
+  let thumb = meta.thumb;
+  if (thumb) {
+    try {
+      const im = new Image(); im.src = thumb; await im.decode();
+      const w = im.naturalWidth, hh = im.naturalHeight, k = Math.min(w / 9, hh / 16), cw = k * 9, ch = k * 16;
+      const cv = document.createElement('canvas'); cv.width = Math.round(cw); cv.height = Math.round(ch);
+      cv.getContext('2d').drawImage(im, (w - cw) / 2, (hh - ch) / 2, cw, ch, 0, 0, cv.width, cv.height);
+      const out = cv.toDataURL('image/jpeg', 0.8); if (out.length <= 110000) thumb = out;
+    } catch (e) { console.warn('첫 장면', e); }
+  }
+  return { ...meta, w: 1080, h: 1920, thumb };
 }
 async function postVideoStory(file, meta, caption, closeFriends, onPct, mus = null) {
   const followerUids = followers.map((f) => f.follower);
@@ -11658,6 +11685,7 @@ function openStoryViewer(groups, startGroup = 0, opts = {}) {
     imgEl.style.opacity = '0';
     // 동영상 스토리는 첫 장면을 영상과 같은 크기로 (글자·투표 위치를 영상에 맞추려고)
     imgEl.classList.toggle('sv-fill', !!(st.video?.n && !st.hl));
+    vidEl.classList.toggle('full', st.h > 0 && st.w * 16 === st.h * 9);
     spinner.style.display = '';
     const url = await getMedia(st);
     if (closed || story() !== st) return;
@@ -13113,6 +13141,19 @@ function postCard(owner, post, onChange) {
 //     결과: 사진 파일(File) 또는 취소하면 null
 // =====================================================================
 const AR_NAMES = { none: t("없음"), muffin: t("머핀"), santa: t("산타"), rudolph: t("루돌프"), rabbit: t("토끼"), cat: t("고양이"), dog: t("강아지"), heartglass: t("하트 안경"), shades: t("선글라스"), flower: t("꽃 화관"), crown: t("왕관"), blush: t("볼터치"), starry: t("반짝이"), orbit: t("하트 빙글") };
+// 보정: 고른 값은 이 기기에만 기억해요
+const BTY_KEYS = ['smooth', 'tone', 'eyes', 'slim', 'lip'];
+const BTY_OFF = { smooth: 0, tone: 0, eyes: 0, slim: 0, lip: 0, lipColor: 'rose' };
+const BTY_SETS = [['none', t("없음"), {}], ['natural', t("자연스럽게"), { smooth: 0.45, tone: 0.3, eyes: 0.15, slim: 0.15, lip: 0.25 }], ['glow', t("화사하게"), { smooth: 0.7, tone: 0.6, eyes: 0.35, slim: 0.35, lip: 0.5, lipColor: 'coral' }]];
+const BTY_IC = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const BTY_TOOLS = [
+  ['smooth', t("피부 결"), BTY_IC('<path d="M12 3.5c3.5 4.2 6 7 6 10.300a6 6 0 01-12 0C6 10.500 8.500 7.700 12 3.500z"/><path d="M9.200 14.500a3 3 0 002.300 2.700"/>')],
+  ['tone', t("톤"), BTY_IC('<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.600 5.600L7 7M17 17l1.400 1.400M18.400 5.600L17 7M7 17l-1.400 1.400"/>')],
+  ['eyes', t("눈|보정").split('|')[0], BTY_IC('<path d="M2.500 12S6 5.800 12 5.800 21.500 12 21.500 12 18 18.200 12 18.200 2.500 12 2.500 12z"/><circle cx="12" cy="12" r="2.800"/>')],
+  ['slim', t("얼굴선"), BTY_IC('<path d="M5 8c0 6 3 12.500 7 12.500S19 14 19 8"/><path d="M5 8a7 5.200 0 0114 0"/><path d="M2 14.500l2.500-1M22 14.500l-2.500-1"/>')],
+  ['lip', t("입술"), BTY_IC('<path d="M2.500 12c3-1 5.500-4.500 7.500-4.500 1 0 1.300.700 2 .700s1-.700 2-.700c2 0 4.500 3.500 7.500 4.500-2.500 3-5.500 5-9.500 5s-7-2-9.500-5z"/><path d="M2.500 12c4 .800 6 .300 9.500.300s5.500.500 9.500-.300"/>')],
+];
+const readBty = () => { try { const v = JSON.parse(lsGet('cam_beauty') || '{}'), o = { ...BTY_OFF }; BTY_KEYS.forEach((k) => { o[k] = Math.min(1, Math.max(0, Number(v[k]) || 0)); }); if (/^[a-z]{2,8}$/.test(v.lipColor || '')) o.lipColor = v.lipColor; return o; } catch { return { ...BTY_OFF }; } };
 function openCamera({ confirmLabel = t("보내기"), story = false } = {}) {
   return new Promise((resolve) => {
     let stream = null;
@@ -13142,9 +13183,38 @@ function openCamera({ confirmLabel = t("보내기"), story = false } = {}) {
     const arStrip = h('div', { class: 'cam-filters', role: 'listbox', 'aria-label': t("얼굴 필터") });
     const arTip = h('div', { class: 'cam-tip' });
     let ar = null, arId = 'none', arRaf = 0, arSeen = 0, arBusy = 0, base = null, original = null;
+    // ── 보정 ──
+    let bty = readBty(), btyTool = 'smooth', cmp = false, btyTimer = 0;
+    const btyOn = () => !cmp && BTY_KEYS.some((k) => bty[k] > 0);
+    const arOn = () => arId !== 'none' || BTY_KEYS.some((k) => bty[k] > 0);
+    const btyBtn = h('button', { class: 'cam-bty', type: 'button', onclick: () => toggleBty() }, h('span', { html: BTY_IC('<path d="M10 3.500l1.700 4.800 4.800 1.700-4.800 1.700L10 16.500l-1.700-4.800L3.500 10l4.800-1.700z"/><path d="M17.500 14l.900 2.600 2.600.900-2.600.900-.900 2.600-.900-2.600-2.600-.900 2.600-.900z"/>') }), h('small', {}, t("보정")));
+    const btyRange = h('input', { type: 'range', min: '0', max: '100', step: '1', class: 'bty-range', 'aria-label': t("세기") });
+    const btyVal = h('b', { class: 'bty-val' }), btyLips = h('div', { class: 'bty-lips' }), btyRow = h('div', { class: 'bty-tools' }), btySets = h('div', { class: 'bty-sets' });
+    const btyCmp = h('button', { class: 'bty-cmp', type: 'button', 'aria-label': t("누르는 동안 원본 보기") }, t("원본"));
+    const btyPanel = h('div', { class: 'bty', hidden: true }, h('div', { class: 'bty-top' }, btySets, btyLips, btyCmp), h('div', { class: 'bty-slide' }, btyRange, btyVal), btyRow);
+    ['touchstart', 'touchmove'].forEach((ev) => btyPanel.addEventListener(ev, (e) => e.stopPropagation(), { passive: true }));
+    const same = (a, b) => BTY_KEYS.every((k) => Math.abs((a[k] || 0) - (b[k] || 0)) < 0.005);
+    function drawBty() {
+      btyBtn.classList.toggle('on', BTY_KEYS.some((k) => bty[k] > 0));
+      const v = Math.round(bty[btyTool] * 100); btyRange.value = String(v); btyRange.style.setProperty('--v', `${v}%`); btyVal.textContent = String(v);
+      btySets.replaceChildren(...BTY_SETS.map(([id, name, val]) => h('button', { class: 'bty-set' + (same(bty, { ...BTY_OFF, ...val }) ? ' on' : ''), type: 'button', 'data-set': id, onclick: () => { bty = { ...BTY_OFF, lipColor: bty.lipColor, ...val }; haptic(); applyBty(); } }, name)));
+      btyRow.replaceChildren(...BTY_TOOLS.map(([k, name, ic]) => h('button', { class: 'bty-tool' + (k === btyTool ? ' on' : '') + (bty[k] > 0 ? ' used' : ''), type: 'button', 'data-k': k, onclick: () => { btyTool = k; haptic(); drawBty(); } }, h('span', { html: ic }), h('small', {}, name))));
+      btyLips.hidden = btyTool !== 'lip'; btySets.hidden = btyTool === 'lip'; // 입술을 가리지 않게 같은 줄에서 바꿔 보여줘요
+      btyLips.replaceChildren(...(ar?.LIP_COLORS || []).map(([id, col]) => h('button', { class: 'bty-lip' + (id === bty.lipColor ? ' on' : ''), type: 'button', style: `--c:${col}`, 'aria-label': id, onclick: () => { bty.lipColor = id; if (!bty.lip) bty.lip = 0.5; haptic(); applyBty(); } })));
+    }
+    function applyBty() {
+      lsSet('cam_beauty', JSON.stringify(bty)); drawBty();
+      if (root.classList.contains('reviewing')) { clearTimeout(btyTimer); btyTimer = setTimeout(compose, 90); return; }
+      arStart();
+    }
+    btyRange.addEventListener('input', () => { bty[btyTool] = Number(btyRange.value) / 100; applyBty(); });
+    const setCmp = (v) => { if (cmp === v) return; cmp = v; btyCmp.classList.toggle('on', v); if (root.classList.contains('reviewing')) compose(); };
+    btyCmp.addEventListener('pointerdown', () => setCmp(true));
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => btyCmp.addEventListener(ev, () => setCmp(false)));
+    function toggleBty(v = btyPanel.hidden) { btyPanel.hidden = !v; arStrip.style.display = v ? 'none' : ''; btyBtn.classList.toggle('open', v); if (v) drawBty(); }
     const tip = (x) => { arTip.textContent = x; arTip.classList.toggle('on', !!x); };
     const root = h('div', { class: 'camera' + (story ? ' story' : '') },
-      video, arCv, shot, flash, msg, arTip, arStrip,
+      video, arCv, shot, flash, msg, arTip, arStrip, btyPanel, btyBtn,
       h('div', { class: 'cam-top' }, closeBtn, torchBtn),
       shootBar, reviewBar);
     document.body.append(root);
@@ -13197,28 +13267,39 @@ function openCamera({ confirmLabel = t("보내기"), story = false } = {}) {
     // 필터 목록 (그림은 가벼워서 바로, 얼굴 찾는 파일은 고를 때)
     import('./ar.js').then((m) => {
       if (done) return;
-      ar = m;
+      ar = m; drawBty(); if (arOn()) arStart(); // 지난번에 켜 둔 보정은 그대로
       arStrip.replaceChildren(...m.FILTERS.map((id) => h('button', { class: 'cam-f' + (id === arId ? ' on' : ''), type: 'button', role: 'option', 'data-id': id, 'aria-label': AR_NAMES[id] || id, onclick: () => pickFilter(id) },
         h('span', { class: 'cam-f-ic' }, id === 'none' ? h('span', { html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M6 18L18 6"/></svg>' }) : m.icon(id, 54)), h('span', { class: 'cam-f-t' }, AR_NAMES[id] || id))));
-    }).catch((e) => { console.warn('얼굴 필터', e); arStrip.remove(); });
+    }).catch((e) => { console.warn('얼굴 필터', e); arStrip.remove(); btyBtn.remove(); });
     async function pickFilter(id) {
       arId = id; haptic();
       arStrip.querySelectorAll('.cam-f').forEach((b) => { const on = b.dataset.id === id; b.classList.toggle('on', on); if (on) b.scrollIntoView({ inline: 'center', block: 'nearest', behavior: REDUCED() ? 'auto' : 'smooth' }); });
-      if (id === 'none') { cancelAnimationFrame(arRaf); arCv.getContext('2d').clearRect(0, 0, arCv.width, arCv.height); tip(''); if (root.classList.contains('reviewing')) compose(); return; }
-      const btn = arStrip.querySelector(`[data-id="${id}"]`);
+      return arStart(id);
+    }
+    const arClear = () => { cancelAnimationFrame(arRaf); arCv.getContext('2d').clearRect(0, 0, arCv.width, arCv.height); tip(''); };
+    // 필터나 보정이 켜져 있으면 준비해서 시작, 다 꺼져 있으면 멈춤
+    let arTry = 0;
+    async function arStart(id = null) {
+      const reviewing = () => root.classList.contains('reviewing'), my = ++arTry;
+      if (!ar) return;
+      if (!arOn()) { arClear(); if (reviewing()) compose(); return; }
+      const btn = id && id !== 'none' ? arStrip.querySelector(`[data-id="${id}"]`) : null;
       btn?.classList.add('loading'); if (!arSeen) tip(t("필터를 준비하는 중…"));
-      try { await ar.load(); } catch (e) { console.warn('얼굴 필터', e); btn?.classList.remove('loading'); tip(''); if (!done && arId === id) { toast(t("필터를 불러오지 못했어요")); pickFilter('none'); } return; }
+      try { await ar.load(); } catch (e) { console.warn('얼굴 필터', e); btn?.classList.remove('loading'); tip(''); if (!done && my === arTry) { toast(t("필터를 불러오지 못했어요")); bty = { ...BTY_OFF }; drawBty(); if (arId !== 'none') pickFilter('none'); } return; }
       btn?.classList.remove('loading');
       if (done) { ar.release(); return; }
-      if (arId !== id) return;
+      if (my !== arTry) return;
       tip('');
-      if (root.classList.contains('reviewing')) compose(); else { await ar.backToVideo(); arSeen = performance.now(); arLoop(); }
+      if (reviewing()) { compose(); return; }
+      await ar.backToVideo(); if (!arSeen) arSeen = performance.now();
+      if (!arLive) arLoop();
     }
+    let arLive = false;
     function arLoop() {
-      cancelAnimationFrame(arRaf);
+      cancelAnimationFrame(arRaf); arLive = true;
       let lastV = -1, fail = 0;
       const step = () => {
-        if (done || arId === 'none' || root.classList.contains('reviewing')) return;
+        if (done || !arOn() || root.classList.contains('reviewing')) { arLive = false; return; }
         arRaf = requestAnimationFrame(step);
         const w = video.videoWidth, hh = video.videoHeight;
         if (!w || video.paused || video.currentTime === lastV) return;
@@ -13227,19 +13308,22 @@ function openCamera({ confirmLabel = t("보내기"), story = false } = {}) {
         if (arCv.width !== cw || arCv.height !== ch) { arCv.width = cw; arCv.height = ch; }
         try {
           const faces = ar.detectVideo(video), ctx = arCv.getContext('2d');
-          ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cw, ch); ctx.scale(k, k);
+          ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cw, ch);
+          if (faces.length && btyOn()) { try { ctx.drawImage(ar.beautify(video, w, hh, cw, ch, faces, bty), 0, 0); } catch (e) { btyFail(e); } }
+          ctx.scale(k, k);
           ar.draw(ctx, arId, faces);
           const now = performance.now();
-          if (faces.length) { arSeen = now; tip(''); } else if (now - arSeen > 1800) tip(t("얼굴을 화면에 비춰 주세요"));
+          if (faces.length) { arSeen = now; tip(''); } else if (arId !== 'none' && now - arSeen > 1800) tip(t("얼굴을 화면에 비춰 주세요"));
           fail = 0;
-        } catch (e) { if (++fail > 20) { console.warn('얼굴 필터', e); cancelAnimationFrame(arRaf); } }
+        } catch (e) { if (++fail > 20) { console.warn('얼굴 필터', e); cancelAnimationFrame(arRaf); arLive = false; } }
       };
       arRaf = requestAnimationFrame(step);
     }
+    const btyFail = (e) => { console.warn('보정', e); bty = { ...BTY_OFF }; drawBty(); toast(t("이 기기에서는 보정을 쓸 수 없어요")); };
     // 찍은(고른) 사진에 필터 얹기: 원본(base)은 그대로 두고 매번 새로 만들어서, 찍은 뒤에도 바꿀 수 있어요
     async function compose() {
       const my = ++arBusy;
-      if (arId === 'none') { useBtn.disabled = false; tip(''); if (original) { result = original.file; shot.src = original.url; } return; }
+      if (arId === 'none' && !btyOn()) { useBtn.disabled = false; tip(''); if (original) { result = original.file; shot.src = original.url; } return; }
       if (!base) return;
       useBtn.disabled = true;
       try {
@@ -13247,7 +13331,9 @@ function openCamera({ confirmLabel = t("보내기"), story = false } = {}) {
         const faces = await ar.detectStill(base);
         if (my !== arBusy || done) return;
         const cv = document.createElement('canvas'); cv.width = base.width; cv.height = base.height;
-        const ctx = cv.getContext('2d'); ctx.drawImage(base, 0, 0); ar.draw(ctx, arId, faces, 1.3);
+        const ctx = cv.getContext('2d'); ctx.drawImage(base, 0, 0);
+        if (faces.length && btyOn()) { try { ctx.drawImage(ar.beautify(base, base.width, base.height, base.width, base.height, faces, bty), 0, 0); } catch (e) { btyFail(e); } }
+        ar.draw(ctx, arId, faces, 1.3);
         tip(faces.length ? '' : t("사진에서 얼굴을 찾지 못했어요"));
         const blob = await new Promise((ok) => cv.toBlob(ok, 'image/jpeg', 0.92));
         if (my !== arBusy || done || !blob) return;
@@ -13266,13 +13352,13 @@ function openCamera({ confirmLabel = t("보내기"), story = false } = {}) {
         const cv = document.createElement('canvas'); cv.width = Math.round(im.naturalWidth * k); cv.height = Math.round(im.naturalHeight * k);
         cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height);
         if (original?.file !== f) return;
-        base = cv; if (arId !== 'none') compose();
+        base = cv; if (arOn()) compose();
       } catch { /* 필터 없이 그대로 */ }
     }
 
     function showReview(file, url) {
       result = file; original = { file, url };
-      cancelAnimationFrame(arRaf); tip('');
+      cancelAnimationFrame(arRaf); arLive = false; tip('');
       shot.src = url;
       root.classList.add('reviewing');
       shootBar.style.display = 'none';
@@ -13286,7 +13372,7 @@ function openCamera({ confirmLabel = t("보내기"), story = false } = {}) {
       shootBar.style.display = '';
       reviewBar.style.display = 'none';
       if (stream) video.play().catch(() => {}); else startStream();
-      if (arId !== 'none') pickFilter(arId);
+      if (arOn()) arStart();
     }
 
     // 찍기: 화면에 보이는 영역 그대로 잘라서 저장
@@ -13320,7 +13406,7 @@ function openCamera({ confirmLabel = t("보내기"), story = false } = {}) {
         if (!blob) { toast(t("사진을 찍지 못했어요")); return; }
         const file = new File([blob], `photo_${Date.now()}.jpg`, { type: 'image/jpeg' });
         base = canvas; showReview(file, URL.createObjectURL(blob));
-        if (arId !== 'none') compose();
+        if (arOn()) compose();
       }, 'image/jpeg', 0.92);
     }
 

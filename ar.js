@@ -17,9 +17,14 @@ export async function load() {
   })().finally(() => { loading = null; });
   await loading;
 }
-export function release() { try { lm?.close(); } catch { /* 무시 */ } lm = null; prev = []; }
+export function release() { try { lm?.close(); } catch { /* 무시 */ } lm = null; prev = []; try { gl?.gl.getExtension('WEBGL_lose_context')?.loseContext(); } catch { /* 무시 */ } gl = null; }
 
-const USE = [1, 10, 13, 14, 33, 50, 61, 133, 145, 152, 159, 234, 263, 280, 291, 362, 374, 386, 454];
+// 보정에 쓰는 테두리: 얼굴 · 눈 · 눈썹 · 입술
+const OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109];
+const HOLES = [[263, 249, 390, 373, 374, 380, 381, 382, 362, 398, 384, 385, 386, 387, 388, 466], [33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246], [276, 283, 282, 295, 285, 336, 296, 334, 293, 300], [46, 53, 52, 65, 55, 107, 66, 105, 63, 70]];
+const LIP = [61, 146, 91, 181, 84, 17, 314, 405, 321, 375, 291, 409, 270, 269, 267, 0, 37, 39, 40, 185], MOUTH = [78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308, 415, 310, 311, 312, 13, 82, 81, 80, 191];
+const JAW = [[132, 0.5], [172, 1], [136, 1], [150, 0.7], [361, 0.5], [397, 1], [365, 1], [379, 0.7]];
+const USE = [...new Set([1, 10, 13, 14, 33, 50, 61, 133, 145, 152, 159, 234, 263, 280, 291, 362, 374, 386, 454, ...OVAL, ...HOLES.flat(), ...LIP, ...MOUTH])];
 const toFace = (pts, w, h) => { const f = {}; USE.forEach((i) => { f[i] = [pts[i].x * w, pts[i].y * h]; }); return f; };
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 // 떨림 줄이기: 조금 움직이면 부드럽게, 많이 움직이면 바로 따라감
@@ -47,6 +52,94 @@ export async function detectStill(canvas) {
   return (r.faceLandmarks || []).map((p) => toFace(p, canvas.width, canvas.height));
 }
 export async function backToVideo() { if (lm && mode !== 'VIDEO') { await lm.setOptions({ runningMode: 'VIDEO' }); mode = 'VIDEO'; prev = []; } }
+
+// =====================================================================
+//  보정: 피부 결 · 톤 · 눈 · 얼굴선 · 입술 (0~1). 그래픽 칩(WebGL)으로 한 번에 처리해요.
+//  · 눈썹·눈·입술은 뭉개지지 않게 빼고, 피부 결은 다 지우지 않고 조금 남겨서 자연스럽게
+//  · 피부색을 다른 색으로 바꾸지 않고 밝기만 살짝 올려요
+// =====================================================================
+export const LIP_COLORS = [['rose', '#d2486a'], ['coral', '#f0665a'], ['red', '#c81e34'], ['nude', '#b5685c'], ['berry', '#8e2a4e']];
+export const BEAUTY_KEYS = ['smooth', 'tone', 'eyes', 'slim', 'lip'];
+export const beautyOn = (b) => !!b && BEAUTY_KEYS.some((k) => b[k] > 0);
+let gl = null;
+const VS = `#version 300 es
+in vec2 a; out vec2 v; void main(){ v = vec2(a.x*.5+.5, .5-a.y*.5); gl_Position = vec4(a,0.,1.); }`;
+const FS = `#version 300 es
+precision highp float; in vec2 v; out vec4 o;
+uniform sampler2D t, m; uniform vec2 px; uniform float S, kS, kT, kL; uniform vec3 lip;
+uniform int ne, nj; uniform vec4 e[6]; uniform vec4 j[24]; uniform float jr[24];
+float lum(vec3 c){ return dot(c, vec3(.299,.587,.114)); }
+void main(){
+  vec2 p = v*px, q = p; float wsum = 0.; vec2 mv = vec2(0.);
+  for(int i=0;i<24;i++){ if(i>=nj) break; vec2 d = p-j[i].xy; float r2 = jr[i]*jr[i], d2 = dot(d,d); if(d2<r2){ float w = 1.-d2/r2; w = w*w; mv += j[i].zw*w; wsum += w; } }
+  q -= mv/max(1., wsum);
+  for(int i=0;i<6;i++){ if(i>=ne) break; vec2 d = q-e[i].xy; float R = e[i].z, l = length(d); if(l<R){ float w = 1.-(l*l)/(R*R); q = e[i].xy + d*(1.-e[i].w*w*w); } }
+  vec2 u = q/px; vec3 c = texture(t,u).rgb;
+  // m: 파랑 = 얼굴 둘레(아주 부드럽게), 빨강 = 눈·눈썹·입술(건드리지 않을 곳), 초록 = 입술
+  vec2 f = vec2(S*.016)/px;
+  float hole = texture(m,u).r*.4+(texture(m,u+f*vec2(1.,0.)).r+texture(m,u-f*vec2(1.,0.)).r+texture(m,u+f*vec2(0.,1.)).r+texture(m,u-f*vec2(0.,1.)).r)*.15;
+  float face = texture(m,u).b;
+  float cr = .5+.5*c.r-.419*c.g-.081*c.b, cb = .5-.169*c.r-.331*c.g+.5*c.b;
+  float gate = mix(.12,1.,1.-smoothstep(.09,.2,length(vec2(cr-.585,(cb-.43)*.9))))*smoothstep(.07,.2,lum(c));
+  float sk = face*(1.-clamp(hole*1.15,0.,1.))*gate;
+  if(sk>.003){
+    float R = S*.03, Y = lum(c), w = 1.; vec3 sum = c;
+    for(int i=0;i<32;i++){ float a = float(i)*2.39996, r = R*sqrt((float(i)+.7)/32.); vec3 s = texture(t, u+vec2(cos(a),sin(a))*r/px).rgb; float dl = lum(s)-Y, k = exp(-dl*dl/.03); sum += s*k; w += k; }
+    vec3 b = sum/w; vec3 sm = b+(vec3(Y)-vec3(lum(b)))*.2+(c-b-(vec3(Y)-vec3(lum(b))))*.1; // 밝기 결은 조금, 붉은 기는 더 많이 고르게
+    c = mix(c, sm, clamp(kS*1.05,0.,1.)*sk);
+    vec3 lit = pow(c, vec3(1./(1.+.3*kT))); lit = mix(lit, vec3(lum(lit)), -.1*kT);
+    c = mix(c, lit, sk);
+  }
+  float lp = texture(m,u).g*.4; vec2 g = vec2(S*.007)/px;
+  lp += (texture(m,u+g*vec2(1.,0.)).g+texture(m,u-g*vec2(1.,0.)).g+texture(m,u+g*vec2(0.,1.)).g+texture(m,u-g*vec2(0.,1.)).g)*.15;
+  if(lp>.01){ float Y = lum(c); vec3 dye = lip*(.42+Y*1.15)+vec3(smoothstep(.62,.95,Y))*.35; c = mix(c, clamp(dye,0.,1.), lp*kL*.62); }
+  o = vec4(c,1.);
+}`;
+function glInit() {
+  const cv = document.createElement('canvas'), g = cv.getContext('webgl2', { premultipliedAlpha: false, preserveDrawingBuffer: true, antialias: false });
+  if (!g) throw new Error('no-webgl');
+  const sh = (t, s) => { const x = g.createShader(t); g.shaderSource(x, s); g.compileShader(x); if (!g.getShaderParameter(x, g.COMPILE_STATUS)) throw new Error(g.getShaderInfoLog(x)); return x; };
+  const p = g.createProgram(); g.attachShader(p, sh(g.VERTEX_SHADER, VS)); g.attachShader(p, sh(g.FRAGMENT_SHADER, FS)); g.linkProgram(p);
+  if (!g.getProgramParameter(p, g.LINK_STATUS)) throw new Error(g.getProgramInfoLog(p));
+  g.useProgram(p); g.bindBuffer(g.ARRAY_BUFFER, g.createBuffer()); g.bufferData(g.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), g.STATIC_DRAW);
+  const a = g.getAttribLocation(p, 'a'); g.enableVertexAttribArray(a); g.vertexAttribPointer(a, 2, g.FLOAT, false, 0, 0);
+  const tex = () => { const x = g.createTexture(); g.bindTexture(g.TEXTURE_2D, x); for (const [k, v] of [[g.TEXTURE_MIN_FILTER, g.LINEAR], [g.TEXTURE_MAG_FILTER, g.LINEAR], [g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE], [g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE]]) g.texParameteri(g.TEXTURE_2D, k, v); return x; };
+  const U = {}; for (const n of ['t', 'm', 'px', 'S', 'kS', 'kT', 'kL', 'lip', 'ne', 'nj', 'e', 'j', 'jr']) U[n] = g.getUniformLocation(p, n);
+  g.uniform1i(U.t, 0); g.uniform1i(U.m, 1);
+  gl = { gl: g, cv, U, src: tex(), msk: tex(), mask: document.createElement('canvas') };
+}
+// src(영상·캔버스)를 w×h 로 보정해서 캔버스로 돌려줘요. faces 는 sw×sh 좌표
+export function beautify(src, sw, sh, w, h, faces, b) {
+  if (!gl || gl.gl.isContextLost()) glInit();
+  const { gl: g, cv, U, mask } = gl, k = w / sw;
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  g.viewport(0, 0, w, h);
+  g.activeTexture(g.TEXTURE0); g.bindTexture(g.TEXTURE_2D, gl.src); g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, src);
+  const mk = 512 / Math.max(sw, sh), mw = Math.max(2, Math.round(sw * mk)), mh = Math.max(2, Math.round(sh * mk));
+  if (mask.width !== mw || mask.height !== mh) { mask.width = mw; mask.height = mh; }
+  const x = mask.getContext('2d'); x.fillStyle = '#000'; x.fillRect(0, 0, mw, mh); x.lineJoin = 'round';
+  const poly = (f, idx, col, grow = 0) => { x.beginPath(); idx.forEach((i, n) => (n ? x.lineTo(f[i][0] * mk, f[i][1] * mk) : x.moveTo(f[i][0] * mk, f[i][1] * mk))); x.closePath(); x.fillStyle = col; x.fill(); if (grow) { x.strokeStyle = col; x.lineWidth = grow; x.stroke(); } };
+  const E = [], J = [], JR = []; let S = 1;
+  for (const f of faces.slice(0, 3)) {
+    const s = Math.max(dist(f[234], f[454]), dist(f[10], f[152]) * 0.86), m = s * mk; S = Math.max(S, s * k);
+    x.globalCompositeOperation = 'lighter';
+    const top = f[10], bot = f[152], L0 = dist(top, bot) || 1, ux = (top[0] - bot[0]) / L0, uy = (top[1] - bot[1]) / L0, cx = (top[0] + bot[0]) / 2 + ux * s * 0.1, cy = (top[1] + bot[1]) / 2 + uy * s * 0.1;
+    x.save(); x.translate(cx * mk, cy * mk); x.rotate(Math.atan2(ux, -uy)); x.scale(m * 0.66, m * 0.86);
+    const rg = x.createRadialGradient(0, 0, 0.62, 0, 0, 1); rg.addColorStop(0, '#00f'); rg.addColorStop(0.45, 'rgba(0,0,255,.62)'); rg.addColorStop(1, 'rgba(0,0,255,0)'); x.fillStyle = rg; x.beginPath(); x.arc(0, 0, 1, 0, TAU); x.fill(); x.restore();
+    HOLES.forEach((q) => poly(f, q, '#f00', m * 0.03)); poly(f, LIP, '#ff0000', m * 0.012); poly(f, LIP, '#0f0'); x.globalCompositeOperation = 'multiply'; poly(f, MOUTH, '#f0f'); x.globalCompositeOperation = 'source-over';
+    const mid = (p, q) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+    for (const [p, q, t, u] of [[33, 133, 159, 145], [263, 362, 386, 374]]) { const o = mid(mid(f[p], f[q]), mid(f[t], f[u])); E.push(o[0] * k, o[1] * k, s * k * 0.185, 0.2 * (b.eyes || 0)); }
+    const ctr = mid(f[1], f[14]);
+    for (const [i, q] of JAW) { const dx = ctr[0] - f[i][0], dy = ctr[1] - f[i][1], L = Math.hypot(dx, dy) || 1, mv = s * 0.046 * (b.slim || 0) * q; J.push(f[i][0] * k, f[i][1] * k, (dx / L) * mv * k, (dy / L) * mv * k * 0.6); JR.push(s * k * 0.25); }
+  }
+  g.activeTexture(g.TEXTURE1); g.bindTexture(g.TEXTURE_2D, gl.msk); g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, mask);
+  g.uniform2f(U.px, w, h); g.uniform1f(U.S, S); g.uniform1f(U.kS, b.smooth || 0); g.uniform1f(U.kT, b.tone || 0); g.uniform1f(U.kL, b.lip || 0);
+  const hex = (LIP_COLORS.find((q) => q[0] === b.lipColor) || LIP_COLORS[0])[1]; g.uniform3f(U.lip, ...[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255));
+  const ne = b.eyes > 0 ? E.length / 4 : 0, nj = b.slim > 0 ? JR.length : 0; g.uniform1i(U.ne, ne); g.uniform1i(U.nj, nj);
+  if (ne) g.uniform4fv(U.e, E); if (nj) { g.uniform4fv(U.j, J); g.uniform1fv(U.jr, JR); }
+  g.drawArrays(g.TRIANGLES, 0, 3);
+  return cv;
+}
 
 // ── 그리기 도우미 ──
 const TAU = Math.PI * 2;
