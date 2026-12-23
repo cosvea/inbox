@@ -452,7 +452,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '17.13';
+const APP_VERSION = '17.14';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -861,7 +861,7 @@ function header({ back, left, title, titleEl, right, big }) {
     h('div', { class: 'header-inner' },
       back ? h('button', {
         class: 'icon-btn', 'aria-label': t("뒤로"),
-        onclick: () => (typeof back === 'string' ? go(back, { replace: true }) : goBack()),
+        onclick: () => (typeof back === 'string' ? go(back, { replace: true, back: true }) : goBack()),
       }, icon('back')) : (left || null),
       titleEl || h('div', { class: 'title' + (big ? ' big' : '') }, title || ''),
       right || null,
@@ -895,6 +895,71 @@ window.addEventListener('popstate', svFlush);
 let navDir = null;
 // 손가락으로 밀어서 뒤로 가기(아이폰)는 폰이 이미 화면을 넘겨 줬으니, 앱이 같은 모션을 또 틀지 않아요 (두 번 빠지는 문제)
 const IOS_TOUCH = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+
+// ── '앞으로 가기' 없애기 ──
+//  뒤로 나온 화면은 브라우저가 '앞으로' 기록에 남겨 둬서, 오른쪽 끝을 밀면 다시 들어가져요. 뒤로 가기만 되게 막아요.
+//  0) 탭 홈(메시지함·지도·검색·기록·프로필)에서는 양쪽 끝 모두 폰의 넘기기를 막아요. 옆 탭으로 넘기는 모션과 겹치지 않게
+//     미니앱·엽서처럼 앱이 직접 밀어서 뒤로 가는 화면도 왼쪽 끝을 막아요 (어디서 밀어도 똑같이 바로 전 화면으로)
+//  1) 그 밖의 화면에서 아이폰: '앞으로' 기록이 있을 때만 오른쪽 끝 터치를 앱이 직접 처리해서 폰의 넘기기가 시작되지 않게 (탭·위아래 스크롤은 그대로 되게 대신 해 줌)
+//  2) 그래도 앞으로 넘어가면 바로 제자리로 되돌림
+let fwdLeft = false, fwdUndo = false, undoneAt = 0, atHome = isHome(location.hash || HOME);
+{
+  // 들어오는 중인 화면에 무언가 초점이 가면 브라우저가 #view 를 옆으로 밀어 버릴 수 있어서 바로 되돌림
+  document.addEventListener('scroll', (e) => { if (e.target.id === 'view' && e.target.scrollLeft) e.target.scrollLeft = 0; }, true);
+  const push = history.pushState.bind(history), rep = history.replaceState.bind(history);
+  const here = () => { atHome = isHome(location.hash || HOME); };
+  if (history.state && history.state.sv) rep(null, '', location.href); // 스토리를 보다가 새로고침한 흔적 지우기
+  history.pushState = (...a) => { push(...a); fwdLeft = false; here(); }; // 새로 들어가면 '앞으로' 기록은 사라짐
+  history.replaceState = (...a) => { rep(...a); here(); };
+}
+window.addEventListener('popstate', (e) => {
+  if (fwdUndo) { fwdUndo = false; undoneAt = Date.now(); fwdLeft = true; atHome = isHome(location.hash || HOME); e.stopImmediatePropagation(); return; }
+  const st = history.state || {};
+  const forward = (atHome && st.fromHome && !isHome(location.hash || HOME)) || (st.sv && !document.querySelector('.story-viewer'));
+  fwdLeft = true;
+  if (forward) { fwdUndo = true; e.stopImmediatePropagation(); history.back(); return; }
+  atHome = isHome(location.hash || HOME);
+}, true);
+// 되돌리는 동안에는 화면을 다시 그리지 않음 (지금 화면 그대로)
+window.addEventListener('hashchange', (e) => { if (fwdUndo) e.stopImmediatePropagation(); else if (undoneAt) { const d = Date.now() - undoneAt; undoneAt = 0; if (d < 500) e.stopImmediatePropagation(); } }, true);
+if (IOS_TOUCH) {
+  let g = null, glide = 0;
+  document.addEventListener('touchstart', (e) => {
+    cancelAnimationFrame(glide); g = null;
+    const p = e.touches[0];
+    if (e.touches.length !== 1 || !e.cancelable) return;
+    const root = tabOfHash(location.hash || HOME) && currentTab && !isSplit(); // 탭 홈
+    const own = !root && e.target.closest && e.target.closest('.own-swipe-back'); // 앱이 직접 '밀어서 뒤로'를 하는 화면: 폰의 뒤로 가기와 겹치지 않게
+    const L = (root || own) && p.clientX < 36, R = p.clientX > window.innerWidth - (root ? 36 : 22) && (root || fwdLeft);
+    if (!L && !R || (e.target.closest && e.target.closest('input, textarea, select, .story-viewer'))) return;
+    e.preventDefault();
+    const hs = e.target.closest && e.target.closest('.story-tray, .no-swipe-back, .mini-chips');
+    let sc = e.target.closest && e.target.closest('.scroll, .messages, .sheet');
+    while (sc && sc.scrollHeight <= sc.clientHeight + 1) sc = sc.parentElement && sc.parentElement.closest('.scroll, .messages, .sheet');
+    g = { x: p.clientX, y: p.clientY, ly: p.clientY, t: e.timeStamp, lt: e.timeStamp, v: 0, sc, hs, lx: p.clientX, el: e.target, dir: '' };
+  }, { passive: false, capture: true });
+  document.addEventListener('touchmove', (e) => {
+    if (!g) return;
+    const p = e.touches[0], dx = p.clientX - g.x, dy = p.clientY - g.y;
+    if (!g.dir && Math.hypot(dx, dy) > 8) g.dir = Math.abs(dy) > Math.abs(dx) ? 'y' : 'x';
+    if (g.dir === 'y' && g.sc) {
+      const d = g.ly - p.clientY, dt = Math.max(1, e.timeStamp - g.lt);
+      g.sc.scrollTop += d; g.v = g.v * 0.4 + (d / dt) * 0.6;
+    }
+    if (g.dir === 'x' && g.hs) g.hs.scrollLeft += g.lx - p.clientX; // 스토리 줄처럼 옆으로 넘기는 칸
+    g.lx = p.clientX; g.ly = p.clientY; g.lt = e.timeStamp;
+  }, { passive: true, capture: true });
+  document.addEventListener('touchend', (e) => {
+    const k = g; g = null;
+    if (!k) return;
+    if (!k.dir) { if (e.timeStamp - k.t < 500) { k.el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: k.x, clientY: k.y })); } return; }
+    if (k.dir !== 'y' || !k.sc || e.timeStamp - k.lt > 60) return;
+    let v = k.v, last = performance.now(); // 손을 뗀 뒤 미끄러지는 느낌
+    const run = (now) => { const dt = Math.min(34, now - last); last = now; k.sc.scrollTop += v * dt; v *= Math.pow(0.997, dt); if (Math.abs(v) > 0.03) glide = requestAnimationFrame(run); };
+    glide = requestAnimationFrame(run);
+  }, { passive: true, capture: true });
+  document.addEventListener('touchcancel', () => { g = null; }, true);
+}
 window.addEventListener('popstate', (e) => { if (navDir === null && !IOS_TOUCH && !e.hasUAVisualTransition) navDir = -1; });
 function go(hash, opts = {}) {
   if (svBackPending) { svQueued = [hash, opts]; return; }
@@ -2029,7 +2094,7 @@ function viewMemo() {
     header({ back: '#/', titleEl: h('div', { class: 'header-user' }, memoAvatar(36), h('div', { class: 'names' }, h('div', { class: 'n1' }, t("나에게 메모")), h('div', { class: 'n2' }, t("나만 볼 수 있어요")))) }),
     msgBox, composer);
   mount(scr);
-  enableSwipeBack(scr, () => go('#/', { replace: true }));
+  enableSwipeBack(scr, () => go('#/', { replace: true, back: true }), '#/');
 
   let items = [];
   const fmtT = (t) => new Date(t).toLocaleTimeString(LOCALE, { hour: 'numeric', minute: '2-digit' });
@@ -2350,6 +2415,8 @@ function route() {
   if (activePush) endPush();
   const oldEl = view.firstElementChild;
   const swiped = swipeNav; swipeNav = false;
+  if (oldEl && !oldEl.classList.contains('tab-snap') && !oldEl.classList.contains('swiping-back')) keepPageSnap(shownHash, oldEl);
+  shownHash = location.hash || '#/';
   pushOld = !swiped && !zoomOld && navDir && oldEl && !oldEl.classList.contains('tab-snap') && !oldEl.classList.contains('swiping-back') && !isSplit() && !REDUCED()
     ? { el: oldEl, dir: navDir, at: Date.now(), vr: view.getBoundingClientRect(), scrolls: [...oldEl.querySelectorAll('.scroll')].map((e) => [e, e.scrollTop]),
       tabSign: Math.sign(TAB_ORDER.indexOf(nextTab) - TAB_ORDER.indexOf(shownTab)) || 1 } : null;
@@ -2393,31 +2460,26 @@ function zoomIntoChat(view, old, el) {
   const vr = zoomVR || view.getBoundingClientRect();
   // 원래 화면(메시지함)은 잠깐 뒤에 남겨 두고 같이 움직임
   const scrolls = [...old.querySelectorAll('.scroll')].map((e) => [e, e.scrollTop]);
-  const fo = frameBox();
-  const ghost = h('div', { class: 'zoom-ghost', style: `left:${vr.left - fo.left}px;top:${vr.top - fo.top}px;width:${vr.width}px;height:${vr.height}px` });
-  document.body.append(ghost);
-  view.replaceChildren(el);
+  // 메시지함은 #view 안 맨 뒤에 깔아요 (위에 두면 열리는 디엠 위로 비쳐 보임)
+  const ghost = h('div', { class: 'zoom-ghost', style: `width:${vr.width}px;height:${vr.height}px` });
+  view.replaceChildren(el, ghost);
   ghost.append(old);
   scrolls.forEach(([e, t]) => { e.scrollTop = t; });
   const r = z.r;
-  const er = el.getBoundingClientRect();
-  const ins = (k) => `inset(${(r.top - er.top) * k}px ${(er.right - r.right) * k}px ${(er.bottom - r.bottom) * k}px ${(r.left - er.left) * k}px round ${14 * k}px)`;
-  el.classList.add('zooming-in');
-  const ease = 'cubic-bezier(.32,.72,0,1)', D = 440;
-  const a1 = el.animate([
-    { clipPath: ins(1), opacity: 0 },
-    { opacity: 1, offset: 0.4 },
-    { clipPath: ins(0), opacity: 1 },
-  ], { duration: D, easing: ease });
+  // 누른 칸 자리에서 화면이 커지며 열려요. 위치·크기·투명도만 바꿔서, 메시지를 그리느라 바쁠 때도 폰의 그래픽 칩이 알아서 부드럽게 이어 줘요
+  // (예전의 '잘라내며 펼치기'와 흐림 효과는 아이폰에서 메시지를 그리는 동안 멈춰서, 모션이 통째로 건너뛰어졌어요)
+  const D = 480, ease = 'cubic-bezier(.3,.8,.2,1)';
   const ox = r.left + r.width / 2 - vr.left, oy = r.top + r.height / 2 - vr.top;
-  ghost.style.transformOrigin = `${ox}px ${oy}px`;
-  ghost.animate([
-    { transform: 'scale(1)', opacity: 1, filter: 'blur(0)' },
-    { transform: 'scale(1.07)', opacity: 0, filter: 'blur(3px)' },
-  ], { duration: D * 0.9, easing: ease, fill: 'forwards' });
-  const done = () => { ghost.remove(); el.classList.remove('zooming-in'); };
+  el.classList.add('zooming-in');
+  el.style.transformOrigin = ghost.style.transformOrigin = `${ox}px ${oy}px`;
+  const a1 = el.animate([{ transform: 'translate3d(0,0,0) scale(.55)' }, { transform: 'translate3d(0,0,0) scale(1)' }], { duration: D, easing: ease });
+  el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
+  ghost.animate([{ transform: 'translate3d(0,0,0) scale(1)' }, { transform: 'translate3d(0,0,0) scale(1.08)' }], { duration: D, easing: ease, fill: 'forwards' });
+  ghost.animate([{ opacity: 1 }, { opacity: 0.25 }], { duration: D * 0.7, easing: 'ease-out', fill: 'forwards' });
+  let fin = false;
+  const done = () => { if (fin) return; fin = true; ghost.remove(); el.classList.remove('zooming-in'); el.style.transformOrigin = ''; };
   a1.onfinish = done; a1.oncancel = done;
-  setTimeout(done, D + 200);
+  setTimeout(done, D + 600);
 }
 function mount(el) {
   if (offTarget) { offTarget.replaceChildren(el); return; }
@@ -2538,7 +2600,8 @@ function enableTabSwipe() {
     const t = e.touches[0];
     const vb = view.getBoundingClientRect(); w = vb.width;
     const target = e.target;
-    if (t.clientX - vb.left < EDGE || t.clientX - vb.left > w - EDGE  // 가장자리는 제외
+    const EG = IOS_TOUCH ? 0 : EDGE; // 가장자리는 제외 (아이폰은 폰의 넘기기를 막았으니 끝에서 밀어도 옆 탭으로)
+    if (t.clientX - vb.left < EG || t.clientX - vb.left > w - EG
       || target.closest?.('input, textarea, select, [contenteditable], .story-tray, .no-tab-swipe')) { mode = 'off'; return; }
     sx = t.clientX; sy = t.clientY; st = performance.now(); dx = 0;
     idx = TAB_ORDER.indexOf(currentTab);
@@ -5932,7 +5995,7 @@ function viewSaved() {
   const body = h('div', { class: 'scroll hist-body' });
   const scr = h('div', { class: 'screen hist-screen' }, header({ back: '#/settings', title: t("저장 항목") }), body);
   mount(scr);
-  enableSwipeBack(scr, () => go('#/settings', { replace: true }));
+  enableSwipeBack(scr, () => go('#/settings', { replace: true, back: true }), '#/settings');
   body.append(h('div', { class: 'mini-loading' }, h('div', { class: 'spinner' })));
   if (offTarget) return;
   let alive = true;
@@ -6145,7 +6208,7 @@ function viewThreadWrite() {
           tagBox, h('div', { class: 'th-w-tools' }, addPic, addVid, hashBtn, cnt))),
       h('div', { class: 'th-w-note' }, me.isPrivate ? t("🔒 비공개 계정이라 팔로워에게만 보여요.") : t("🌏 누구나 볼 수 있어요."))));
   mount(scr);
-  enableSwipeBack(scr, () => go('#/search', { replace: true }));
+  enableSwipeBack(scr, () => go('#/search', { replace: true, back: true }), '#/search');
   setTimeout(() => ta.focus(), 80);
   upd();
 }
@@ -6159,7 +6222,7 @@ function viewThread(id) {
   const composer = h('div', { class: 'composer' }, h('div', { class: 'composer-inner' }, ta, send));
   const scr = h('div', { class: 'screen th-detail' }, header({ back: '#/search', title: t("엽서") }), body, composer);
   mount(scr);
-  enableSwipeBack(scr, () => go('#/search', { replace: true }));
+  enableSwipeBack(scr, () => go('#/search', { replace: true, back: true }), '#/search');
   let p = null, replies = [], busy = false;
   const upd = () => { send.disabled = busy || !ta.value.trim() || !p; ta.style.height = 'auto'; ta.style.height = `${Math.min(ta.scrollHeight, 120)}px`; };
   ta.addEventListener('input', upd);
@@ -6259,7 +6322,7 @@ function viewTag(tag) {
   const fab = h('button', { class: 'th-fab', type: 'button', 'aria-label': tt("#{0} 로 엽서 쓰기", tag), html: TH_IC.pen, onclick: () => { thDraft = `#${tag} `; go('#/write'); } });
   const scr = h('div', { class: 'screen th-tagscreen' }, header({ back: '#/search', title: `#${tag}` }), body, fab);
   mount(scr);
-  enableSwipeBack(scr, () => go('#/search', { replace: true }));
+  enableSwipeBack(scr, () => go('#/search', { replace: true, back: true }), '#/search');
   body.append(h('div', { class: 'mini-loading' }, h('div', { class: 'spinner' })));
   if (offTarget) return;
   let alive = true;
@@ -6361,7 +6424,7 @@ function viewApps() {
     h('div', { class: 'scroll apps-body' }, miniAppGrid(),
       h('div', { class: 'mini-foot' }, t("쓰고 싶은 미니앱이 있으면 알려 주세요!"))));
   mount(scr);
-  enableSwipeBack(scr, () => go('#/', { replace: true }));
+  enableSwipeBack(scr, () => go('#/', { replace: true, back: true }), '#/');
 }
 function miniAppGrid() {
   return h('div', { class: 'mini-sec' },
@@ -6376,7 +6439,7 @@ function viewMiniApp(id) {
   const right = h('div', { class: 'hdr-btns' });
   const scr = h('div', { class: `screen mini-screen mini-${id}` }, header({ back: '#/apps', title: app.name, right }), body);
   mount(scr);
-  enableSwipeBack(scr, () => go('#/apps', { replace: true }));
+  enableSwipeBack(scr, () => go('#/apps', { replace: true, back: true }), '#/apps');
   const stop = id === 'weather' ? miniWeather(body, right) : id === 'calc' ? miniCalc(body) : id === 'salary' ? miniSalary(body) : miniDutch(body);
   return stop;
 }
@@ -6563,7 +6626,7 @@ async function openWeatherShare() {
     pick: () => { const w = wxDay(sel, d); return { data: { weather: w }, preview: tk("{0} 날씨: {1}", WMO(w.c)[0], w.place || '') }; },
   });
   paint();
-  requestAnimationFrame(() => chips.querySelector('.on')?.scrollIntoView({ inline: 'center', block: 'nearest' }));
+  requestAnimationFrame(() => centerChip(chips));
 }
 function miniWeather(body, right) {
   let alive = true, busy = false;
@@ -6855,7 +6918,7 @@ function miniDutch(body) {
   for (const [k, f, n] of SAL_REGIONS) region.append(h('button', { type: 'button', 'data-r': k, onclick: () => { lsSet(DUTCH_REGION_KEY, k); show(k); } }, `${f} ${t(n)}`));
   body.append(region, pane);
   show(R);
-  requestAnimationFrame(() => region.querySelector('.on')?.scrollIntoView({ inline: 'center', block: 'nearest' }));
+  requestAnimationFrame(() => centerChip(region));
 }
 // 1인당 금액 나누기 (모두 가장 작은 단위의 정수). 나머지는 다른 사람들 몫을 단위로 올리고, 결제한 사람이 남은 만큼만 내요
 function dutchSplit(sum, people, unit) {
@@ -6964,7 +7027,7 @@ function miniSalary(body) {
   for (const [k, l] of [['office', t("직장인 월급")], ['alba', t("알바 월급")]]) kind.append(h('button', { type: 'button', 'data-k': k, onclick: () => show(k) }, l));
   body.append(region, kind, pane);
   show(salKind);
-  requestAnimationFrame(() => region.querySelector('.on')?.scrollIntoView({ inline: 'center', block: 'nearest' }));
+  requestAnimationFrame(() => centerChip(region));
 }
 function salaryOffice(body) {
   const seg = h('div', { class: 'mini-seg' });
@@ -7680,7 +7743,7 @@ function qaScreen(id, title, back, right) {
   const body = h('div', { class: 'scroll qa-body' });
   const scr = h('div', { class: `screen qa-screen qa-${id}` }, qaHeader(title, back, right), body);
   mount(scr);
-  enableSwipeBack(scr, () => go(back, { replace: true }));
+  enableSwipeBack(scr, () => go(back, { replace: true, back: true }), back);
   return { scr, body };
 }
 function qaWalletChip(onUnsub) {
@@ -8112,7 +8175,44 @@ function viewQAAdmin() {
 //  ⑥ 알림 (팔로우 요청)
 // ---------------------------------------------------------------------
 // 화면을 오른쪽으로 밀면 뒤로 가기 (손가락을 따라 화면이 밀려나고, 충분히 밀면 이전 화면으로)
-function enableSwipeBack(screen, onBack) {
+// 고른 칸을 가운데로. scrollIntoView 는 아직 옆에서 들어오는 중인 화면까지 통째로 끌어당겨서, 그 줄만 직접 움직여요
+function centerChip(strip) {
+  const on = strip.querySelector('.on'); if (!on) return;
+  const a = on.getBoundingClientRect(), b = strip.getBoundingClientRect();
+  strip.scrollLeft += a.left - b.left - (b.width - a.width) / 2;
+}
+// 밀어서 뒤로 갈 때 뒤에 보여 줄 이전 화면. 지나온 화면을 몇 개만 기억해 둬요 (보기만 하는 그림이라 눌리지 않아요)
+const pageSnaps = new Map(); // 주소 → { el, scrolls }
+let shownHash = '';
+function keepPageSnap(hash, el) {
+  if (!hash || !el || tabOfHash(hash) || /^#\/c\//.test(hash)) return;
+  pageSnaps.delete(hash);
+  pageSnaps.set(hash, { el, scrolls: [...el.querySelectorAll('.scroll')].map((e) => [e, e.scrollTop]) });
+  while (pageSnaps.size > 3) pageSnaps.delete(pageSnaps.keys().next().value);
+}
+function backUnder(to) {
+  const g = h('div', { class: 'push-ghost back-under', 'aria-hidden': 'true' });
+  const tab = tabOfHash(to), snap = pageSnaps.get(to);
+  let scrolls = [];
+  if (tab) {
+    const lv = tabLive.get(tab), c = snapClone(tab);
+    c.style.transform = 'none'; c.style.transition = 'none'; g.append(c);
+    if (lv) scrolls = [...c.querySelectorAll('.scroll')].map((e, i) => [e, lv.scrolls[i]?.[1] || 0]);
+  } else if (snap && !snap.el.isConnected) { resetSlide(snap.el); snap.el.classList.remove('swiping-back', 'push-shadow'); g.append(snap.el); scrolls = snap.scrolls; }
+  return { g, scrolls };
+}
+function enableSwipeBack(screen, onBack, to) {
+  screen.classList.add('own-swipe-back');
+  let under = null, bgSet = false;
+  const setUnder = (x, tr) => { if (!under) return; const k = Math.min(1, x / W()); under.style.transition = tr || 'none'; under.style.transform = `translate3d(${(-28 * (1 - k)).toFixed(2)}%,0,0)`; under.style.opacity = (0.55 + 0.45 * k).toFixed(3); };
+  const showUnder = () => {
+    if (!to || under || !screen.parentNode || screen.parentNode.id !== 'view' || isSplit()) return;
+    const u = backUnder(to); under = u.g; screen.parentNode.append(under);
+    u.scrolls.forEach(([e, tp]) => { e.scrollTop = tp; });
+    if (getComputedStyle(screen).backgroundColor === 'rgba(0, 0, 0, 0)') { screen.style.background = 'var(--bg)'; bgSet = true; }
+    setUnder(0);
+  };
+  const hideUnder = () => { under?.remove(); under = null; if (bgSet) { screen.style.background = ''; bgSet = false; } };
   let sx = 0, sy = 0, st = 0, mode = null, dx = 0;
   const skip = (t) => t.closest?.('input, textarea, select, [contenteditable], .no-swipe-back, .story-tray, .sheet');
   const W = () => screen.getBoundingClientRect().width || innerWidth;
@@ -8126,13 +8226,14 @@ function enableSwipeBack(screen, onBack) {
     const t = e.touches[0], mx = t.clientX - sx, my = t.clientY - sy;
     if (mode === null) {
       if (Math.abs(mx) < 10 && Math.abs(my) < 10) return;
-      if (mx > 0 && Math.abs(mx) > Math.abs(my) * 1.3) { mode = 'back'; sx = t.clientX; screen.classList.add('swiping-back'); }
+      if (mx > 0 && Math.abs(mx) > Math.abs(my) * 1.3) { mode = 'back'; sx = t.clientX; screen.classList.add('swiping-back'); showUnder(); }
       else { mode = 'off'; return; }
     }
     if (e.cancelable) e.preventDefault();
     dx = Math.max(0, t.clientX - sx);
     screen.style.transition = 'none';
     screen.style.transform = `translate3d(${dx}px,0,0)`;
+    setUnder(dx);
   }, { passive: false });
   const end = () => {
     if (mode !== 'back') { mode = null; return; }
@@ -8140,12 +8241,12 @@ function enableSwipeBack(screen, onBack) {
     const v = dx / Math.max(1, performance.now() - st);
     const ease = 'transform .24s cubic-bezier(.2,.8,.2,1)';
     if (dx > W() * 0.3 || (v > 0.45 && dx > 40)) {
-      screen.style.transition = ease; screen.style.transform = `translate3d(${W()}px,0,0)`;
+      screen.style.transition = ease; screen.style.transform = `translate3d(${W()}px,0,0)`; setUnder(W(), ease + ', opacity .24s ease');
       if (navigator.vibrate) navigator.vibrate(8);
-      setTimeout(onBack, 200);
+      setTimeout(onBack, 245);
     } else {
-      screen.style.transition = ease; screen.style.transform = '';
-      setTimeout(() => { screen.classList.remove('swiping-back'); screen.style.transition = ''; }, 260);
+      screen.style.transition = ease; screen.style.transform = ''; setUnder(0, ease + ', opacity .24s ease');
+      setTimeout(() => { screen.classList.remove('swiping-back'); screen.style.transition = ''; hideUnder(); }, 260);
     }
   };
   screen.addEventListener('touchend', end);
@@ -8235,7 +8336,7 @@ function viewActivity() {
   const list = h('div', { class: 'scroll' });
   const scr = h('div', { class: 'screen' }, header({ back: '#/', title: t("알림") }), list);
   mount(scr);
-  enableSwipeBack(scr, () => go('#/', { replace: true }));
+  enableSwipeBack(scr, () => go('#/', { replace: true, back: true }), '#/');
   enablePullToRefresh(list);
   // 이 화면을 열기 전까지 안 본 알림은 강조 표시
   const offscreen = !!offTarget; // 미리 그리기 중이면 '읽음' 처리 안 함
@@ -8791,7 +8892,7 @@ function viewMyHistory() {
   const pane = h('div', { class: 'hist-pane' });
   const scr = h('div', { class: 'screen hist-screen' }, header({ back: '#/settings', title: t("기록") }), h('div', { class: 'scroll hist-body' }, seg, pane));
   mount(scr);
-  enableSwipeBack(scr, () => go('#/settings', { replace: true }));
+  enableSwipeBack(scr, () => go('#/settings', { replace: true, back: true }), '#/settings');
   let alive = true, token = 0;
   const loading = () => pane.replaceChildren(h('div', { class: 'mini-loading' }, h('div', { class: 'spinner' })));
   const empty = (t, s) => pane.replaceChildren(h('div', { class: 'empty' }, h('div', { class: 'big' }, t), s || ''));

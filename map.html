@@ -876,7 +876,9 @@ function backProfile(){if(EMBED)return;
   else if(e.key==='Enter'){e.preventDefault();if(items.length)go(items[sel]);else if(q.value.trim().length>=2){seq++;findRemote(q.value.trim(),seq,true)}}
   else if(e.key==='Escape'){open(false);btn.focus()}});
  map.on('mousedown',()=>bar.classList.contains('on')&&!q.value&&open(false));
- map.on('touchstart',()=>bar.classList.contains('on')&&!q.value&&open(false));
+ // 앱 안에서 지도 탭으로 열렸을 때: 아이폰의 '끝에서 밀어 뒤로/앞으로'가 시작되지 않게
+if(window.parent!==window&&(/iP(hone|ad|od)/.test(navigator.userAgent)||(/Mac/.test(navigator.userAgent)&&navigator.maxTouchPoints>1)))document.addEventListener('touchstart',e=>{const x=e.touches[0].clientX;if(e.touches.length===1&&e.cancelable&&(x<36||x>innerWidth-36)&&!e.target.closest('button,input,textarea,a,li,label'))e.preventDefault()},{passive:false,capture:true});
+map.on('touchstart',()=>bar.classList.contains('on')&&!q.value&&open(false));
 }
 
 // ── 안내 4장 + 로그인 ──

@@ -1359,9 +1359,9 @@ img { -webkit-user-drag: none; }
 .story-viewer.zooming .sv-stage { z-index: 5; }
 
 /* 메시지함 → 대화방: 누른 칸으로 빨려 들어가듯 */
-.zoom-ghost { position: fixed; z-index: 1; overflow: hidden; pointer-events: none; display: flex; flex-direction: column; background: var(--bg); }
+.zoom-ghost { position: absolute; left: 0; top: 0; z-index: -1; overflow: hidden; pointer-events: none; display: flex; flex-direction: column; background: var(--bg); }
 .zoom-ghost > * { flex: 1; min-height: 0; }
-.screen.zooming-in { position: relative; z-index: 2; will-change: clip-path, transform; background: var(--bg); }
+.screen.zooming-in { position: relative; z-index: 2; will-change: transform, opacity; background: var(--bg); border-radius: 26px; overflow: hidden; box-shadow: 0 10px 50px rgba(0,0,0,.28); }
 
 /* 아래에서 올라오는 창(집중모드 시간 고르기, 대화 꾹 누르기 메뉴 등)은 떠 있는 유리 탭 바보다 위에 */
 .sheet-back { z-index: 70; }
@@ -2877,11 +2877,14 @@ html:lang(hi) body { line-height: 1.45; }
 
 /* 날씨 카드 (디엠 공유) · 공유 시트 · 약속 잡기 날씨 (17.6) */
 /* 날씨 카드는 말풍선 테두리·배경 없이 카드만 (테마별 말풍선 꾸밈도 모두 끔) */
-.msg .bubble.rich.cweather, .msg.me .bubble.rich.cweather, html[data-ui] .msg .bubble.rich.cweather, html[data-ui] .msg.me .bubble.rich.cweather {
+.msg .bubble.rich.cweather, .msg.me .bubble.rich.cweather, html[data-ui] .msg .bubble.rich.cweather, html[data-ui] .msg.me .bubble.rich.cweather,
+.ctx-overlay .bubble.rich.cweather.ctx-bubble, html[data-ui] .ctx-overlay .bubble.rich.cweather.ctx-bubble {
   padding: 0 !important; width: auto !important; border: 0 !important; background: none !important; box-shadow: none !important;
   -webkit-backdrop-filter: none !important; backdrop-filter: none !important; overflow: visible !important; border-radius: 18px !important; outline: 0 !important;
 }
-.msg .bubble.rich.cweather::before, .msg .bubble.rich.cweather::after { content: none !important; }
+.msg .bubble.rich.cweather::before, .msg .bubble.rich.cweather::after, .ctx-overlay .bubble.rich.cweather::before, .ctx-overlay .bubble.rich.cweather::after { content: none !important; }
+/* 꾹 눌렀을 때 뜨는 복사본도 카드만 보이게 (화면보다 긴 카드는 메뉴를 가리지 않게 자름) */
+.ctx-overlay .bubble.rich.cweather.ctx-bubble, html[data-ui] .ctx-overlay .bubble.rich.cweather.ctx-bubble { overflow: hidden !important; }
 .wxc { width: 230px; border-radius: 18px; padding: 14px 16px; color: #fff; background: linear-gradient(160deg, #38bdf8, #2563eb); box-shadow: 0 6px 18px rgba(37,99,235,.25); text-align: left; }
 .wxc.rain { background: linear-gradient(160deg, #64748b, #334155); box-shadow: 0 6px 18px rgba(51,65,85,.3); }
 .wxc.cloud { background: linear-gradient(160deg, #94a3b8, #64748b); box-shadow: 0 6px 18px rgba(100,116,139,.28); }
@@ -2950,3 +2953,7 @@ html:lang(hi) body { line-height: 1.45; }
 
 /* 日本語: 한자·가나가 일본어 글꼴로 보이게 (17.12) */
 html:lang(ja) body { font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic UI", "Meiryo", "Segoe UI", Roboto, sans-serif; }
+
+/* 밀어서 뒤로 갈 때 뒤에 비치는 이전 화면 (17.14) */
+.back-under { z-index: -1; will-change: transform, opacity; }
+.back-under > .tab-snap { position: absolute !important; inset: 0; width: 100%; height: 100%; }
