@@ -2957,3 +2957,19 @@ html:lang(ja) body { font-family: -apple-system, BlinkMacSystemFont, "Hiragino S
 /* 밀어서 뒤로 갈 때 뒤에 비치는 이전 화면 (17.14) */
 .back-under { z-index: -1; will-change: transform, opacity; }
 .back-under > .tab-snap { position: absolute !important; inset: 0; width: 100%; height: 100%; }
+
+/* 채팅을 꾹 눌렀을 때: 손가락 주변에 펼쳐지는 동그란 메뉴 (17.15) */
+.radial { position: absolute; inset: 0; z-index: 400; background: rgba(0,0,0,0); transition: background .22s ease; touch-action: none; -webkit-user-select: none; user-select: none; }
+.radial.show { background: rgba(0,0,0,.5); }
+.radial-row { position: absolute !important; margin: 0 !important; box-sizing: border-box; background: var(--bg2) !important; border-radius: 18px; pointer-events: none; opacity: 0; transition: opacity .18s ease, transform .3s var(--bounce); }
+.radial.show .radial-row { opacity: 1; transform: scale(.975); }
+.radial-btn { position: absolute; width: 88px; transform: translate(-50%, -28px); display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 0; border: 0; background: none; color: #fff; font: inherit; cursor: pointer; }
+.radial-ic { width: 50px; height: 50px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 84%, var(--fg)); color: var(--fg); box-shadow: 0 6px 20px rgba(0,0,0,.35), inset 0 0 0 1px color-mix(in srgb, var(--fg) 14%, transparent); transition: transform .28s var(--bounce), background .15s ease, color .15s ease; }
+.radial-ic svg { width: 21px; height: 21px; }
+.radial-t { font-size: 12px; font-weight: 700; line-height: 1.2; text-align: center; padding: 2px 7px; border-radius: 9px; background: rgba(0,0,0,.62); max-width: 104px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.radial-btn.danger .radial-ic { color: var(--danger); }
+.radial-btn.hot .radial-ic, .radial-btn:active .radial-ic { transform: scale(1.16); background: var(--accent); color: #fff; }
+.radial-btn.danger.hot .radial-ic, .radial-btn.danger:active .radial-ic { background: var(--danger); color: #fff; }
+html[data-ui="dot"] .radial-ic, html[data-ui="dot"] .radial-row, html[data-ui="dot"] .radial-t { border-radius: 0; }
+@media (prefers-reduced-motion: reduce) { .radial, .radial * { transition: none !important; } }
+@media (prefers-color-scheme: light) { .radial-ic { background: var(--bg); } }

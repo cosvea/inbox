@@ -452,7 +452,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '17.14';
+const APP_VERSION = '17.15';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -939,6 +939,7 @@ if (IOS_TOUCH) {
     g = { x: p.clientX, y: p.clientY, ly: p.clientY, t: e.timeStamp, lt: e.timeStamp, v: 0, sc, hs, lx: p.clientX, el: e.target, dir: '' };
   }, { passive: false, capture: true });
   document.addEventListener('touchmove', (e) => {
+    if (radialOpen) g = null;
     if (!g) return;
     const p = e.touches[0], dx = p.clientX - g.x, dy = p.clientY - g.y;
     if (!g.dir && Math.hypot(dx, dy) > 8) g.dir = Math.abs(dy) > Math.abs(dx) ? 'y' : 'x';
@@ -1043,34 +1044,104 @@ async function deleteConvForMe(c) {
 const BELL_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.7 3.9A6 6 0 0118 9c0 3.2.7 5.3 1.5 6.6M6.3 6.3A6 6 0 006 9c0 5-2.5 7-2.5 7h13"/><path d="M10.3 20a2 2 0 003.4 0"/><path d="M3 3l18 18"/></svg>';
 const BELL_ON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 9a6 6 0 10-12 0c0 5-2.5 7-2.5 7h17S18 14 18 9z"/><path d="M10.3 20a2 2 0 003.4 0"/></svg>';
 
-// 메시지함에서 채팅을 꾹 눌렀을 때 뜨는 메뉴
-async function openConvSheet(c) {
-  const { title, users } = await convDisplay(c);
-  const close = () => back.remove();
-  const item = (label, iconHtml, fn, danger = false) => h('button', { class: 'sheet-item' + (danger ? ' danger' : ''), onclick: async () => {
-    close();
-    try { await fn(); } catch (e) { toast(authErrorText(e)); }
-  } }, h('span', {}, label), h('span', { class: 'si-ic', html: iconHtml }));
-  const READ_IC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l4.5 4.5L20 6.5"/></svg>';
+// 메시지함에서 채팅을 꾹 눌렀을 때: 누른 자리를 둘러싸고 동그란 버튼이 펼쳐지는 메뉴
+//  · 누른 채로 버튼까지 밀고 손을 떼면 바로 실행 / 그냥 떼면 열린 채로 있어서 눌러서 고름 / 빈 곳을 누르면 닫힘
+//  · 오른쪽을 누르면 왼쪽으로, 왼쪽을 누르면 오른쪽으로 펼쳐지고, 화면 끝에서는 잘리지 않는 쪽으로 돌아가요
+let radialOpen = false;
+function openConvRadial(c, row, x, y, pid) {
+  const READ_IC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l4.5 4.5L20 6.5"/></svg>';
   const TRASH_IC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>';
-  // 꾹 누르던 손가락을 뗄 때 생기는 '탭'으로 바로 닫히지 않게: 메뉴가 뜬 뒤 새로 누른 탭만 인정
-  let armed = false;
-  const back = h('div', { class: 'sheet-back', onclick: (e) => { if (armed && e.target === back) close(); } },
-    h('div', { class: 'sheet conv-sheet' },
-      h('div', { class: 'cs-head' }, c.isGroup ? convAvatar(c, users, 44) : avatar(users[0], 44),
-        h('div', { class: 'main' }, h('div', { class: 'l1' }, title), h('div', { class: 'l2' }, c.isGroup ? tt("{0}명", c.members.length) : (users[0]?.username || '')))),
-      h('div', { class: 'sheet-items' },
-        isUnread(c) ? item(t("읽음으로 표시"), READ_IC, () => markConvRead(c)) : null,
-        isConvPinned(c) ? item(t("고정 해제"), PIN_IC, () => setConvPinned(c, false)) : item(t("상단에 고정"), PIN_IC, () => setConvPinned(c, true)),
-        isMuted(c) ? item(t("알림 켜기"), BELL_ON, () => setConvMuted(c, false)) : item(t("알림 끄기"), BELL_OFF, () => setConvMuted(c, true)),
-        item(t("삭제"), TRASH_IC, async () => {
-          if (!confirm(t("이 채팅을 삭제할까요?\n나에게서만 삭제되고, 상대방에게는 그대로 남아요."))) return;
-          await deleteConvForMe(c);
-        }, true)),
-      h('button', { class: 'btn block', style: 'margin:6px 16px 0;width:auto', onclick: () => { if (armed) close(); } }, t("취소"))));
-  back.addEventListener('pointerdown', () => { armed = true; }, true);
-  back.querySelectorAll('.sheet-item').forEach((b) => b.addEventListener('click', (e) => { if (!armed) { e.stopImmediatePropagation(); } }, true));
-  document.body.append(back);
+  // 동그란 버튼 아래에는 한 줄에 들어가는 짧은 이름을 써요 ('|짧게'는 번역을 구분하는 표시)
+  const sh = (v) => v.split('|')[0];
+  const acts = [
+    isConvPinned(c) ? [sh(t("고정 해제|짧게")), PIN_IC, () => setConvPinned(c, false)] : [sh(t("상단에 고정|짧게")), PIN_IC, () => setConvPinned(c, true)],
+    isMuted(c) ? [sh(t("알림 켜기|짧게")), BELL_ON, () => setConvMuted(c, false)] : [sh(t("알림 끄기|짧게")), BELL_OFF, () => setConvMuted(c, true)],
+    isUnread(c) ? [sh(t("읽음으로 표시|짧게")), READ_IC, () => markConvRead(c)] : null,
+    [t("삭제"), TRASH_IC, async () => {
+      if (!confirm(t("이 채팅을 삭제할까요?\n나에게서만 삭제되고, 상대방에게는 그대로 남아요."))) return;
+      await deleteConvForMe(c);
+    }, true],
+  ].filter(Boolean);
+  const fb = frameBox(), W = fb.width, H = fb.height;
+  const cx = x - fb.left, cy = y - fb.top;
+  // 버튼 자리: 반지름 R 의 호 위에 고르게. 가운데 방향을 돌려 보며 화면 밖으로 덜 나가고, 원하는 쪽(반대편 옆)에 가까운 곳을 골라요
+  const R = 98, STEP = 56, BW = 40, UP = 28, DN = 46, top0 = safeInset('top') + 6, bot0 = H - safeInset('bottom') - 6;
+  const want = cx > W / 2 ? 180 : 0, n = acts.length;
+  const spots = (mid) => acts.map((_, i) => {
+    const k = i - (n - 1) / 2, a = (mid + (want === 180 ? -k : k) * -STEP) * Math.PI / 180; // 위에서 아래로
+    return [cx + Math.cos(a) * R, cy - Math.sin(a) * R];
+  });
+  const over = ([px, py]) => Math.max(0, BW + 4 - px) + Math.max(0, px + BW + 4 - W) + Math.max(0, top0 + UP - py) + Math.max(0, py + DN - bot0);
+  let best = null;
+  for (let d = 0; d <= 180; d += 6) for (const sg of d ? [1, -1] : [1]) {
+    const p = spots(want + d * sg), cost = p.reduce((m, q) => m + over(q), 0) * 20 + d;
+    if (!best || cost < best.cost) best = { cost, p };
+  }
+  const pos = best.p.map(([px, py]) => [clamp(px, BW + 4, W - BW - 4), clamp(py, top0 + UP, bot0 - DN)]);
+
+  // 누른 칸은 어두워진 화면 위로 떠 보이게
+  const rr = row.getBoundingClientRect();
+  const lift = row.cloneNode(true);
+  lift.classList.remove('pressing'); lift.classList.add('radial-row'); lift.removeAttribute('href'); lift.setAttribute('aria-hidden', 'true');
+  lift.style.cssText = `left:${rr.left - fb.left}px;top:${rr.top - fb.top}px;width:${rr.width}px;height:${rr.height}px`;
+  let done = false, hot = -1, armed = false, holding = true;
+  const btns = acts.map(([label, ic, , danger], i) => h('button', { class: 'radial-btn' + (danger ? ' danger' : ''), type: 'button', role: 'menuitem', 'aria-label': label,
+    style: `left:${pos[i][0]}px;top:${pos[i][1]}px`, onclick: (e) => { e.stopPropagation(); if (armed) run(i); } },
+  h('span', { class: 'radial-ic', html: ic }), h('span', { class: 'radial-t' }, label)));
+  const ov = h('div', { class: 'radial', role: 'menu' }, lift, ...btns);
+  // 진짜 스프링처럼: 손가락 자리에서 '퐁' 튀어나와 살짝 지나쳤다가 탱글하게 제자리로 (transform·opacity만 써서 아이폰에서도 부드럽게)
+  const SPR = (p, damp, osc) => p >= 1 ? 1 : 1 - Math.exp(-damp * p) * (Math.cos(osc * p) + damp / osc * Math.sin(osc * p));
+  const popFrames = (dx, dy) => Array.from({ length: 31 }, (_, k) => {
+    const p = k / 30, m = SPR(p, 7.5, 12), z = SPR(p, 6, 13.5); // 자리는 약 14%, 크기는 약 25% 지나쳤다가 돌아와요
+    return { transform: `translate(-50%,-28px) translate(${(dx * (1 - m)).toFixed(2)}px,${(dy * (1 - m)).toFixed(2)}px) scale(${(.1 + .9 * z).toFixed(3)})`, opacity: Math.min(1, p * 9) };
+  });
+  const setHot = (i) => { if (i === hot) return; hot = i; btns.forEach((b, k) => b.classList.toggle('hot', k === i)); if (i >= 0) haptic(); };
+  function close(picked = -1) {
+    if (done) return; done = true; radialOpen = false;
+    ['pointermove', 'pointerup', 'pointercancel'].forEach((ev) => document.removeEventListener(ev, onPtr, true));
+    window.removeEventListener('hashchange', onGone); document.removeEventListener('keydown', onKey);
+    ov.classList.remove('show'); ov.style.pointerEvents = 'none';
+    if (!REDUCED()) btns.forEach((b, i) => {
+      const base = 'translate(-50%,-28px)', off = (q) => `${base} translate(${(cx - pos[i][0]) * q}px,${(cy - pos[i][1]) * q}px)`;
+      b.animate(i === picked
+        ? [{ transform: base, opacity: 1 }, { transform: `${base} scale(.86)`, opacity: 1, offset: .22 }, { transform: `${base} scale(1.32)`, opacity: 1, offset: .62 }, { transform: `${base} scale(1.42)`, opacity: 0 }]
+        : [{ transform: base, opacity: 1 }, { transform: `${off(-.07)} scale(1.07)`, opacity: 1, offset: .3 }, { transform: `${off(1)} scale(.15)`, opacity: 0 }],
+      { duration: i === picked ? 340 : 230, delay: i === picked ? 0 : (btns.length - 1 - i) * 18, easing: i === picked ? 'ease-out' : 'ease-in', fill: 'both' });
+    });
+    setTimeout(() => ov.remove(), 350);
+  }
+  const run = async (i) => { if (done) return; close(i); try { await acts[i][2](); } catch (e) { toast(authErrorText(e)); } };
+  const onGone = () => close(), onKey = (e) => { if (e.key === 'Escape') close(); };
+  // 누르고 있던 손가락을 그대로 밀어서 고르기
+  function onPtr(e) {
+    if (!holding || e.pointerId !== pid) return;
+    if (e.type === 'pointermove') {
+      const px = e.clientX - fb.left, py = e.clientY - fb.top;
+      let bi = -1, bd = 46;
+      if (Math.hypot(px - cx, py - cy) > 34) pos.forEach((q, i) => { const d = Math.hypot(px - q[0], py - q[1]); if (d < bd) { bd = d; bi = i; } });
+      setHot(bi);
+      return;
+    }
+    holding = false;
+    if (e.type === 'pointerup' && hot >= 0) run(hot); else setHot(-1);
+    setTimeout(() => { armed = true; }, 60); // 손을 떼면서 생기는 '탭'은 무시
+  }
+  ['pointermove', 'pointerup', 'pointercancel'].forEach((ev) => document.addEventListener(ev, onPtr, true));
+  window.addEventListener('hashchange', onGone); document.addEventListener('keydown', onKey);
+  ov.addEventListener('pointerdown', () => { if (!holding) armed = true; }, true);
+  ov.addEventListener('click', () => { if (armed) close(); });
+  ov.addEventListener('touchmove', (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+  document.body.append(ov); radialOpen = true;
+  requestAnimationFrame(() => ov.classList.add('show'));
+  if (!REDUCED()) {
+    btns.forEach((b, i) => {
+      const o = { duration: 680, delay: 30 + i * 48, easing: 'linear', fill: 'backwards' };
+      b.animate(popFrames(cx - pos[i][0], cy - pos[i][1]), o);
+      // 아이콘은 한 박자 늦게 까딱, 이름은 버튼이 자리 잡을 때 떠올라요
+      b.querySelector('.radial-ic svg')?.animate([{ transform: 'rotate(-35deg) scale(.5)' }, { transform: 'rotate(14deg) scale(1.15)', offset: .45 }, { transform: 'rotate(-6deg) scale(.97)', offset: .72 }, { transform: 'none' }], { duration: 560, delay: o.delay + 90, easing: 'ease-out', fill: 'backwards' });
+      b.querySelector('.radial-t').animate([{ opacity: 0, transform: 'translateY(-6px)' }, { opacity: 1, transform: 'none' }], { duration: 200, delay: o.delay + 170, easing: 'ease-out', fill: 'backwards' });
+    });
+  }
 }
 
 async function convDisplay(c) {
@@ -2872,9 +2943,11 @@ function convRow(c) {
     row.addEventListener('pointerdown', (e) => {
       if (e.button > 0) return;
       fired = false; sx = e.clientX; sy = e.clientY; row.classList.add('pressing');
-      t = setTimeout(() => { t = null; fired = true; row.classList.remove('pressing'); if (navigator.vibrate) navigator.vibrate(10); openConvSheet(c); }, 450);
+      t = setTimeout(() => { t = null; fired = true; row.classList.remove('pressing'); haptic(); openConvRadial(c, row, sx, sy, e.pointerId); }, 420);
     });
     row.addEventListener('pointermove', (e) => { if (t && Math.hypot(e.clientX - sx, e.clientY - sy) > 8) stop(); });
+    // 메뉴가 뜬 뒤 손가락을 미는 동안에는 목록 스크롤·탭 넘기기가 같이 움직이지 않게
+    row.addEventListener('touchmove', (e) => { if (radialOpen) { if (e.cancelable) e.preventDefault(); e.stopPropagation(); } }, { passive: false });
     ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => row.addEventListener(ev, stop));
     row.addEventListener('click', (e) => { if (fired) { e.preventDefault(); e.stopImmediatePropagation(); fired = false; } }, true);
     // 눌러서 들어갈 때: 이 칸에서부터 대화방이 커지며 열림
@@ -12957,7 +13030,7 @@ async function registerEmailOwner(user) {
   const hex = (r, g, b) => '#' + [r, g, b].map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('');
   let last = '';
   // 말풍선·토스트·넘김 그림자처럼 잠깐 지나가는 것은 색 계산에서 빼요 (키보드 위 줄이 갑자기 밝아지는 문제)
-  const SKIP_TINT = '.iab, #muffin, #muffin-dim, .messages, .msg, .bubble, .system, .toast, .push-ghost, .zoom-ghost, .sheet-back, .typing-row';
+  const SKIP_TINT = '.radial, .radial *, .iab, #muffin, #muffin-dim, .messages, .msg, .bubble, .system, .toast, .push-ghost, .zoom-ghost, .sheet-back, .typing-row';
   const isDark = () => matchMedia('(prefers-color-scheme: dark)').matches && document.documentElement.dataset.scheme !== 'light' || document.documentElement.dataset.scheme === 'dark';
   function colorAt(y) {
     const x = Math.round(innerWidth / 2);
