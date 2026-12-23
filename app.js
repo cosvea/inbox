@@ -453,7 +453,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '17.20';
+const APP_VERSION = '17.21';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -13112,6 +13112,7 @@ function postCard(owner, post, onChange) {
 //  ㉒ 앱 카메라 (인스타그램처럼): 찍기 · 전후면 전환 · 플래시 · 갤러리 · 미리보기
 //     결과: 사진 파일(File) 또는 취소하면 null
 // =====================================================================
+const AR_NAMES = { none: t("없음"), muffin: t("머핀"), santa: t("산타"), rudolph: t("루돌프"), rabbit: t("토끼"), cat: t("고양이"), dog: t("강아지"), heartglass: t("하트 안경"), shades: t("선글라스"), flower: t("꽃 화관"), crown: t("왕관"), blush: t("볼터치"), starry: t("반짝이"), orbit: t("하트 빙글") };
 function openCamera({ confirmLabel = t("보내기"), story = false } = {}) {
   return new Promise((resolve) => {
     let stream = null;
@@ -13136,8 +13137,14 @@ function openCamera({ confirmLabel = t("보내기"), story = false } = {}) {
     const retakeBtn = h('button', { class: 'cam-pill' }, t("다시 찍기"));
     const useBtn = h('button', { class: 'cam-pill primary' }, confirmLabel);
     const reviewBar = h('div', { class: 'cam-bottom review', style: 'display:none' }, retakeBtn, useBtn);
+    // ── 얼굴 필터: 고르면 그때 ar.js 를 불러와요. 얼굴은 폰 안에서만 찾고 저장하지 않아요 ──
+    const arCv = h('canvas', { class: 'cam-video cam-ar' });
+    const arStrip = h('div', { class: 'cam-filters', role: 'listbox', 'aria-label': t("얼굴 필터") });
+    const arTip = h('div', { class: 'cam-tip' });
+    let ar = null, arId = 'none', arRaf = 0, arSeen = 0, arBusy = 0, base = null, original = null;
+    const tip = (x) => { arTip.textContent = x; arTip.classList.toggle('on', !!x); };
     const root = h('div', { class: 'camera' + (story ? ' story' : '') },
-      video, shot, flash, msg,
+      video, arCv, shot, flash, msg, arTip, arStrip,
       h('div', { class: 'cam-top' }, closeBtn, torchBtn),
       shootBar, reviewBar);
     document.body.append(root);
@@ -13148,6 +13155,7 @@ function openCamera({ confirmLabel = t("보내기"), story = false } = {}) {
     function finish(file) {
       if (done) return;
       done = true;
+      cancelAnimationFrame(arRaf); setTimeout(() => ar?.release(), 0);
       stopStream();
       root.classList.add('closing');
       setTimeout(() => root.remove(), 200);
@@ -13186,8 +13194,85 @@ function openCamera({ confirmLabel = t("보내기"), story = false } = {}) {
       torchBtn.classList.toggle('on', front ? frontFlash : torchOn);
     }
 
+    // 필터 목록 (그림은 가벼워서 바로, 얼굴 찾는 파일은 고를 때)
+    import('./ar.js').then((m) => {
+      if (done) return;
+      ar = m;
+      arStrip.replaceChildren(...m.FILTERS.map((id) => h('button', { class: 'cam-f' + (id === arId ? ' on' : ''), type: 'button', role: 'option', 'data-id': id, 'aria-label': AR_NAMES[id] || id, onclick: () => pickFilter(id) },
+        h('span', { class: 'cam-f-ic' }, id === 'none' ? h('span', { html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M6 18L18 6"/></svg>' }) : m.icon(id, 54)), h('span', { class: 'cam-f-t' }, AR_NAMES[id] || id))));
+    }).catch((e) => { console.warn('얼굴 필터', e); arStrip.remove(); });
+    async function pickFilter(id) {
+      arId = id; haptic();
+      arStrip.querySelectorAll('.cam-f').forEach((b) => { const on = b.dataset.id === id; b.classList.toggle('on', on); if (on) b.scrollIntoView({ inline: 'center', block: 'nearest', behavior: REDUCED() ? 'auto' : 'smooth' }); });
+      if (id === 'none') { cancelAnimationFrame(arRaf); arCv.getContext('2d').clearRect(0, 0, arCv.width, arCv.height); tip(''); if (root.classList.contains('reviewing')) compose(); return; }
+      const btn = arStrip.querySelector(`[data-id="${id}"]`);
+      btn?.classList.add('loading'); if (!arSeen) tip(t("필터를 준비하는 중…"));
+      try { await ar.load(); } catch (e) { console.warn('얼굴 필터', e); btn?.classList.remove('loading'); tip(''); if (!done && arId === id) { toast(t("필터를 불러오지 못했어요")); pickFilter('none'); } return; }
+      btn?.classList.remove('loading');
+      if (done) { ar.release(); return; }
+      if (arId !== id) return;
+      tip('');
+      if (root.classList.contains('reviewing')) compose(); else { await ar.backToVideo(); arSeen = performance.now(); arLoop(); }
+    }
+    function arLoop() {
+      cancelAnimationFrame(arRaf);
+      let lastV = -1, fail = 0;
+      const step = () => {
+        if (done || arId === 'none' || root.classList.contains('reviewing')) return;
+        arRaf = requestAnimationFrame(step);
+        const w = video.videoWidth, hh = video.videoHeight;
+        if (!w || video.paused || video.currentTime === lastV) return;
+        lastV = video.currentTime;
+        const k = Math.min(1, 1080 / Math.max(w, hh)), cw = Math.round(w * k), ch = Math.round(hh * k);
+        if (arCv.width !== cw || arCv.height !== ch) { arCv.width = cw; arCv.height = ch; }
+        try {
+          const faces = ar.detectVideo(video), ctx = arCv.getContext('2d');
+          ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cw, ch); ctx.scale(k, k);
+          ar.draw(ctx, arId, faces);
+          const now = performance.now();
+          if (faces.length) { arSeen = now; tip(''); } else if (now - arSeen > 1800) tip(t("얼굴을 화면에 비춰 주세요"));
+          fail = 0;
+        } catch (e) { if (++fail > 20) { console.warn('얼굴 필터', e); cancelAnimationFrame(arRaf); } }
+      };
+      arRaf = requestAnimationFrame(step);
+    }
+    // 찍은(고른) 사진에 필터 얹기: 원본(base)은 그대로 두고 매번 새로 만들어서, 찍은 뒤에도 바꿀 수 있어요
+    async function compose() {
+      const my = ++arBusy;
+      if (arId === 'none') { useBtn.disabled = false; tip(''); if (original) { result = original.file; shot.src = original.url; } return; }
+      if (!base) return;
+      useBtn.disabled = true;
+      try {
+        await ar.load();
+        const faces = await ar.detectStill(base);
+        if (my !== arBusy || done) return;
+        const cv = document.createElement('canvas'); cv.width = base.width; cv.height = base.height;
+        const ctx = cv.getContext('2d'); ctx.drawImage(base, 0, 0); ar.draw(ctx, arId, faces, 1.3);
+        tip(faces.length ? '' : t("사진에서 얼굴을 찾지 못했어요"));
+        const blob = await new Promise((ok) => cv.toBlob(ok, 'image/jpeg', 0.92));
+        if (my !== arBusy || done || !blob) return;
+        if (shot.dataset.u) URL.revokeObjectURL(shot.dataset.u);
+        result = new File([blob], `photo_${Date.now()}.jpg`, { type: 'image/jpeg' });
+        shot.src = shot.dataset.u = URL.createObjectURL(blob);
+      } catch (e) { console.warn('얼굴 필터', e); if (my === arBusy) toast(t("필터를 불러오지 못했어요")); }
+      finally { if (my === arBusy) useBtn.disabled = false; }
+    }
+    // 갤러리 사진: 긴 쪽 2048 까지로 줄여서 원본으로 써요
+    async function reviewPicked(f) {
+      const url = URL.createObjectURL(f);
+      base = null; showReview(f, url);
+      try {
+        const im = await loadImage(f), k = Math.min(1, 2048 / Math.max(im.naturalWidth, im.naturalHeight));
+        const cv = document.createElement('canvas'); cv.width = Math.round(im.naturalWidth * k); cv.height = Math.round(im.naturalHeight * k);
+        cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height);
+        if (original?.file !== f) return;
+        base = cv; if (arId !== 'none') compose();
+      } catch { /* 필터 없이 그대로 */ }
+    }
+
     function showReview(file, url) {
-      result = file;
+      result = file; original = { file, url };
+      cancelAnimationFrame(arRaf); tip('');
       shot.src = url;
       root.classList.add('reviewing');
       shootBar.style.display = 'none';
@@ -13195,12 +13280,13 @@ function openCamera({ confirmLabel = t("보내기"), story = false } = {}) {
       video.pause();
     }
     function backToShoot() {
-      result = null;
+      result = null; base = null; original = null; arBusy++; useBtn.disabled = false; tip('');
       shot.removeAttribute('src');
       root.classList.remove('reviewing');
       shootBar.style.display = '';
       reviewBar.style.display = 'none';
       if (stream) video.play().catch(() => {}); else startStream();
+      if (arId !== 'none') pickFilter(arId);
     }
 
     // 찍기: 화면에 보이는 영역 그대로 잘라서 저장
@@ -13227,12 +13313,14 @@ function openCamera({ confirmLabel = t("보내기"), story = false } = {}) {
       const ctx = canvas.getContext('2d');
       if (facing === 'user') { ctx.translate(cw, 0); ctx.scale(-1, 1); } // 셀카는 보이는 그대로
       ctx.drawImage(video, sx, sy, cw, ch, 0, 0, cw, ch);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
       flash.classList.remove('go'); void flash.offsetWidth; flash.classList.add('go');
       if (navigator.vibrate) navigator.vibrate(15);
       canvas.toBlob((blob) => {
         if (!blob) { toast(t("사진을 찍지 못했어요")); return; }
         const file = new File([blob], `photo_${Date.now()}.jpg`, { type: 'image/jpeg' });
-        showReview(file, URL.createObjectURL(blob));
+        base = canvas; showReview(file, URL.createObjectURL(blob));
+        if (arId !== 'none') compose();
       }, 'image/jpeg', 0.92);
     }
 
@@ -13257,14 +13345,14 @@ function openCamera({ confirmLabel = t("보내기"), story = false } = {}) {
         inp.addEventListener('change', () => {
           const f = inp.files?.[0]; inp.remove();
           if (!f || done) return;
-          if (/^video\//.test(f.type || '')) finish(f); else showReview(f, URL.createObjectURL(f));
+          if (/^video\//.test(f.type || '')) finish(f); else reviewPicked(f);
         });
         document.body.append(inp); inp.click();
         return;
       }
       const file = await pickImage();
       if (!file || done) return;
-      showReview(file, URL.createObjectURL(file));
+      reviewPicked(file);
     });
     retakeBtn.addEventListener('click', backToShoot);
     useBtn.addEventListener('click', () => finish(result));

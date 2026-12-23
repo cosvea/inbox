@@ -1,6 +1,7 @@
 // 서비스 워커: 앱 화면 파일을 저장해 두어 빨리 열리게 하고, "홈 화면에 추가"를 가능하게 해요.
 // 파일을 고쳐서 다시 올릴 때는 아래 버전 숫자를 올려 주세요. (예: v2 → v3)
-const CACHE = 'dm-shell-17.20';
+const CACHE = 'dm-shell-17.21';
+const AR_CACHE = 'dm-ar-1'; // 얼굴 필터 파일(ar/): 크고 안 바뀌어서 앱이 바뀌어도 계속 보관 (파일을 바꾸면 숫자를 올려 주세요)
 const SHELL = [
   './',
   './index.html',
@@ -22,7 +23,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== AR_CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
@@ -40,6 +41,13 @@ self.addEventListener('fetch', (e) => {
     return;
   }
   if (new URL(req.url).origin !== self.location.origin) return;
+  if (/\/ar\/[^/]+$/.test(new URL(req.url).pathname)) {
+    e.respondWith(caches.open(AR_CACHE).then((c) => c.match(req).then((hit) => hit || fetch(req).then((res) => {
+      if (res.status === 200) c.put(req, res.clone()).catch(() => {});
+      return res;
+    }))));
+    return;
+  }
   // 브라우저에 잠깐 저장된 옛 파일(GitHub Pages는 최대 10분)을 쓰지 않고, 항상 서버에 새 버전이 있는지 확인
   let fresh = req;
   // 페이지 이동은 redirect: 'manual' — 사이트 주소가 바뀌어 서버가 새 주소로 넘기면(301), 브라우저가 그대로 따라가게

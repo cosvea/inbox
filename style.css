@@ -3047,3 +3047,19 @@ html[data-ui="dot"] .radial-ic, html[data-ui="dot"] .radial-row, html[data-ui="d
 .mu-back { z-index: 30; } .mu-sheet { padding-top: 12px; } .mu-frame { display: block; width: calc(100% - 24px); margin: 0 12px 6px; border: 0; border-radius: 12px; background: var(--bg2); }
 .mu-sheet a.menu-item { display: block; text-align: center; }
 @media (prefers-reduced-motion: reduce) { .mu-play, .sv-song-w > span { animation: none; } }
+
+/* 얼굴 필터 (17.21) */
+.cam-ar { pointer-events: none; }
+.camera.reviewing .cam-ar { visibility: hidden; }
+.cam-filters { position: absolute; left: 0; right: 0; bottom: calc(128px + var(--safe-bottom)); z-index: 2; display: flex; gap: 6px; overflow-x: auto; padding: 6px calc(50% - 33px); scrollbar-width: none; -webkit-overflow-scrolling: touch; touch-action: pan-x; overscroll-behavior-x: contain; }
+.cam-filters::-webkit-scrollbar { display: none; }
+.camera.reviewing .cam-filters { bottom: calc(104px + var(--safe-bottom)); }
+.cam-f { flex: 0 0 66px; display: flex; flex-direction: column; align-items: center; gap: 4px; color: #fff; padding: 0; }
+.cam-f-ic { position: relative; width: 58px; height: 58px; border-radius: 50%; display: grid; place-items: center; background: rgba(255,255,255,.88); overflow: hidden; border: 2.5px solid transparent; transition: transform .25s var(--bounce), border-color .15s; box-sizing: border-box; }
+.cam-f[data-id="none"] .cam-f-ic { background: rgba(0,0,0,.35); } .cam-f-ic svg { width: 26px; height: 26px; display: block; } .cam-f-ic canvas { width: 53px; height: 53px; }
+.cam-f.on .cam-f-ic { border-color: var(--accent); transform: scale(1.1); }
+.cam-f-t { font-size: 11px; font-weight: 600; text-shadow: 0 1px 3px rgba(0,0,0,.6); white-space: nowrap; max-width: 66px; overflow: hidden; text-overflow: ellipsis; }
+.cam-f.loading .cam-f-ic::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 3px solid rgba(0,0,0,.12); border-top-color: var(--accent); animation: spin .8s linear infinite; box-sizing: border-box; background: rgba(255,255,255,.45); }
+.cam-tip { position: absolute; left: 50%; top: calc(74px + var(--safe-top)); transform: translateX(-50%); z-index: 2; padding: 8px 14px; border-radius: 16px; background: rgba(0,0,0,.5); color: #fff; font-size: 13px; font-weight: 600; white-space: nowrap; opacity: 0; transition: opacity .2s; pointer-events: none; }
+.cam-tip.on { opacity: 1; }
+.cam-pill:disabled { opacity: .55; }
