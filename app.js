@@ -453,7 +453,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '17.18';
+const APP_VERSION = '17.19';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -10585,7 +10585,7 @@ function cleanMusic(v) {
 }
 const muBrand = (v) => (v.s === 'apple' ? 'Apple Music' : 'Spotify');
 const muName = (v) => [v.t || muBrand(v), v.a].filter(Boolean).join(' · ');
-let muN = 0, muViaServer = false;
+let muN = 0;
 const muApple = (path, q) => new Promise((ok, no) => {
   const cb = `__mus${++muN}`, el = document.createElement('script');
   const end = () => { clearTimeout(timer); el.remove(); window[cb] = () => {}; };
@@ -10595,20 +10595,27 @@ const muApple = (path, q) => new Promise((ok, no) => {
   el.src = `https://itunes.apple.com/${path}?${new URLSearchParams({ ...q, callback: cb })}`;
   document.head.append(el);
 });
-async function muServer(path, q) { // 아이폰 사파리에서 위 주소가 막힐 때는 알림 서버를 거쳐서
+const MUSIC_SERVER = 'https://inbox.alclsalcls9999.workers.dev'; // 음악 검색 전용 서버 (music-worker/)
+async function muServer(path, q) { // 아이폰 사파리에서 Apple 주소가 막히므로 서버가 대신 물어봐요
+  const qs = new URLSearchParams({ ...q, path });
+  try {
+    const res = await fetch(`${MUSIC_SERVER}/music?${qs}`, { signal: AbortSignal.timeout?.(6000) });
+    if (res.ok) return (await res.json()).results || [];
+  } catch { /* 아래 알림 서버로 */ }
   if (!PUSH_SERVER || !auth.currentUser) throw new Error('noserver');
-  const res = await fetch(`${PUSH_SERVER}/music?${new URLSearchParams({ ...q, path })}`, { headers: { Authorization: `Bearer ${await auth.currentUser.getIdToken()}` } });
+  const res = await fetch(`${PUSH_SERVER}/music?${qs}`, { headers: { Authorization: `Bearer ${await auth.currentUser.getIdToken()}` } });
   if (!res.ok) throw new Error('server');
   return (await res.json()).results || [];
 }
 async function muAsk(path, q) {
-  // 아이폰이 /search 로 물으면 Apple 이 결과 대신 음악 앱 주소(musics://)로 넘겨 버려요 → 빗금 두 개(//search)는 그대로 결과를 줘요
-  const paths = path !== 'search' ? [path] : isIOS() ? ['/search', 'search'] : ['search', '/search'];
-  if (!muViaServer) {
-    for (const u of paths) { try { return await muApple(u, q); } catch { /* 다음 주소로 */ } }
-    muViaServer = true;
-  }
-  try { return await muServer(path, q); } catch (e) { muViaServer = false; throw e; }
+  // 아이폰: 서버 먼저 → 안 되면 Apple 에 직접 (/search 는 음악 앱으로 넘겨 버려서 //search 로) / 그 밖: 직접 먼저 → 안 되면 서버
+  const direct = async () => {
+    let err;
+    for (const u of path !== 'search' ? [path] : isIOS() ? ['/search'] : ['search', '/search']) { try { return await muApple(u, q); } catch (e) { err = e; } }
+    throw err;
+  };
+  const [a, b] = isIOS() ? [() => muServer(path, q), direct] : [direct, () => muServer(path, q)];
+  try { return await a(); } catch { return b(); }
 }
 const muFromApple = (x, cc) => cleanMusic({ s: 'apple', id: x.trackId, al: x.collectionId, cc, t: x.trackName, a: x.artistName, art: String(x.artworkUrl100 || '').replace('http://', 'https://').replace('100x100', '300x300') });
 async function muFromLink(u) {

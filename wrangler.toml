@@ -1,0 +1,6 @@
+# Cloudflare 가 이 저장소를 가져가서 만드는 '음악 검색' 서버 설정 (웹사이트에는 영향 없음, 비밀 키 없음)
+# 이름은 Cloudflare 화면에 자동으로 들어가는 저장소 이름(inbox)과 같아야 해요
+name = "inbox"
+main = "music-worker/index.js"
+compatibility_date = "2026-01-01"
+workers_dev = true

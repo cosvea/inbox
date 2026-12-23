@@ -1268,15 +1268,18 @@ let jn=0;
 const appleAsk=(path,q)=>new Promise((ok,no)=>{const cb='__mus'+(++jn),s=document.createElement('script');const end=()=>{clearTimeout(t);s.remove();window[cb]=()=>{}};
  const t=setTimeout(()=>{end();no(new Error('late'))},5000);window[cb]=d=>{end();ok((d&&d.results)||[])};s.onerror=()=>{end();no(new Error('net'))};
  s.src=`https://itunes.apple.com/${path}?${new URLSearchParams({...q,callback:cb})}`;document.head.appendChild(s)});
-// 아이폰 사파리에서 위 주소가 막힐 때는 알림 서버를 거쳐서
-async function serverAsk(path,q){const base=(window.PUSH_SERVER_URL||'').replace(/\/$/,'');if(!base||!fbUser)throw new Error('noserver');
- const r=await fetch(`${base}/music?${new URLSearchParams({...q,path})}`,{headers:{Authorization:'Bearer '+await fbUser.getIdToken()}});if(!r.ok)throw new Error('server');return(await r.json()).results||[]}
-let viaServer=false;
-// 아이폰이 /search 로 물으면 Apple 이 결과 대신 음악 앱 주소(musics://)로 넘겨 버려요 → 빗금 두 개(//search)는 그대로 결과를 줘요
+// 아이폰 사파리에서 위 주소가 막히므로 서버가 대신 물어봐요 (음악 검색 전용 서버 → 안 되면 알림 서버)
+const MUSIC_SERVER='https://inbox.alclsalcls9999.workers.dev';
+async function serverAsk(path,q){const qs=new URLSearchParams({...q,path});
+ try{const r=await fetch(`${MUSIC_SERVER}/music?${qs}`,AbortSignal.timeout?{signal:AbortSignal.timeout(6000)}:{});if(r.ok)return(await r.json()).results||[]}catch(_){}
+ const base=(window.PUSH_SERVER_URL||'').replace(/\/$/,'');if(!base||!fbUser)throw new Error('noserver');
+ const r=await fetch(`${base}/music?${qs}`,{headers:{Authorization:'Bearer '+await fbUser.getIdToken()}});if(!r.ok)throw new Error('server');return(await r.json()).results||[]}
 const MIOS=/iPhone|iPod|iPad/.test(navigator.userAgent)||(/Mac/.test(navigator.platform)&&navigator.maxTouchPoints>1);
-const applePaths=p=>p!=='search'?[p]:MIOS?['/search','search']:['search','/search'];
-async function musicAsk(path,q){if(!viaServer){for(const u of applePaths(path))try{return await appleAsk(u,q)}catch(_){}viaServer=true}
- try{return await serverAsk(path,q)}catch(e){viaServer=false;throw e}}
+// 아이폰: 서버 먼저 → 안 되면 직접 (/search 는 음악 앱으로 넘겨 버려서 //search 로) / 그 밖: 직접 먼저 → 안 되면 서버
+async function musicAsk(path,q){
+ const direct=async()=>{let er;for(const u of path!=='search'?[path]:MIOS?['/search']:['search','/search'])try{return await appleAsk(u,q)}catch(e){er=e}throw er};
+ const [a,b]=MIOS?[()=>serverAsk(path,q),direct]:[direct,()=>serverAsk(path,q)];
+ try{return await a()}catch(_){return b()}}
 const fromApple=(x,cc)=>cleanMusic({s:'apple',id:x.trackId,al:x.collectionId,cc,t:x.trackName,a:x.artistName,art:String(x.artworkUrl100||'').replace('http://','https://')});
 async function fromLink(u){
  let m=u.match(/open\.spotify\.com\/(?:intl-[a-z-]+\/)?track\/([A-Za-z0-9]+)/);
