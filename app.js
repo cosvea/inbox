@@ -453,7 +453,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '17.17';
+const APP_VERSION = '17.18';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -10602,7 +10602,12 @@ async function muServer(path, q) { // 아이폰 사파리에서 위 주소가 �
   return (await res.json()).results || [];
 }
 async function muAsk(path, q) {
-  if (!muViaServer) { try { return await muApple(path, q); } catch { muViaServer = true; } }
+  // 아이폰이 /search 로 물으면 Apple 이 결과 대신 음악 앱 주소(musics://)로 넘겨 버려요 → 빗금 두 개(//search)는 그대로 결과를 줘요
+  const paths = path !== 'search' ? [path] : isIOS() ? ['/search', 'search'] : ['search', '/search'];
+  if (!muViaServer) {
+    for (const u of paths) { try { return await muApple(u, q); } catch { /* 다음 주소로 */ } }
+    muViaServer = true;
+  }
   try { return await muServer(path, q); } catch (e) { muViaServer = false; throw e; }
 }
 const muFromApple = (x, cc) => cleanMusic({ s: 'apple', id: x.trackId, al: x.collectionId, cc, t: x.trackName, a: x.artistName, art: String(x.artworkUrl100 || '').replace('http://', 'https://').replace('100x100', '300x300') });

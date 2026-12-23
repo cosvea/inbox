@@ -100,13 +100,13 @@ body.mopen .sbtn,body.mopen .pbtn,body.mopen .cbtn,body.mopen .lbtn,body.mopen .
 .pop.wide{max-height:calc(100vh - 96px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}.pop.wide::-webkit-scrollbar{display:none}
 .whoami{margin:9px 2px 0;font-size:12.5px;color:var(--mute);text-align:center}
 .mpick{display:none;margin-top:8px}.mpick.on{display:block}
-.mpick.on{white-space:nowrap}.mpick .note,.mpick .mt{white-space:normal}.mpick .mx{min-width:46px;border:0;background:none;font-size:14px;font-weight:700;padding:10px 0 10px 10px;cursor:pointer;color:var(--mute)}
+.mpick.on{white-space:nowrap}.mpick .mnote,.mpick .mt{white-space:normal}.mpick .mx{min-width:46px;border:0;background:none;font-size:14px;font-weight:700;padding:10px 0 10px 10px;cursor:pointer;color:var(--mute)}
 .mpick input{width:calc(100% - 52px);height:40px;border:1.5px solid var(--line);border-radius:12px;padding:0 12px;font-size:16px;background:var(--bg);-webkit-appearance:none;appearance:none}
 .mpick ul{list-style:none;margin:6px 0 0;padding:0;max-height:168px;overflow-y:auto;-webkit-overflow-scrolling:touch}
 .mpick li button,.mchip{display:flex;align-items:center;gap:9px;width:100%;padding:5px 4px;border:0;background:none;text-align:left;cursor:pointer}
 .mpick li img,.mchip img{width:40px;height:40px;border-radius:8px;object-fit:cover;flex:none;background:#eceaf6}
 .mt{min-width:0;flex:1;display:block}.mt b,.mt small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mt b{font-size:14px}.mt small{font-size:12px;color:var(--mute)}
-.mpick .note{padding:8px 4px;font-size:13px;color:var(--mute);background:none;position:static;box-shadow:none;border:0}
+.mpick .mnote{padding:8px 4px;font-size:13px;color:var(--mute)}
 .mprev{display:flex;flex-direction:column;gap:6px}.mprev:not(:empty){margin-top:8px}
 .mprev .phv{position:relative;width:84px;height:84px}.mprev .phv img{width:84px;height:84px;border-radius:14px;object-fit:cover;display:block}
 .mprev .phv .x{position:absolute;right:-7px;top:-7px}
@@ -1272,7 +1272,10 @@ const appleAsk=(path,q)=>new Promise((ok,no)=>{const cb='__mus'+(++jn),s=documen
 async function serverAsk(path,q){const base=(window.PUSH_SERVER_URL||'').replace(/\/$/,'');if(!base||!fbUser)throw new Error('noserver');
  const r=await fetch(`${base}/music?${new URLSearchParams({...q,path})}`,{headers:{Authorization:'Bearer '+await fbUser.getIdToken()}});if(!r.ok)throw new Error('server');return(await r.json()).results||[]}
 let viaServer=false;
-async function musicAsk(path,q){if(!viaServer)try{return await appleAsk(path,q)}catch(_){viaServer=true}
+// 아이폰이 /search 로 물으면 Apple 이 결과 대신 음악 앱 주소(musics://)로 넘겨 버려요 → 빗금 두 개(//search)는 그대로 결과를 줘요
+const MIOS=/iPhone|iPod|iPad/.test(navigator.userAgent)||(/Mac/.test(navigator.platform)&&navigator.maxTouchPoints>1);
+const applePaths=p=>p!=='search'?[p]:MIOS?['/search','search']:['search','/search'];
+async function musicAsk(path,q){if(!viaServer){for(const u of applePaths(path))try{return await appleAsk(u,q)}catch(_){}viaServer=true}
  try{return await serverAsk(path,q)}catch(e){viaServer=false;throw e}}
 const fromApple=(x,cc)=>cleanMusic({s:'apple',id:x.trackId,al:x.collectionId,cc,t:x.trackName,a:x.artistName,art:String(x.artworkUrl100||'').replace('http://','https://')});
 async function fromLink(u){
@@ -1286,7 +1289,7 @@ let mqT=0,mqN=0;
 $('muq').addEventListener('input',()=>{clearTimeout(mqT);mqT=setTimeout(findMusic,400)});
 $('muq').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();clearTimeout(mqT);findMusic()}});
 async function findMusic(){
- const q=$('muq').value.trim(),n=++mqN,ul=$('mul'),say=t=>{ul.innerHTML=t?`<li class="note">${esc(t)}</li>`:''};
+ const q=$('muq').value.trim(),n=++mqN,ul=$('mul'),say=t=>{ul.innerHTML=t?`<li class="mnote">${esc(t)}</li>`:''};
  if(!q){say('');return}say(__t("찾는 중…"));
  try{
   if(/https?:\/\//.test(q)){const v=await fromLink(q);if(n!==mqN)return;if(!v){say(__t("Apple Music이나 Spotify의 노래 링크를 붙여 넣어 주세요"));return}pick(v);return}
