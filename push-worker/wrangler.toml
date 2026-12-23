@@ -1,0 +1,11 @@
+# 알림 서버(dm-push) 설정. 깃허브에 올리면 Cloudflare가 자동으로 배포해요 (비밀 키 없음)
+name = "dm-push"
+main = "index.js"
+compatibility_date = "2026-01-01"
+workers_dev = true
+keep_vars = true # Cloudflare 화면에서 넣은 변수는 지우지 않기
+
+# 알림 받을 기기와 알림 열쇠가 들어 있는 저장소. 번호가 바뀌면 모두의 알림이 끊겨요!
+[[kv_namespaces]]
+binding = "SUBS"
+id = "5e07274841f748debbd59f6ead73bcd2"
