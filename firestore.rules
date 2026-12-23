@@ -776,7 +776,7 @@ service cloud.firestore {
     //  music : Apple Music·Spotify 노래 번호와 제목 (음악 파일은 저장하지 않아요)
     function validPinMusic(m) {
       return m is map && m.keys().hasOnly(['s', 'id', 'al', 'cc', 't', 'a', 'art'])
-        && m.s in ['apple', 'spotify']
+        && m.s in ['apple', 'spotify', 'deezer']
         && m.id is string && m.id.matches('^[A-Za-z0-9]{1,40}$')
         && m.al is string && m.al.matches('^[0-9]{0,20}$')
         && m.cc is string && m.cc.matches('^([a-z]{2})?$')

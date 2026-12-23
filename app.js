@@ -453,7 +453,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '17.19';
+const APP_VERSION = '17.20';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -10574,51 +10574,53 @@ function pollOpts(it) { return pollOptsRaw(it).map((x) => tAuto(String(x))); } /
 //  (가입하지 않은 사람은 30초 미리듣기) 스토리에는 노래 번호·제목과 스티커 자리만 저장해요.
 //   music = { s, id, al, cc, t, a, art } · mpos = { x, y, z(가로 크기), r(기울기), k('pill'|'card') }
 // =====================================================================
-const MU_ART = /^https:\/\/(?:[a-z0-9-]+\.mzstatic\.com|i\.scdn\.co|image-cdn-[a-z0-9-]+\.spotifycdn\.com)\/[^\s"'<>]+$/;
+const MU_ART = /^https:\/\/(?:[a-z0-9-]+\.mzstatic\.com|i\.scdn\.co|image-cdn-[a-z0-9-]+\.spotifycdn\.com|(?:[a-z0-9-]+\.)+dzcdn\.net)\/[^\s"'<>]+$/;
 const MU_CC = { en: 'us', zh: 'cn', zht: 'tw', hi: 'in', ja: 'jp' }[LANG] || 'kr';
 function cleanMusic(v) {
   if (!v || typeof v !== 'object') return null;
   const id = String(v.id || ''), al = String(v.al || ''), cc = String(v.cc || ''), art = String(v.art || ''), apple = v.s === 'apple';
-  if (!/^[A-Za-z0-9]{1,40}$/.test(id) || (!apple && v.s !== 'spotify')) return null;
+  if (!/^[A-Za-z0-9]{1,40}$/.test(id) || (!apple && !['spotify', 'deezer'].includes(v.s)) || (v.s === 'deezer' && !/^\d+$/.test(id))) return null;
   if (apple && (!/^\d+$/.test(id) || !/^\d{1,20}$/.test(al) || !/^[a-z]{2}$/.test(cc))) return null;
   return { s: v.s, id, al: apple ? al : '', cc: apple ? cc : '', t: String(v.t || '').slice(0, 120), a: String(v.a || '').slice(0, 120), art: MU_ART.test(art) && art.length <= 300 ? art : '' };
 }
-const muBrand = (v) => (v.s === 'apple' ? 'Apple Music' : 'Spotify');
+const muBrand = (v) => ({ apple: 'Apple Music', spotify: 'Spotify', deezer: 'Deezer' }[v.s] || '');
+const muPlayer = (m) => (m.s === 'apple' ? `https://embed.music.apple.com/${m.cc}/album/song/${m.al}?i=${m.id}` : m.s === 'deezer' ? `https://widget.deezer.com/widget/dark/track/${m.id}` : `https://open.spotify.com/embed/track/${m.id}`);
+const muPage = (m) => (m.s === 'apple' ? `https://music.apple.com/${m.cc}/album/song/${m.al}?i=${m.id}` : m.s === 'deezer' ? `https://www.deezer.com/track/${m.id}` : `https://open.spotify.com/track/${m.id}`);
 const muName = (v) => [v.t || muBrand(v), v.a].filter(Boolean).join(' · ');
-let muN = 0;
-const muApple = (path, q) => new Promise((ok, no) => {
+// 노래 찾기: 여러 길로 물어봐요. 아이폰은 Apple 이 /search 를 음악 앱으로 넘겨 버려서 //search 로, Cloudflare 서버는 Apple 이 403 으로 막아요
+const MUSIC_SERVER = 'https://inbox.alclsalcls9999.workers.dev'; // music-worker/
+let muN = 0, muWhy = '';
+const muWithin = (p, msec) => new Promise((ok, no) => { const timer = setTimeout(() => no(new Error('late')), msec); p.then((v) => { clearTimeout(timer); ok(v); }, (e) => { clearTimeout(timer); no(e); }); });
+const muJsonp = (base, q) => muWithin(new Promise((ok, no) => {
   const cb = `__mus${++muN}`, el = document.createElement('script');
-  const end = () => { clearTimeout(timer); el.remove(); window[cb] = () => {}; };
-  const timer = setTimeout(() => { end(); no(new Error('late')); }, 5000);
-  window[cb] = (d) => { end(); ok(d?.results || []); };
-  el.onerror = () => { end(); no(new Error('net')); };
-  el.src = `https://itunes.apple.com/${path}?${new URLSearchParams({ ...q, callback: cb })}`;
+  window[cb] = (d) => { ok(d); el.remove(); };
+  el.onerror = () => { el.remove(); no(new Error('net')); };
+  el.src = `${base}?${new URLSearchParams({ ...q, callback: cb })}`;
   document.head.append(el);
-});
-const MUSIC_SERVER = 'https://inbox.alclsalcls9999.workers.dev'; // 음악 검색 전용 서버 (music-worker/)
-async function muServer(path, q) { // 아이폰 사파리에서 Apple 주소가 막히므로 서버가 대신 물어봐요
-  const qs = new URLSearchParams({ ...q, path });
-  try {
-    const res = await fetch(`${MUSIC_SERVER}/music?${qs}`, { signal: AbortSignal.timeout?.(6000) });
-    if (res.ok) return (await res.json()).results || [];
-  } catch { /* 아래 알림 서버로 */ }
-  if (!PUSH_SERVER || !auth.currentUser) throw new Error('noserver');
-  const res = await fetch(`${PUSH_SERVER}/music?${qs}`, { headers: { Authorization: `Bearer ${await auth.currentUser.getIdToken()}` } });
-  if (!res.ok) throw new Error('server');
-  return (await res.json()).results || [];
-}
+}), 6000);
+const muJson = async (u) => { const res = await muWithin(fetch(u), 6000); if (!res.ok) throw new Error(String(res.status)); return res.json(); };
+const muRows = (d) => { if (!Array.isArray(d?.results)) throw new Error('bad'); return d.results; };
+const muDzRow = (x) => ({ dz: 1, trackId: x.id, trackName: x.title, artistName: x.artist?.name, artworkUrl100: x.album?.cover_medium || x.album?.cover });
 async function muAsk(path, q) {
-  // 아이폰: 서버 먼저 → 안 되면 Apple 에 직접 (/search 는 음악 앱으로 넘겨 버려서 //search 로) / 그 밖: 직접 먼저 → 안 되면 서버
-  const direct = async () => {
-    let err;
-    for (const u of path !== 'search' ? [path] : isIOS() ? ['/search'] : ['search', '/search']) { try { return await muApple(u, q); } catch (e) { err = e; } }
-    throw err;
-  };
-  const [a, b] = isIOS() ? [() => muServer(path, q), direct] : [direct, () => muServer(path, q)];
-  try { return await a(); } catch { return b(); }
+  const why = [];
+  const run = (k, f) => f().catch((e) => { why.push(`${k}:${String(e?.message || 'net').slice(0, 12).replace(/Load failed|Failed to fe.*/, 'net')}`); throw e; });
+  const base = `https://itunes.apple.com/${path === 'search' && isIOS() ? '/search' : path}`;
+  const apple = run('A1', async () => muRows(await muJson(`${base}?${new URLSearchParams(q)}`))).catch(() => run('A2', async () => muRows(await muJsonp(base, q))));
+  if (path !== 'search') return apple;
+  apple.catch(() => {});
+  // Apple 이 2.5초 안에 답하면 그 결과를, 아니면 Deezer 결과를
+  const deezer = run('D', async () => { const d = await muJsonp('https://api.deezer.com/search', { q: q.term, limit: q.limit || 25, output: 'jsonp' }); if (!d?.data?.length) throw new Error(d?.error ? 'err' : 'empty'); return d.data.map(muDzRow); });
+  deezer.catch(() => {});
+  try { return await muWithin(apple, 2500); } catch { /* 다음 길로 */ }
+  try { return await deezer; } catch { /* 다음 길로 */ }
+  try { return await apple; } catch { /* 다음 길로 */ }
+  try { return await run('S', async () => muRows(await muJson(`${MUSIC_SERVER}/music?${new URLSearchParams({ ...q, path })}`))); } catch (e) { muWhy = why.join(' '); throw e; }
 }
-const muFromApple = (x, cc) => cleanMusic({ s: 'apple', id: x.trackId, al: x.collectionId, cc, t: x.trackName, a: x.artistName, art: String(x.artworkUrl100 || '').replace('http://', 'https://').replace('100x100', '300x300') });
+const muFromApple = (x, cc) => (x.dz ? cleanMusic({ s: 'deezer', id: x.trackId, t: x.trackName, a: x.artistName, art: x.artworkUrl100 }) : muFromItunes(x, cc));
+const muFromItunes = (x, cc) => cleanMusic({ s: 'apple', id: x.trackId, al: x.collectionId, cc, t: x.trackName, a: x.artistName, art: String(x.artworkUrl100 || '').replace('http://', 'https://').replace('100x100', '300x300') });
 async function muFromLink(u) {
+  const dz = u.match(/deezer\.com\/(?:[a-z]{2}\/)?track\/(\d+)/);
+  if (dz) { let x = {}; try { x = await muJsonp(`https://api.deezer.com/track/${dz[1]}`, { output: 'jsonp' }); } catch { /* 제목 없이 */ } return cleanMusic({ s: 'deezer', id: dz[1], t: x.title, a: x.artist?.name || 'Deezer', art: x.album?.cover_medium }); }
   let m = u.match(/open\.spotify\.com\/(?:intl-[a-z-]+\/)?track\/([A-Za-z0-9]+)/);
   if (m) {
     let o = {};
@@ -10656,14 +10658,14 @@ function openMusicPicker(host, onPick, onRemove = null) {
       if (!res.length) { say(t("찾는 노래가 없어요")); return; }
       list.replaceChildren(...res.map((v) => h('button', { class: 'mu-row', type: 'button', onclick: () => pick(v) },
         v.art ? h('img', { src: v.art, alt: '', loading: 'lazy' }) : h('span', { class: 'mu-noart' }, '♪'), h('span', { class: 'mu-tx' }, h('b', {}, v.t), h('small', {}, v.a)))));
-    } catch (e) { console.warn(e); if (my === n) say(t("지금은 검색할 수 없어요. 노래 링크를 붙여 넣어 주세요")); }
+    } catch (e) { console.warn(e); if (my === n) say(t("지금은 검색할 수 없어요. 노래 링크를 붙여 넣어 주세요") + (muWhy ? ` (${muWhy})` : '')); }
   };
   inp.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(find, 400); });
   inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); clearTimeout(timer); find(); } });
   const ov = h('div', { class: 'mu-pick' },
     h('div', { class: 'mu-top' }, inp, h('button', { class: 'mu-x', type: 'button', onclick: close }, t("닫기"))),
     onRemove ? h('button', { class: 'mu-del', type: 'button', onclick: () => { close(); onRemove(); } }, t("음악 빼기")) : null, list,
-    h('div', { class: 'mu-foot' }, t("음악은 Apple Music·Spotify 플레이어로 들려요. 가입하지 않아도 30초를 들을 수 있어요.")));
+    h('div', { class: 'mu-foot' }, t("음악은 공식 음악 플레이어로 들려요. 가입하지 않아도 30초를 들을 수 있어요.")));
   host.append(ov);
   setTimeout(() => inp.focus(), 30);
 }
@@ -10729,12 +10731,12 @@ const musicPos = (it) => { const r3 = (v) => Math.round(v * 1000) / 1000, c1 = (
 // 공식 플레이어 창
 function openMusicPlayer(host, m, onClose) {
   const apple = m.s === 'apple';
-  const f = h('iframe', { class: 'mu-frame', src: apple ? `https://embed.music.apple.com/${m.cc}/album/song/${m.al}?i=${m.id}` : `https://open.spotify.com/embed/track/${m.id}`, title: muName(m), allow: 'autoplay *; encrypted-media *; clipboard-write', style: `height:${apple ? 175 : 152}px` });
+  const f = h('iframe', { class: 'mu-frame', src: muPlayer(m), title: muName(m), allow: 'autoplay *; encrypted-media *; clipboard-write', style: `height:${apple ? 175 : 152}px` });
   f.setAttribute('sandbox', 'allow-forms allow-popups allow-popups-to-escape-sandbox allow-same-origin allow-scripts allow-storage-access-by-user-activation');
   const close = () => { back.remove(); onClose?.(); };
   const back = h('div', { class: 'sheet-back mu-back', onclick: (e) => { if (e.target === back) close(); } },
     h('div', { class: 'sheet mu-sheet' }, f,
-      h('a', { class: 'menu-item', href: apple ? `https://music.apple.com/${m.cc}/album/song/${m.al}?i=${m.id}` : `https://open.spotify.com/track/${m.id}`, target: '_blank', rel: 'noopener' }, tt("{0}에서 열기", muBrand(m))),
+      h('a', { class: 'menu-item', href: muPage(m), target: '_blank', rel: 'noopener' }, tt("{0}에서 열기", muBrand(m))),
       h('button', { class: 'menu-item cancel', type: 'button', onclick: close }, t("닫기"))));
   host.append(back);
   return close;

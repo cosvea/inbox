@@ -1230,15 +1230,16 @@ $('txt').addEventListener('input',()=>{$('cnt').textContent=`${$('txt').value.le
 // 음악: 파일을 올리거나 틀지 않고, Apple Music·Spotify 가 공식으로 주는 플레이어를 띄워요 (가입하지 않은 사람은 30초 미리듣기)
 let mphoto=null,mmusic=null;
 const okSave=()=>{$('save').disabled=!($('txt').value.trim()||mphoto||mmusic)};
-const JPG=/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/,ART=/^https:\/\/(?:[a-z0-9-]+\.mzstatic\.com|i\.scdn\.co|image-cdn-[a-z0-9-]+\.spotifycdn\.com)\/[^\s"'<>]+$/;
+const JPG=/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/,ART=/^https:\/\/(?:[a-z0-9-]+\.mzstatic\.com|i\.scdn\.co|image-cdn-[a-z0-9-]+\.spotifycdn\.com|(?:[a-z0-9-]+\.)+dzcdn\.net)\/[^\s"'<>]+$/;
 const MCC={en:'us',zh:'cn',zht:'tw',hi:'in',ja:'jp'}[MLANG]||'kr';
 function cleanMusic(v){if(!v||typeof v!=='object')return null;const id=String(v.id||''),al=String(v.al||''),cc=String(v.cc||''),art=String(v.art||'');
  if(!/^[A-Za-z0-9]{1,40}$/.test(id))return null;
- if(v.s==='apple'){if(!/^\d+$/.test(id)||!/^\d{1,20}$/.test(al)||!/^[a-z]{2}$/.test(cc))return null}else if(v.s!=='spotify')return null;
+ if(v.s==='apple'){if(!/^\d+$/.test(id)||!/^\d{1,20}$/.test(al)||!/^[a-z]{2}$/.test(cc))return null}else if(v.s==='deezer'){if(!/^\d+$/.test(id))return null}else if(v.s!=='spotify')return null;
  return{s:v.s,id,al:v.s==='apple'?al:'',cc:v.s==='apple'?cc:'',t:String(v.t||'').slice(0,120),a:String(v.a||'').slice(0,120),art:ART.test(art)&&art.length<=300?art:''}}
-const playerURL=v=>v.s==='apple'?`https://embed.music.apple.com/${v.cc}/album/song/${v.al}?i=${v.id}`:`https://open.spotify.com/embed/track/${v.id}`;
-const songURL=v=>v.s==='apple'?`https://music.apple.com/${v.cc}/album/song/${v.al}?i=${v.id}`:`https://open.spotify.com/track/${v.id}`;
-const musicRow=v=>`${v.art?`<img alt="" src="${esc(v.art)}">`:'<img alt="" src="icons/icon-192.png">'}<span class="mt"><b>${esc(v.t||(v.s==='apple'?'Apple Music':'Spotify'))}</b><small>${esc(v.a||(v.s==='apple'?'Apple Music':'Spotify'))}</small></span>`;
+const BRAND={apple:'Apple Music',spotify:'Spotify',deezer:'Deezer'};
+const playerURL=v=>v.s==='deezer'?`https://widget.deezer.com/widget/light/track/${v.id}`:v.s==='apple'?`https://embed.music.apple.com/${v.cc}/album/song/${v.al}?i=${v.id}`:`https://open.spotify.com/embed/track/${v.id}`;
+const songURL=v=>v.s==='deezer'?`https://www.deezer.com/track/${v.id}`:v.s==='apple'?`https://music.apple.com/${v.cc}/album/song/${v.al}?i=${v.id}`:`https://open.spotify.com/track/${v.id}`;
+const musicRow=v=>`${v.art?`<img alt="" src="${esc(v.art)}">`:'<img alt="" src="icons/icon-192.png">'}<span class="mt"><b>${esc(v.t||BRAND[v.s])}</b><small>${esc(v.a||BRAND[v.s])}</small></span>`;
 function drawMedia(){
  $('compose').classList.toggle('picking',$('mpick').classList.contains('on'));
  const el=$('mprev');el.innerHTML=(mphoto?`<div class="phv"><img alt="" src="${mphoto.th2}"><button type="button" class="x" data-x="p" aria-label="${__t("사진 빼기")}">×</button></div>`:'')+(mmusic?`<div class="mchip">${musicRow(mmusic)}<button type="button" class="x" data-x="m" aria-label="${__t("음악 빼기")}">×</button></div>`:'');
@@ -1263,25 +1264,30 @@ $('phin').addEventListener('change',async()=>{const f=$('phin').files[0];$('phin
  try{const p=await shrinkPhoto(f);if($('compose').classList.contains('on')){mphoto=p;drawMedia()}}catch(_){hint(__t("이 사진은 열 수 없어요. 다른 사진을 골라 주세요."))}});
 $('mx').onclick=()=>{$('mpick').classList.remove('on');$('muq').value='';$('mul').innerHTML='';drawMedia()};
 $('addmu').onclick=()=>{const on=$('mpick').classList.toggle('on');drawMedia();if(on)try{$('muq').focus({preventScroll:true})}catch(_){}};
-// 노래 찾기: Apple 의 검색 서비스 (주소 안의 callback 으로 받는 공식 방식)
-let jn=0;
-const appleAsk=(path,q)=>new Promise((ok,no)=>{const cb='__mus'+(++jn),s=document.createElement('script');const end=()=>{clearTimeout(t);s.remove();window[cb]=()=>{}};
- const t=setTimeout(()=>{end();no(new Error('late'))},5000);window[cb]=d=>{end();ok((d&&d.results)||[])};s.onerror=()=>{end();no(new Error('net'))};
- s.src=`https://itunes.apple.com/${path}?${new URLSearchParams({...q,callback:cb})}`;document.head.appendChild(s)});
-// 아이폰 사파리에서 위 주소가 막히므로 서버가 대신 물어봐요 (음악 검색 전용 서버 → 안 되면 알림 서버)
-const MUSIC_SERVER='https://inbox.alclsalcls9999.workers.dev';
-async function serverAsk(path,q){const qs=new URLSearchParams({...q,path});
- try{const r=await fetch(`${MUSIC_SERVER}/music?${qs}`,AbortSignal.timeout?{signal:AbortSignal.timeout(6000)}:{});if(r.ok)return(await r.json()).results||[]}catch(_){}
- const base=(window.PUSH_SERVER_URL||'').replace(/\/$/,'');if(!base||!fbUser)throw new Error('noserver');
- const r=await fetch(`${base}/music?${qs}`,{headers:{Authorization:'Bearer '+await fbUser.getIdToken()}});if(!r.ok)throw new Error('server');return(await r.json()).results||[]}
+// 노래 찾기: 여러 길로 물어봐요. 아이폰은 Apple 이 /search 를 음악 앱으로 넘겨 버려서 //search 로, Cloudflare 서버는 Apple 이 403 으로 막아요
+let jn=0;const MUSIC_SERVER='https://inbox.alclsalcls9999.workers.dev';
 const MIOS=/iPhone|iPod|iPad/.test(navigator.userAgent)||(/Mac/.test(navigator.platform)&&navigator.maxTouchPoints>1);
-// 아이폰: 서버 먼저 → 안 되면 직접 (/search 는 음악 앱으로 넘겨 버려서 //search 로) / 그 밖: 직접 먼저 → 안 되면 서버
+const within=(p,ms)=>new Promise((ok,no)=>{const t=setTimeout(()=>no(new Error('late')),ms);p.then(v=>{clearTimeout(t);ok(v)},e=>{clearTimeout(t);no(e)})});
+const jsonp=(base,q)=>within(new Promise((ok,no)=>{const cb='__mus'+(++jn),s=document.createElement('script');window[cb]=d=>{ok(d);s.remove()};s.onerror=()=>{s.remove();no(new Error('net'))};s.src=`${base}?${new URLSearchParams({...q,callback:cb})}`;document.head.appendChild(s)}),6000);
+const getJson=async u=>{const r=await within(fetch(u),6000);if(!r.ok)throw new Error(String(r.status));return r.json()};
+const rows=d=>{if(!d||!Array.isArray(d.results))throw new Error('bad');return d.results};
+const dzRow=x=>({dz:1,trackId:x.id,trackName:x.title,artistName:x.artist&&x.artist.name,artworkUrl100:x.album&&(x.album.cover_medium||x.album.cover)});
+let mwhy='';
 async function musicAsk(path,q){
- const direct=async()=>{let er;for(const u of path!=='search'?[path]:MIOS?['/search']:['search','/search'])try{return await appleAsk(u,q)}catch(e){er=e}throw er};
- const [a,b]=MIOS?[()=>serverAsk(path,q),direct]:[direct,()=>serverAsk(path,q)];
- try{return await a()}catch(_){return b()}}
-const fromApple=(x,cc)=>cleanMusic({s:'apple',id:x.trackId,al:x.collectionId,cc,t:x.trackName,a:x.artistName,art:String(x.artworkUrl100||'').replace('http://','https://')});
+ const why=[],run=(k,f)=>f().catch(e=>{why.push(k+':'+String(e&&e.message||'net').slice(0,12).replace(/Load failed|Failed to fe.*/,'net'));throw e});
+ const base='https://itunes.apple.com/'+(path==='search'&&MIOS?'/search':path);
+ const apple=run('A1',async()=>rows(await getJson(`${base}?${new URLSearchParams(q)}`))).catch(()=>run('A2',async()=>rows(await jsonp(base,q))));
+ if(path!=='search')return apple;
+ apple.catch(()=>{});
+ // Apple 이 2.5초 안에 답하면 그 결과를, 아니면 Deezer 결과를
+ const deezer=run('D',async()=>{const d=await jsonp('https://api.deezer.com/search',{q:q.term,limit:q.limit||15,output:'jsonp'});if(!d||!Array.isArray(d.data)||!d.data.length)throw new Error(d&&d.error?'err':'empty');return d.data.map(dzRow)});deezer.catch(()=>{});
+ try{return await within(apple,2500)}catch(_){}
+ try{return await deezer}catch(_){}
+ try{return await apple}catch(_){}
+ try{return await run('S',async()=>rows(await getJson(`${MUSIC_SERVER}/music?${new URLSearchParams({...q,path})}`)))}catch(e){mwhy=why.join(' ');throw e}}
+const fromApple=(x,cc)=>x.dz?cleanMusic({s:'deezer',id:x.trackId,t:x.trackName,a:x.artistName,art:x.artworkUrl100}):cleanMusic({s:'apple',id:x.trackId,al:x.collectionId,cc,t:x.trackName,a:x.artistName,art:String(x.artworkUrl100||'').replace('http://','https://')});
 async function fromLink(u){
+ const dz=u.match(/deezer\.com\/(?:[a-z]{2}\/)?track\/(\d+)/);if(dz){let x={};try{x=await jsonp('https://api.deezer.com/track/'+dz[1],{output:'jsonp'})}catch(_){}return cleanMusic({s:'deezer',id:dz[1],t:x.title,a:(x.artist&&x.artist.name)||'Deezer',art:x.album&&x.album.cover_medium})}
  let m=u.match(/open\.spotify\.com\/(?:intl-[a-z-]+\/)?track\/([A-Za-z0-9]+)/);
  if(m){let t='',art='';try{const o=await(await fetch('https://open.spotify.com/oembed?url='+encodeURIComponent('https://open.spotify.com/track/'+m[1]))).json();t=o.title||'';art=o.thumbnail_url||''}catch(_){}return cleanMusic({s:'spotify',id:m[1],t,a:'Spotify',art})}
  m=u.match(/music\.apple\.com\/([a-z]{2})\/album\/(?:([^\/?#]+)\/)?(\d+)\?(?:[^#]*&)?i=(\d+)/)||null;const s=m?null:u.match(/music\.apple\.com\/([a-z]{2})\/song\/(?:([^\/?#]+)\/)?(\d+)/);
@@ -1300,7 +1306,7 @@ async function findMusic(){
   const list=res.map(x=>fromApple(x,MCC)).filter(Boolean);if(!list.length){say(__t("찾는 노래가 없어요"));return}
   ul.innerHTML=list.map((v,i)=>`<li><button type="button" data-i="${i}">${musicRow(v)}</button></li>`).join('');
   for(const b of ul.querySelectorAll('button'))b.onclick=()=>pick(list[+b.dataset.i]);
- }catch(_){if(n===mqN)say(__t("지금은 검색할 수 없어요. 노래 링크를 붙여 넣어 주세요"))}
+ }catch(_){if(n===mqN)say(__t("지금은 검색할 수 없어요. 노래 링크를 붙여 넣어 주세요")+(mwhy?` (${mwhy})`:''))}
 }
 function pick(v){mmusic=v;$('mpick').classList.remove('on');$('muq').value='';$('mul').innerHTML='';drawMedia();$('muq').blur()}
 // 핀을 열면 사진·플레이어를 채우고, 닫으면 비워요 (음악도 멈춤)
@@ -1310,8 +1316,8 @@ function openMedia(o){
  if(p.img){const b=document.createElement('button');b.type='button';b.className='pp';b.setAttribute('aria-label',__t("사진 크게 보기"));b.style.aspectRatio=String(Math.max(p.music?1.35:.8,Math.min(2.2,p.img.w/p.img.h)));if(p.th)b.style.backgroundImage=`url("${p.th}")`;el.append(b);
   const show=d=>{if(!b.isConnected&&!el.contains(b))return;const i=new Image();i.alt='';i.onload=()=>i.classList.add('on');i.src=d;b.append(i);b.onclick=()=>post({type:'muffin:photo',src:d,at:p.at})};
   if(photoCache.has(p.id))show(photoCache.get(p.id));else FB.photo(p).then(d=>{if(!d)return;if(photoCache.size>24)photoCache.delete(photoCache.keys().next().value);photoCache.set(p.id,d);show(d)}).catch(()=>{})}
- if(p.music){const f=document.createElement('iframe');f.src=playerURL(p.music);f.height=p.music.s==='apple'?175:152;f.style.height=f.height+'px';f.title=[p.music.t,p.music.a].filter(Boolean).join(' · ')||'music';f.allow='autoplay *; encrypted-media *; clipboard-write';f.setAttribute('sandbox','allow-forms allow-popups allow-popups-to-escape-sandbox allow-same-origin allow-scripts allow-storage-access-by-user-activation');
-  const a=document.createElement('a');a.className='mlink';a.href=songURL(p.music);a.target='_blank';a.rel='noopener';a.textContent=(p.music.s==='apple'?'Apple Music':'Spotify')+' ↗';el.append(f,a)}
+ if(p.music){const f=document.createElement('iframe');f.src=playerURL(p.music);f.height={apple:175,deezer:150}[p.music.s]||152;f.style.height=f.height+'px';f.title=[p.music.t,p.music.a].filter(Boolean).join(' · ')||'music';f.allow='autoplay *; encrypted-media *; clipboard-write';f.setAttribute('sandbox','allow-forms allow-popups allow-popups-to-escape-sandbox allow-same-origin allow-scripts allow-storage-access-by-user-activation');
+  const a=document.createElement('a');a.className='mlink';a.href=songURL(p.music);a.target='_blank';a.rel='noopener';a.textContent=BRAND[p.music.s]+' ↗';el.append(f,a)}
  // 창이 커져서 화면 위로 잘리면 지도를 조금 내려요
  const fit=()=>{if(!o.pop.isOpen())return;const t=o.box.getBoundingClientRect().top-($('map').getBoundingClientRect().top+26);if(t<-2)map.panBy([0,t],{duration:240})};
  document.body.classList.add('mopen');setTimeout(fit,40);setTimeout(fit,360);

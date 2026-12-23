@@ -34,6 +34,15 @@ export default {
         return send({ results: (d.results || []).map((x) => ({ trackId: x.trackId, collectionId: x.collectionId, trackName: x.trackName, artistName: x.artistName, artworkUrl100: x.artworkUrl100 })) });
       } catch { /* 다음 주소로 */ }
     }
+    // Apple 은 Cloudflare 서버를 막는 경우가 많아요 → 검색은 Deezer 에 한 번 더
+    if (!lookup) {
+      try {
+        const r = await fetch(`https://api.deezer.com/search?${new URLSearchParams({ q: ask.get('term'), limit: '25' })}`, { cf: { cacheEverything: true, cacheTtlByStatus: { '200-299': 3600, '300-599': 0 } } });
+        last = `${last}/${r.status}`;
+        const d = r.ok ? JSON.parse(await r.text()) : null;
+        if (d && Array.isArray(d.data) && d.data.length) return send({ results: d.data.map((x) => ({ dz: 1, trackId: x.id, trackName: x.title, artistName: x.artist && x.artist.name, artworkUrl100: x.album && (x.album.cover_medium || x.album.cover) })) });
+      } catch { /* 실패 */ }
+    }
     return send({ error: `music ${last}` }, 502);
   },
 };
