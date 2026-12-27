@@ -453,7 +453,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '17.23';
+const APP_VERSION = '17.24';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -9193,7 +9193,8 @@ async function setPrivateAccount(on) {
   userCache.set(me.uid, Promise.resolve(me));
   // 비공개로 바꾸면 이미 올린 스토리도 팔로워 전용으로
   if (!wasPrivate && on) {
-    await Promise.all(myStories.filter((st) => st.public).map((st) => updateDoc(doc(db, 'stories', st.id), { public: false }).catch(() => {})));
+    await Promise.all(myStories.filter((st) => st.public || st.open).map((st) => updateDoc(doc(db, 'stories', st.id), { public: false, ...(st.open ? { open: false } : {}) }).catch(() => {})));
+    await deleteDoc(doc(db, 'storyOpen', me.uid)).catch(() => {});
   }
   // 공개 계정으로 바꾸면 대기 중인 팔로우 요청을 모두 수락 (인스타와 같은 동작)
   if (wasPrivate && !on && followReqs.length) {
@@ -10245,6 +10246,7 @@ async function deleteAccount(password, onProgress = () => {}) {
   // 4-2) 인증 이메일 목록에서 빼기 (다른 계정이 이 이메일을 쓸 수 있게)
   try { if (user.email) await deleteDoc(doc(db, 'emails', await emailHash(user.email))); } catch { /* 무시 */ }
   try { await deleteDoc(doc(db, 'focusLog', uid)); } catch { /* 무시 */ }
+  try { await deleteDoc(doc(db, 'storyOpen', uid)); } catch { /* 무시 */ }
   try { await deleteDoc(doc(db, 'storyHide', uid)); } catch { /* 무시 */ }
   try { const mm = await getDocs(collection(db, 'memos', uid, 'items')); await runInBatches(mm.docs.map((d) => (b) => b.delete(d.ref))); } catch { /* 무시 */ }
   try { const sv = await getDocs(collection(db, 'saves', uid, 'items')); await runInBatches(sv.docs.map((d) => (b) => b.delete(d.ref))); } catch { /* 무시 */ }
@@ -11546,7 +11548,7 @@ async function postVideoStory(file, meta, caption, closeFriends, onPct, mus = nu
   const b = writeBatch(db);
   b.set(ref, {
     author: me.uid, caption: caption.slice(0, 200), closeFriends: !!closeFriends,
-    public: who.public, audience: who.audience, createdAt: serverTimestamp(),
+    ...who.flags, audience: who.audience, createdAt: serverTimestamp(),
     expiresAt: new Date(Date.now() + 24 * 3600 * 1000), w: meta.w || 0, h: meta.h || 0,
     capX: 0.5, capY: 0.78, ...(mus || {}),
     video: { n, size: file.size, type: String(file.type).slice(0, 120), dur: Math.round((meta.dur || 0) * 10) / 10 },
@@ -11558,6 +11560,7 @@ async function postVideoStory(file, meta, caption, closeFriends, onPct, mus = nu
     if (String(e?.code || '').includes('permission')) throw new Error(mus ? t("음악 스토리는 아직 준비 중이에요. 음악을 빼고 올려 주세요.") : t("스토리를 올리지 못했어요. 폰의 날짜·시간이 맞는지 확인해 주세요."));
     throw e;
   }
+  if (who.flags.open) await syncStoryOpen([ref.id]).catch((e) => console.warn('공개 스토리 목록', e));
 }
 
 async function postStory(img, caption, closeFriends, pos = { x: 0.5, y: 0.5 }, poll = null, mus = null) {
@@ -11566,7 +11569,7 @@ async function postStory(img, caption, closeFriends, pos = { x: 0.5, y: 0.5 }, p
   const b = writeBatch(db);
   b.set(ref, {
     author: me.uid, caption: caption.slice(0, 200), closeFriends: !!closeFriends,
-    public: who.public, audience: who.audience, createdAt: serverTimestamp(),
+    ...who.flags, audience: who.audience, createdAt: serverTimestamp(),
     expiresAt: new Date(Date.now() + 24 * 3600 * 1000), w: img.w, h: img.h,
     capX: Math.round(pos.x * 1000) / 1000, capY: Math.round(pos.y * 1000) / 1000,
     ...(poll ? { poll } : {}), ...(mus || {}),
@@ -11579,6 +11582,7 @@ async function postStory(img, caption, closeFriends, pos = { x: 0.5, y: 0.5 }, p
     if (String(e?.code || '').includes('permission')) throw new Error(mus ? t("음악 스토리는 아직 준비 중이에요. 음악을 빼고 올려 주세요.") : t("스토리를 올리지 못했어요. 폰의 날짜·시간이 맞는지 확인해 주세요."));
     throw e;
   }
+  if (who.flags.open) await syncStoryOpen([ref.id]).catch((e) => console.warn('공개 스토리 목록', e));
 }
 
 async function deleteStory(id, st = null) {
@@ -11587,6 +11591,7 @@ async function deleteStory(id, st = null) {
   b.delete(doc(collection(ref, 'media'), 'main'));
   b.delete(ref);
   await b.commit();
+  if (st?.open) syncStoryOpen([], [id]).catch(() => {});
   // 동영상 스토리면 영상 조각도 지워요
   if (st?.video?.n) for (let i = 0; i < Math.min(FILE_MAX_CHUNKS, st.video.n); i++) deleteDoc(doc(db, 'tmedia', `${id}_${i}`)).catch(() => {});
 }
@@ -11614,6 +11619,11 @@ async function fetchStoriesOf(uid) {
   results.forEach((r) => {
     if (r.status === 'fulfilled') r.value.docs.forEach((d) => map.set(d.id, { id: d.id, ...d.data({ serverTimestamps: 'estimate' }) }));
   });
+  // 누군가에게 숨긴 공개 스토리: 번호를 받아 하나씩 (내가 숨겨진 사람이면 서버가 거절해요)
+  if (!u.isPrivate) {
+    const open = await getDoc(doc(db, 'storyOpen', uid)).then((d) => (d.exists() ? d.data().ids || [] : [])).catch(() => []);
+    await Promise.all(open.filter((id) => !map.has(id)).map((id) => getDoc(doc(db, 'stories', id)).then((d) => { if (d.exists()) map.set(id, { id, ...d.data({ serverTimestamps: 'estimate' }) }); }).catch(() => {})));
+  }
   return [...map.values()].filter(storyAlive).sort((a, b) => ms(a.createdAt) - ms(b.createdAt));
 }
 
@@ -12556,7 +12566,8 @@ async function sendDirectMessage(otherUid, text, extra = {}) {
 
 // ---------------------------------------------------------------------
 //  스토리 숨기기: 내 스토리·하이라이트를 못 보게 할 사람 (storyHide/{나}, 나만 볼 수 있음)
-//  - 숨긴 사람이 있으면 스토리를 '팔로워 전용'으로 올려요. 그래야 숨긴 사람이 프로필로 들어와도 못 봐요 (보안 규칙에서도 확인)
+//  - 공개 계정인데 숨긴 사람이 있으면 public 대신 open으로 올려요: 숨긴 사람만 빼고 누구나 볼 수 있어요.
+//    보는 사람은 storyOpen/{주인}에서 스토리 번호를 받아 하나씩 열고, 그때마다 보안 규칙이 숨긴 사람인지 확인해요.
 // ---------------------------------------------------------------------
 let storyHideCache = null; // { uid, set }
 async function loadStoryHide(fresh = false) {
@@ -12571,9 +12582,16 @@ async function setStoryHide(next) {
   await setDoc(doc(db, 'storyHide', me.uid), { uids });
   storyHideCache = { uid: me.uid, set: added };
   if (!uids.length) return;
-  // 이미 올려 둔 스토리에서도 바로 빼요
-  await Promise.all(myStories.filter((st) => st.public || (st.audience || []).some((u) => added.has(u)))
-    .map((st) => updateDoc(doc(db, 'stories', st.id), { public: false, audience: (st.audience || []).filter((u) => !added.has(u)) })));
+  // 이미 올려 둔 스토리에서도 바로 빼요 (전체 공개였으면 숨긴 사람만 빼고 계속 모두에게)
+  const todo = myStories.filter((st) => st.public || (st.audience || []).some((u) => added.has(u)));
+  const opened = todo.filter((st) => st.public).map((st) => st.id);
+  await Promise.all(todo.map((st) => updateDoc(doc(db, 'stories', st.id), { public: false, audience: (st.audience || []).filter((u) => !added.has(u)), ...(st.public ? { open: true } : {}) })));
+  if (opened.length) await syncStoryOpen(opened);
+}
+// 숨긴 사람만 빼고 모두에게 보여 줄 스토리 번호 목록 (숨긴 사람은 이 목록도 못 읽어요)
+async function syncStoryOpen(add = [], drop = []) {
+  const ids = [...new Set([...myStories.filter((st) => st.open && storyAlive(st)).map((st) => st.id), ...add])].filter((id) => !drop.includes(id)).slice(-100);
+  await setDoc(doc(db, 'storyOpen', me.uid), { ids });
 }
 // 스토리를 올릴 때: 볼 수 있는 사람과 공개 여부
 async function storyAudience(closeFriends) {
@@ -12586,7 +12604,8 @@ async function storyAudience(closeFriends) {
     audience = list.filter((u) => followerUids.includes(u));
     if (!audience.length) throw new Error(t("친한 친구 목록이 비어 있어요. 먼저 친한 친구를 골라 주세요."));
   }
-  return { audience: audience.filter((u) => !hide.has(u)).slice(0, 1000), public: !me.isPrivate && !closeFriends && !hide.size };
+  const all = !me.isPrivate && !closeFriends;
+  return { audience: audience.filter((u) => !hide.has(u)).slice(0, 1000), flags: { public: all && !hide.size, ...(all && hide.size ? { open: true } : {}) } };
 }
 function viewStoryHide() {
   setTabs(null);
@@ -12612,7 +12631,7 @@ function viewStoryHide() {
     shown.sort((a, b) => (selected.has(b.uid) - selected.has(a.uid)) || a.username.localeCompare(b.username));
     note.replaceChildren(h('b', {}, selected.size ? tt("{0}명에게 숨기는 중", selected.size) : t("숨긴 사람이 없어요")),
       h('div', {}, t("고른 사람은 내 스토리와 하이라이트를 볼 수 없어요. 숨긴 사실은 상대에게 알리지 않아요.")),
-      !me.isPrivate && selected.size ? h('div', { class: 'sh-warn' }, t("숨긴 사람이 있는 동안 내 스토리는 팔로워만 볼 수 있어요.")) : '');
+      !me.isPrivate && selected.size ? h('div', { class: 'sh-warn' }, t("공개 계정이라 숨긴 사람만 빼고 누구나 볼 수 있어요.")) : '');
     list.replaceChildren();
     if (!shown.length) { list.append(h('div', { class: 'empty' }, q2 ? t("검색 결과가 없어요.") : t("아이디나 이름으로 찾아서 숨길 수 있어요."))); return; }
     shown.forEach((u) => {
