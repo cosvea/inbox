@@ -94,6 +94,7 @@ export default {
         await removeLoginId(env, uid);
         return json({ ok: true }, 200, cors);
       }
+      if (url.pathname === '/notify' && body.type === 'pin') return json(await notifyNewPin(env, uid, idToken, body), 200, cors);
       if (url.pathname === '/notify') {
         const jobs = await buildNotifications(uid, idToken, body);
         let sent = 0;
@@ -231,6 +232,49 @@ const SAFE_ID = /^[A-Za-z0-9_-]{1,120}$/;
 // ---------------------------------------------------------------------
 function displayName(u) { return (u && (u.displayName || u.username)) || '알 수 없음'; }
 function clip(t, n = 120) { t = String(t || ''); return t.length > n ? t.slice(0, n - 1) + '…' : t; }
+
+// 새 머핀 → 팔로워에게 (볼 수 있는 사람만, 서로 차단한 사람은 빼고)
+//  한 번에 바깥 요청을 약 50번까지만 할 수 있어서, 다 못 보내면 next(여기까지 보냄)를 돌려주고 앱이 이어서 불러요.
+async function notifyNewPin(env, senderUid, idToken, body) {
+  if (!SAFE_ID.test(body.id || '')) throw httpError(400, '잘못된 핀');
+  const pin = await readDoc(`${body.cf ? 'mapPostsCF' : 'mapPosts'}/${body.id}`, idToken);
+  if (!pin || pin.uid !== senderUid) throw httpError(403, '내 핀이 아니에요');
+  if (Math.abs(Date.now() - Number(pin.at)) > 15 * 60_000) return { ok: true, sent: 0 }; // 방금 올린 핀만
+  const sender = await readDoc(`users/${senderUid}`, idToken);
+  const payload = {
+    title: 'mufpin', body: `${(sender && (sender.username || sender.displayName)) || '누군가'}님이 새 머핀을 올렸어요`,
+    url: `#/pin/${body.cf ? 'cf' : 'all'}/${body.id}`, tag: `pin-${body.id}`, kind: 'pin',
+  };
+  const aud = body.cf ? new Set(Array.isArray(pin.aud) ? pin.aud : []) : null;
+  const after = typeof body.after === 'string' ? body.after : '';
+  const list = (await followersOf(senderUid, idToken)).filter((u) => u > after && u !== senderUid && (!aud || aud.has(u)));
+  let budget = 36, looked = 0, sent = 0, last = after;
+  for (const to of list) {
+    if (budget < 2 + MAX_DEVICES_PER_USER || looked >= 200) return { ok: true, sent, next: last };
+    last = to; looked++;
+    const subs = await getSubs(env, to);
+    if (!subs.length) continue;                                                    // 알림을 켠 기기가 없음
+    if (await env.SUBS.get(`fg:${to}`).catch(() => null)) continue;                // 지금 앱을 보고 있음 → 앱 안 알림으로
+    budget -= 2 + subs.length;
+    const [b1, focus] = await Promise.all([readDoc(`blocks/${to}_${senderUid}`, idToken).catch(() => null), inFocusMode(to, idToken)]);
+    if (b1 || focus) continue;
+    sent += await pushToUser(env, to, payload, 86400);
+  }
+  return { ok: true, sent };
+}
+async function followersOf(uid, idToken) {
+  const eq = (f, v) => ({ fieldFilter: { field: { fieldPath: f }, op: 'EQUAL', value: { stringValue: v } } });
+  const res = await fetch(`https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents:runQuery`, {
+    method: 'POST', headers: { Authorization: `Bearer ${idToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ structuredQuery: {
+      from: [{ collectionId: 'follows' }], select: { fields: [{ fieldPath: 'follower' }] }, limit: 5000,
+      where: { compositeFilter: { op: 'AND', filters: [eq('followee', uid), eq('status', 'accepted')] } },
+    } }),
+  });
+  if (!res.ok) throw httpError(403, `팔로워를 읽을 수 없어요 (${res.status})`);
+  const rows = await res.json();
+  return [...new Set(rows.map((r) => r.document && fromFirestoreFields(r.document.fields).follower).filter((u) => SAFE_ID.test(u || '')))].sort();
+}
 
 async function buildNotifications(senderUid, idToken, body) {
   const type = body.type;

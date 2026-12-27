@@ -453,7 +453,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '17.24';
+const APP_VERSION = '17.25';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -979,6 +979,14 @@ function go(hash, opts = {}) {
   if (isHome(cur)) history.pushState({ fromHome: true }, '', hash);
   else history.replaceState({ fromHome: !!(history.state && history.state.fromHome) }, '', hash);
   route();
+}
+
+// 알림을 눌러 들어온 화면은 사용자가 직접 누르고 들어온 게 아니라서, 아이폰의 '밀어서 뒤로'가 이 화면의 앞 기록을 건너뛰고
+// 빈 페이지까지 가 버려요(흰 화면). 그래서 메시지함으로 돌아갈 때까지는 폰 대신 앱이 직접 왼쪽 끝 밀기를 처리해요.
+let autoEntry = false;
+function guardAutoEntry(el) {
+  if (!autoEntry || !IOS_TOUCH || offTarget || !el.classList?.contains('screen') || el.classList.contains('own-swipe-back') || isHome(location.hash || HOME) || tabOfHash(location.hash)) return;
+  enableSwipeBack(el, goBack, () => navStack[navStack.length - 1] || HOME, { edge: true });
 }
 
 function goBack() {
@@ -1766,12 +1774,16 @@ async function startApp(user) {
   window.addEventListener('hashchange', route);
   if (!isHome(location.hash)) {
     const target = location.hash;
-    history.replaceState(null, '', HOME);
-    history.pushState({ fromHome: true }, '', target);
+    autoEntry = true;
+    if (!IOS_TOUCH) { // 아이폰은 끼워 넣은 기록을 건너뛰니 넣지 않고, 뒤로 갈 때 앱이 메시지함을 바로 그려요
+      history.replaceState(null, '', HOME);
+      history.pushState({ fromHome: true }, '', target);
+    }
   }
   route();
   refreshPushSubscription();
   startStories();
+  if (autoEntry && IOS_TOUCH) setTimeout(() => { if (me && autoEntry) prerenderTab('inbox'); }, 700); // 뒤로 밀 때 뒤에 비칠 메시지함
 }
 
 function renderShell() {
@@ -1955,6 +1967,7 @@ const ROUTES = [
   [/^#\/apps$/, () => viewApps()],
   [/^#\/write$/, () => viewThreadWrite()],
   [/^#\/t\/([\w-]+)$/, (m) => viewThread(m[1])],
+  [/^#\/pin\/(cf|all)\/([\w-]+)$/, (m) => viewPin(m[1] === 'cf', m[2])],
   [/^#\/tag\/([^/]+)$/, (m) => viewTag(decodeURIComponent(m[1]))],
   [/^#\/map$/, () => viewMap()],
   [/^#\/search$/, () => viewSearch()],
@@ -2145,6 +2158,7 @@ addEventListener('message', (e) => {
     if (mapShown) mapFrame?.contentWindow?.postMessage(mapShownMsg(), location.origin);
   }
   else if (d.type === 'muffin:pinok') mapPin = null; // 지도가 받았어요
+  else if (d.type === 'muffin:pinned' && typeof d.id === 'string' && /^[\w-]{1,120}$/.test(d.id)) notifyPin(d.id, !!d.cf);
   else if (d.type === 'muffin:close') go('#/');
   else if (d.type === 'muffin:photo' && typeof d.src === 'string' && d.src.startsWith('data:image/jpeg;base64,')) showLightbox(d.src, Number(d.at) || 0);
   else if (d.type === 'muffin:report' && typeof d.uid === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(d.uid)) openReportSheet({ kind: 'user', target: d.uid, label: t("머핀 핀"), excerpt: `[머핀 핀 ${String(d.id || '').slice(0, 60)}] ${String(d.text || '').slice(0, 200)}` });
@@ -2518,7 +2532,7 @@ function route() {
   view.replaceChildren();
   if (swiped && oldEl) resetSlide(oldEl);
   const hash = location.hash || '#/';
-  if (isHome(hash)) navStack.length = 0;
+  if (isHome(hash)) { navStack.length = 0; autoEntry = false; }
   // 집중모드 중에는 메시지 관련 화면만
   if (inFocus() && !FOCUS_OK.some((re) => re.test(hash))) { viewCleanup = viewFocusLock(hash); return; }
   const live = nextTab && tabLive.get(nextTab);
@@ -2575,6 +2589,7 @@ function zoomIntoChat(view, old, el) {
 }
 function mount(el) {
   if (offTarget) { offTarget.replaceChildren(el); return; }
+  if (autoEntry) setTimeout(() => guardAutoEntry(el), 0); // 화면이 자기 밀기를 다 붙인 뒤에
   if (swipeCover) {
     // 밀어서 넘어온 경우: 미리 보여 주던 그림을 진짜 화면 위에 잠깐 덮어 뒀다가 살짝 사라지게 (깜빡임 없음)
     const cover = swipeCover; swipeCover = null; tabEnterDir = 0; zoomFrom = null; zoomOld = null;
@@ -4780,7 +4795,7 @@ function viewChat(cid) {
       const mx = e.clientX - sx, my = e.clientY - sy;
       if (timer && Math.hypot(mx, my) > 8) cancel();
       if (swipe === null && Math.hypot(mx, my) > 8) {
-        swipe = Math.sign(mx) === dir && Math.abs(mx) > Math.abs(my) * 1.2;
+        swipe = Math.sign(mx) === dir && Math.abs(mx) > Math.abs(my) * 1.2 && !(dir > 0 && sx < 36 && bubble.closest('.own-swipe-back'));
         if (swipe) {
           try { bubble.setPointerCapture(e.pointerId); } catch { /* 무시 */ }
           arrow = h('div', { class: 'reply-arrow' + (mine ? ' me' : ''), html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 016 6v4"/></svg>' });
@@ -8446,13 +8461,13 @@ function backUnder(to) {
   } else if (snap && !snap.el.isConnected) { resetSlide(snap.el); snap.el.classList.remove('swiping-back', 'push-shadow'); g.append(snap.el); scrolls = snap.scrolls; }
   return { g, scrolls };
 }
-function enableSwipeBack(screen, onBack, to) {
+function enableSwipeBack(screen, onBack, to, { edge = false } = {}) { // edge: 왼쪽 끝에서 시작한 밀기만 (채팅방의 답장 밀기와 겹치지 않게)
   screen.classList.add('own-swipe-back');
   let under = null, bgSet = false;
   const setUnder = (x, tr) => { if (!under) return; const k = Math.min(1, x / W()); under.style.transition = tr || 'none'; under.style.transform = `translate3d(${(-28 * (1 - k)).toFixed(2)}%,0,0)`; under.style.opacity = (0.55 + 0.45 * k).toFixed(3); };
   const showUnder = () => {
     if (!to || under || !screen.parentNode || screen.parentNode.id !== 'view' || isSplit()) return;
-    const u = backUnder(to); under = u.g; screen.parentNode.append(under);
+    const u = backUnder(typeof to === 'function' ? to() : to); under = u.g; screen.parentNode.append(under);
     u.scrolls.forEach(([e, tp]) => { e.scrollTop = tp; });
     if (getComputedStyle(screen).backgroundColor === 'rgba(0, 0, 0, 0)') { screen.style.background = 'var(--bg)'; bgSet = true; }
     setUnder(0);
@@ -8463,7 +8478,7 @@ function enableSwipeBack(screen, onBack, to) {
   const W = () => screen.getBoundingClientRect().width || innerWidth;
   screen.addEventListener('touchstart', (e) => {
     mode = null; dx = 0;
-    if (e.touches.length !== 1 || skip(e.target)) { mode = 'off'; return; }
+    if (e.touches.length !== 1 || (edge ? e.touches[0].clientX >= 36 || e.target.closest?.('input, textarea') : skip(e.target))) { mode = 'off'; return; }
     const t = e.touches[0]; sx = t.clientX; sy = t.clientY; st = performance.now();
   }, { passive: true });
   screen.addEventListener('touchmove', (e) => {
@@ -8507,7 +8522,7 @@ async function notifyPost(n) {
   if (location.hash.startsWith('#/activity') || document.hidden || inFocus()) return;
   const u = await getUser(n.from);
   if (!u || u.missing) return;
-  showInAppBanner({ av: avatar(u, 40), title: n.type === 'new_post' ? t("새 엽서") : n.type.startsWith('story') ? t("스토리 반응") : t("엽서 반응"), body: `${u.username}${postNotifText(n)}`, onTap: () => go(postNotifHref(n)) });
+  showInAppBanner({ av: avatar(u, 40), title: n.type === 'new_pin' ? 'mufpin' : n.type === 'new_post' ? t("새 엽서") : n.type.startsWith('story') ? t("스토리 반응") : t("엽서 반응"), body: `${u.username}${postNotifText(n)}`, onTap: () => (n.type === 'new_pin' ? openPin(n.ref, n.cf) : go(postNotifHref(n))) });
 }
 const notifDoc = (owner, nid) => doc(db, 'notifs', owner, 'items', nid);
 function sendNotif(owner, type, ref, { nid = '', text = '' } = {}) {
@@ -8516,12 +8531,13 @@ function sendNotif(owner, type, ref, { nid = '', text = '' } = {}) {
   setDoc(nid ? notifDoc(owner, nid) : doc(collection(db, 'notifs', owner, 'items')), data).catch((e) => console.warn('알림', e));
 }
 function dropNotif(owner, nid) { if (!owner || !me || owner === me.uid) return; deleteDoc(notifDoc(owner, nid)).catch(() => {}); }
-// 알림 목록 = 내 활동에 대한 반응 + 팔로잉의 새 엽서 (최신순)
-const allPostNotifs = () => [...postNotifs, ...followPosts].sort((a, b) => ms(b.at) - ms(a.at));
+// 알림 목록 = 내 활동에 대한 반응 + 팔로잉의 새 엽서·새 머핀 (최신순)
+const allPostNotifs = () => [...postNotifs, ...followPosts, ...followPins].sort((a, b) => ms(b.at) - ms(a.at));
 const unseenPostNotifs = () => { const seen = getActivitySeen(); return allPostNotifs().filter((n) => ms(n.at) > seen); };
 function postNotifText(n) {
   switch (n.type) {
     case 'new_post': return tt("님이 새 엽서를 올렸어요{0}", n.text ? `: “${n.text}”` : '.');
+    case 'new_pin': return t("님이 새 머핀을 올렸어요");
     case 'like': return t("님이 회원님의 엽서를 좋아해요.");
     case 'reply': return tt("님이 회원님의 엽서에 답장했어요: “{0}”", n.text);
     case 'story_like': return t("님이 회원님의 스토리를 좋아해요.");
@@ -8529,7 +8545,69 @@ function postNotifText(n) {
     default: return t("님이 반응했어요.");
   }
 }
-const postNotifHref = (n) => (n.type === 'like' || n.type === 'reply' || n.type === 'new_post' ? `#/t/${n.ref}` : '#/u/me');
+const postNotifHref = (n) => (n.type === 'new_pin' ? `#/pin/${n.cf ? 'cf' : 'all'}/${n.ref}` : n.type === 'like' || n.type === 'reply' || n.type === 'new_post' ? `#/t/${n.ref}` : '#/u/me');
+
+// ── 팔로우한 사람의 새 머핀 알림 ─────────────────────────────────────────
+//  엽서와 같은 방식: 최근 3일 안의 핀을 지켜보다가 팔로잉이 올린 것만 골라요.
+//  친한 친구 핀은 나를 볼 수 있게 한 것만 서버가 내려줘요. 핀을 지우면 알림도 사라져요.
+const MUFPIN_MARK = '<svg viewBox="224 10 62 72"><path d="M238.1 42L270.1 42C268.6 55 263.1 67 256.3 77Q254.1 79.4 251.9 77C245.1 67 239.6 55 238.1 42Z" fill="#ffe6b8" stroke="#3b1c12" stroke-width="3.6" stroke-linejoin="round"/><path d="M246.1 52L249.1 61M254.1 52L254.1 65M262.1 52L259.1 61" stroke="#3b1c12" stroke-width="2" stroke-linecap="round" fill="none"/><path d="M240.1 48C230.1 48 228.6 35 237.6 32.5C237.1 24.5 245.1 21.5 248.6 23C251.6 16.5 261.1 16.5 263.6 22.8C270.1 22 273.1 28 271.1 32.8C279.6 35.5 278.1 48 268.1 48Z" fill="#f8b155" stroke="#3b1c12" stroke-width="3.600" stroke-linejoin="round"/><g fill="#3b1c12"><ellipse cx="256.1" cy="23.2" rx="3.1" ry="2.3" transform="rotate(-15 256.1 23.2)"/><ellipse cx="245.6" cy="30.4" rx="3.1" ry="2.3" transform="rotate(-25 245.6 30.4)"/><ellipse cx="264.9" cy="32.4" rx="3.1" ry="2.3" transform="rotate(20 264.9 32.4)"/><ellipse cx="240.3" cy="40.6" rx="3.1" ry="2.3" transform="rotate(-10 240.3 40.6)"/><ellipse cx="255.3" cy="38.4" rx="3.1" ry="2.3" transform="rotate(8 255.3 38.4)"/></g><path d="M272.6 20.5L275.6 14.5M277.6 26L283.1 23" stroke="#f5a93f" stroke-width="3.4" stroke-linecap="round" fill="none"/></svg>';
+let followPins = [], fpinReady = new Set(), fpinUnsubs = null;
+const fpin = { all: [], cf: [] };
+function recomputeFollowPins() {
+  const now = Date.now(), since = now - 3 * 86400e3;
+  const next = [...fpin.all, ...fpin.cf].filter((p) => myFollows.get(p.uid) === 'accepted' && !myBlocks.has(p.uid) && +p.at >= since)
+    .map((p) => ({ id: `pin_${p.id}`, from: p.uid, type: 'new_pin', ref: p.id, cf: p.cf, at: Math.min(+p.at, now) }))
+    .sort((a, b) => b.at - a.at).slice(0, 40);
+  if (fpinReady.size === 2) { // 앱을 쓰는 중에 새로 올라온 머핀은 위에 잠깐 띄워요
+    const old = new Set(followPins.map((n) => n.id));
+    next.filter((n) => !old.has(n.id) && !fpinSeen.has(n.id) && now - n.at < 5 * 60000).forEach(notifyPost);
+  }
+  next.forEach((n) => fpinSeen.add(n.id));
+  followPins = next;
+  updateBadges(); convWatchers.forEach((f) => f());
+}
+const fpinSeen = new Set();
+function watchFollowPins() {
+  if (!me || offTarget || fpinUnsubs) { if (fpinUnsubs) recomputeFollowPins(); return; }
+  const on = (k, q) => onSnapshot(q, (s) => {
+    fpin[k] = s.docs.map((d) => { const v = d.data(); return { id: d.id, uid: v.uid, at: v.at, cf: k === 'cf' }; });
+    recomputeFollowPins(); fpinReady.add(k);
+  }, () => { fpinReady.add(k); });
+  fpinUnsubs = [
+    on('all', query(collection(db, 'mapPosts'), where('at', '>=', Date.now() - 3 * 86400e3), orderBy('at', 'desc'), limit(100))),
+    on('cf', query(collection(db, 'mapPostsCF'), where('aud', 'array-contains', me.uid), limit(300))),
+  ];
+  globalUnsubs.push(() => { fpinUnsubs?.forEach((u) => u()); fpinUnsubs = null; fpin.all = []; fpin.cf = []; followPins = []; fpinReady = new Set(); fpinSeen.clear(); });
+}
+// 알림에서 누른 머핀을 지도에서 열기
+async function openPin(id, cf) {
+  let d = null;
+  try { d = await getDoc(doc(db, cf ? 'mapPostsCF' : 'mapPosts', id)); } catch { /* 지워졌거나 볼 수 없는 핀 */ }
+  const v = d?.exists() ? d.data() : null;
+  if (v && isFinite(v.lat) && isFinite(v.lng) && !myBlocks.has(v.uid)) mapPin = { id, by: v.uid, lat: +v.lat, lng: +v.lng };
+  else toast(t("핀을 찾지 못했어요. 지워졌을 수 있어요."));
+  if (location.hash === '#/map' && mapShown) { if (mapPin) mapFrame?.contentWindow?.postMessage(mapShownMsg(), location.origin); } else go('#/map', { replace: true });
+}
+function viewPin(cf, id) {
+  setTabs('map');
+  mount(h('div', { class: 'screen' }, h('div', { class: 'spinner', style: 'margin:40vh auto 0' })));
+  let alive = true; const here = location.hash;
+  setTimeout(() => { if (alive && location.hash === here) openPin(id, cf); }, 0);
+  return () => { alive = false; };
+}
+// 내가 머핀을 올리면 팔로워에게 푸시 (한 번에 다 못 보내면 이어서)
+async function notifyPin(id, cf) {
+  if (!PUSH_SERVER || !auth.currentUser) return;
+  try {
+    let after = '';
+    for (let i = 0; i < 60; i++) {
+      const res = await pushApi('/notify', { type: 'pin', id, cf, after });
+      const j = res.ok ? await res.json() : null;
+      if (!j?.next) return;
+      after = j.next;
+    }
+  } catch { /* 알림이 안 가도 핀은 올라가 있어요 */ }
+}
 
 // ── 팔로우한 사람의 새 엽서 알림 ─────────────────────────────────────────
 //  서버에 따로 저장하지 않고, 내 앱이 팔로잉의 최근 엽서(3일 안)를 지켜보다가 알림 목록에 끼워 넣어요.
@@ -8554,6 +8632,7 @@ function recomputeFollowPosts() {
 }
 function watchFollowPosts() {
   if (!me || offTarget) return;
+  watchFollowPins();
   if (!fpPub.unsub) {
     fpPub.unsub = onSnapshot(query(collection(db, 'threads'), where('pub', '==', true), limit(40)), (s) => {
       fpPub.list = s.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) }));
@@ -8661,14 +8740,14 @@ function viewActivity() {
 
     // 내 엽서·스토리에 대한 반응
     if (pn.length) {
-      list.append(h('div', { class: 'section-title' }, t("엽서 · 스토리")));
+      list.append(h('div', { class: 'section-title' }, t("엽서 · 스토리 · 머핀")));
       pn.forEach((n, i) => {
         const u = pnUsers[i];
         if (!u || u.missing) return;
         const isNew = ms(n.at) > prevSeen;
         const ic = { like: '♥', reply: '💬', story_like: '♥', story_vote: '📊', new_post: '✉️' }[n.type] || '•';
         list.append(h('a', { class: 'row pn-row' + (isNew ? ' unread' : ''), href: postNotifHref(n) },
-          h('div', { class: 'pn-av' }, avatar(u, 44), h('span', { class: `pn-ic pn-${n.type}` }, ic)),
+          h('div', { class: 'pn-av' }, avatar(u, 44), n.type === 'new_pin' ? h('span', { class: 'pn-ic pn-new_pin', html: MUFPIN_MARK }) : h('span', { class: `pn-ic pn-${n.type}` }, ic)),
           h('div', { class: 'main' }, h('div', { class: 'l1', style: 'white-space:normal' }, h('b', {}, u.username), postNotifText(n), ' ',
             h('span', { style: 'color:var(--fg2);font-weight:400' }, timeAgo(n.at)))),
           isNew ? h('div', { class: 'dot' }) : null));
@@ -9299,7 +9378,8 @@ function viewSettings() {
 //  스토리 = 지금 올라가 있는 것 + 보관함(24시간 지난 것), 좋아요 = 최근 공개 엽서 300개 안에서
 // =====================================================================
 let histTab = 'stories';
-const HP_PIN = '<svg viewBox="0 0 22 30" aria-hidden="true"><path d="M11 29C11 29 2 17 2 11a9 9 0 0 1 18 0c0 6-9 18-9 18z" fill="currentColor"/><circle cx="11" cy="11" r="3.4" fill="#fff"/></svg>';
+// 머핀 핀 (지도의 핀과 같은 모양): 평소 핀 = 노란 머핀, 10일에 한 번 핀 = 빨간 머핀. 저장된 색 값은 예전과 반대예요
+const HP_PIN = '<svg viewBox="226 12 56 69" aria-hidden="true"><path d="M238.1 42L270.1 42C268.6 55 263.1 67 256.3 77Q254.1 79.4 251.9 77C245.1 67 239.6 55 238.1 42Z" fill="#ffe6b8" stroke="#3b1c12" stroke-width="3.6" stroke-linejoin="round"/><path d="M246.6 52L249.3 61M254.1 52V65M261.6 52L258.9 61" stroke="#3b1c12" stroke-width="2.2" stroke-linecap="round" fill="none"/><path d="M240.1 48C230.1 48 228.6 35 237.6 32.5C237.1 24.5 245.1 21.5 248.6 23C251.6 16.5 261.1 16.5 263.6 22.8C270.1 22 273.1 28 271.1 32.8C279.6 35.5 278.1 48 268.1 48Z" fill="currentColor" stroke="#3b1c12" stroke-width="3.6" stroke-linejoin="round"/><g fill="#3b1c12"><ellipse cx="256.500" cy="30" rx="3" ry="2.300"/><ellipse cx="246.500" cy="36" rx="3" ry="2.300"/><ellipse cx="266.500" cy="35.500" rx="3" ry="2.300"/><ellipse cx="256.500" cy="41" rx="3" ry="2.300"/></g></svg>';
 function viewMyHistory() {
   setTabs(null);
   const seg = h('div', { class: 'mini-seg hist-seg' });
@@ -9371,7 +9451,7 @@ function viewMyHistory() {
       const th = /^data:image\/jpeg;base64,/.test(p.th || '') ? p.th : '';
       const song = p.music ? [p.music.t, p.music.a].filter(Boolean).join(' · ') : '';
       return h('button', { class: 'hist-pin', type: 'button', onclick: () => { mapPin = { id: p.id, by: me.uid, lat: +p.lat, lng: +p.lng }; go('#/map'); } },
-        th ? h('img', { class: 'hp-img', src: th, alt: '' }) : h('span', { class: 'hp-img', style: `color:${p.color === '#ffb400' ? '#ffb400' : '#e6261f'}`, html: HP_PIN }),
+        th ? h('img', { class: 'hp-img', src: th, alt: '' }) : h('span', { class: 'hp-img', style: `color:${p.color === '#ffb400' ? '#e8392f' : '#f5a93f'}`, html: HP_PIN }),
         h('span', { class: 'hp-main' },
           h('b', {}, p.text || (song ? `♪ ${song}` : t("사진"))),
           p.text && song ? h('span', { class: 'hp-song' }, `♪ ${song}`) : null,
@@ -10032,7 +10112,11 @@ function startForegroundBeat() {
 // 알림을 누르면 열린 앱이 그 화면으로 이동
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('message', (e) => {
-    if (e.data && e.data.type === 'open' && typeof e.data.url === 'string' && me) go(e.data.url);
+    if (e.data && e.data.type === 'open' && typeof e.data.url === 'string' && me) {
+      const u = e.data.url, m = u.match(/^#\/pin\/(cf|all)\/([\w-]+)$/);
+      if (isHome(location.hash || HOME) && !isHome(u)) autoEntry = true;
+      if (m) openPin(m[2], m[1] === 'cf'); else go(u);
+    }
   });
 }
 

@@ -1,6 +1,6 @@
 // 서비스 워커: 앱 화면 파일을 저장해 두어 빨리 열리게 하고, "홈 화면에 추가"를 가능하게 해요.
 // 파일을 고쳐서 다시 올릴 때는 아래 버전 숫자를 올려 주세요. (예: v2 → v3)
-const CACHE = 'dm-shell-17.24';
+const CACHE = 'dm-shell-17.25';
 const AR_CACHE = 'dm-ar-1'; // 얼굴 필터 파일(ar/): 크고 안 바뀌어서 앱이 바뀌어도 계속 보관 (파일을 바꾸면 숫자를 올려 주세요)
 const SHELL = [
   './',
@@ -14,6 +14,7 @@ const SHELL = [
   './icons/icon-192.png',
   './icons/apple-touch-icon.png',
   './icons/badge-96.png',
+  './icons/mufpin-192.png',
 ];
 
 self.addEventListener('install', (e) => {
@@ -85,7 +86,7 @@ self.addEventListener('push', (e) => {
       body: tr(data.body || '', true),
       tag: data.tag || undefined,
       renotify: !!data.tag,
-      icon: 'icons/icon-192.png',
+      icon: data.kind === 'pin' ? 'icons/mufpin-192.png' : 'icons/icon-192.png', // 새 머핀 알림은 mufpin 로고 (아이폰은 앱 아이콘만 보여 줘요)
       badge: 'icons/badge-96.png',      // 안드로이드 상태 표시줄용 흰색 아이콘
       data: { url: data.url || '#/' },
       requireInteraction: !!data.requireInteraction,

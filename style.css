@@ -3251,3 +3251,4 @@ html[data-ui="insta"] .th-feed .th-post { border: 0; border-radius: 26px; paddin
 /* 스토리 숨기기 */
 .sh-note { padding: 2px 16px 10px; line-height: 1.5; } .sh-note b { color: var(--fg); font-size: 15px; } .sh-warn { margin-top: 8px; padding: 9px 12px; border-radius: 12px; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--fg); }
 .se-links { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+.pn-ic.pn-new_pin { background: #fff; padding: 0; width: 24px; height: 24px; } .pn-ic.pn-new_pin svg { width: 17px; height: 20px; display: block; }
