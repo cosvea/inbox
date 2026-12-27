@@ -453,7 +453,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '17.26';
+const APP_VERSION = '17.27';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -931,8 +931,9 @@ if (IOS_TOUCH) {
     if (e.touches.length !== 1 || !e.cancelable) return;
     const root = tabOfHash(location.hash || HOME) && currentTab && !isSplit(); // 탭 홈
     const own = !root && e.target.closest && e.target.closest('.own-swipe-back'); // 앱이 직접 '밀어서 뒤로'를 하는 화면: 폰의 뒤로 가기와 겹치지 않게
-    const L = (root || own) && p.clientX < 36, R = p.clientX > window.innerWidth - (root ? 36 : 22) && (root || fwdLeft);
-    if (!L && !R || (e.target.closest && e.target.closest('input, textarea, select, .story-viewer'))) return;
+    const L = (root || own || noHist()) && p.clientX < 36, R = p.clientX > window.innerWidth - (root ? 36 : 22) && (root || fwdLeft);
+    if (!L && !R || (e.target.closest && e.target.closest(L && noHist() ? 'select, input[type=range]' : 'input, textarea, select'))) return;
+    if (e.target.closest && e.target.closest('.story-viewer') && !(L && noHist())) return;
     e.preventDefault();
     const hs = e.target.closest && e.target.closest('.story-tray, .no-swipe-back, .mini-chips');
     let sc = e.target.closest && e.target.closest('.scroll, .messages, .sheet');
@@ -954,7 +955,11 @@ if (IOS_TOUCH) {
   document.addEventListener('touchend', (e) => {
     const k = g; g = null;
     if (!k) return;
-    if (!k.dir) { if (e.timeStamp - k.t < 500) { k.el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: k.x, clientY: k.y })); } return; }
+    if (!k.dir) { if (e.timeStamp - k.t < 500) { if (k.el.matches?.('input, textarea')) k.el.focus(); k.el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: k.x, clientY: k.y })); } return; }
+    if (k.dir === 'x' && k.x < 36 && k.lx - k.x > 70 && noHist()) { // 폰의 뒤로 가기 대신: 스토리를 왼쪽 끝에서 밀면 닫기
+      const x = k.el.closest && k.el.closest('.story-viewer') && document.querySelector('.story-viewer:not(.closing) .sv-x');
+      if (x) { x.click(); return; }
+    }
     if (k.dir !== 'y' || !k.sc || e.timeStamp - k.lt > 60) return;
     let v = k.v, last = performance.now(); // 손을 뗀 뒤 미끄러지는 느낌
     const run = (now) => { const dt = Math.min(34, now - last); last = now; k.sc.scrollTop += v * dt; v *= Math.pow(0.997, dt); if (Math.abs(v) > 0.03) glide = requestAnimationFrame(run); };
@@ -971,19 +976,27 @@ function go(hash, opts = {}) {
   navDir = tabOfHash(hash) && tabOfHash(cur) ? 'tab' : (opts.back || isHome(hash)) ? -1 : 1;
   if (isHome(hash)) {
     navStack.length = 0;
-    if (history.state && history.state.fromHome) history.back(); // 쌓인 기록 없이 메시지함으로
+    if (history.state && history.state.fromHome && !noHist()) history.back(); // 쌓인 기록 없이 메시지함으로
     else { history.replaceState(null, '', HOME); route(); }
     return;
   }
   if (!replace) navStack.push(cur);
-  if (isHome(cur)) history.pushState({ fromHome: true }, '', hash);
+  if (isHome(cur) && !noHist()) history.pushState({ fromHome: true }, '', hash);
   else history.replaceState({ fromHome: !!(history.state && history.state.fromHome) }, '', hash);
   route();
 }
 
 // 알림을 눌러 들어온 화면은 사용자가 직접 누르고 들어온 게 아니라서, 아이폰의 '밀어서 뒤로'가 이 화면의 앞 기록을 건너뛰고
 // 빈 페이지까지 가 버려요(흰 화면). 그래서 메시지함으로 돌아갈 때까지는 폰 대신 앱이 직접 왼쪽 끝 밀기를 처리해요.
+// 한 번 나왔다가 다시 들어가도 앞 기록은 여전히 믿을 수 없어서, 아이폰에서는 앱을 끌 때까지(새로고침 포함) 이 방식을 유지하고
+// 폰의 기록도 더 쌓지 않아요(noHist). 쌓인 기록이 없으니 빈 페이지로 넘어갈 일이 없어요.
 let autoEntry = false;
+try { autoEntry = IOS_TOUCH && (sessionStorage.getItem('auto_entry') === '1' || (!isHome(location.hash) && !history.state)); } catch { /* 무시 */ } // 뒤쪽 조건: 알림으로 막 열려서 아직 불러오는 중일 때도
+const noHist = () => autoEntry && IOS_TOUCH;
+function markAutoEntry() {
+  autoEntry = true;
+  if (IOS_TOUCH) try { sessionStorage.setItem('auto_entry', '1'); } catch { /* 무시 */ }
+}
 function guardAutoEntry(el) {
   if (!autoEntry || !IOS_TOUCH || offTarget || !el.classList?.contains('screen') || el.classList.contains('own-swipe-back') || isHome(location.hash || HOME) || tabOfHash(location.hash)) return;
   enableSwipeBack(el, goBack, () => navStack[navStack.length - 1] || HOME, { edge: true });
@@ -1774,7 +1787,7 @@ async function startApp(user) {
   window.addEventListener('hashchange', route);
   if (!isHome(location.hash)) {
     const target = location.hash;
-    autoEntry = true;
+    markAutoEntry();
     if (!IOS_TOUCH) { // 아이폰은 끼워 넣은 기록을 건너뛰니 넣지 않고, 뒤로 갈 때 앱이 메시지함을 바로 그려요
       history.replaceState(null, '', HOME);
       history.pushState({ fromHome: true }, '', target);
@@ -2532,7 +2545,7 @@ function route() {
   view.replaceChildren();
   if (swiped && oldEl) resetSlide(oldEl);
   const hash = location.hash || '#/';
-  if (isHome(hash)) { navStack.length = 0; autoEntry = false; }
+  if (isHome(hash)) { navStack.length = 0; if (!IOS_TOUCH) autoEntry = false; }
   // 집중모드 중에는 메시지 관련 화면만
   if (inFocus() && !FOCUS_OK.some((re) => re.test(hash))) { viewCleanup = viewFocusLock(hash); return; }
   const live = nextTab && tabLive.get(nextTab);
@@ -10114,7 +10127,7 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('message', (e) => {
     if (e.data && e.data.type === 'open' && typeof e.data.url === 'string' && me) {
       const u = e.data.url, m = u.match(/^#\/pin\/(cf|all)\/([\w-]+)$/);
-      if (isHome(location.hash || HOME) && !isHome(u)) autoEntry = true;
+      if (IOS_TOUCH || (isHome(location.hash || HOME) && !isHome(u))) markAutoEntry();
       if (m) openPin(m[2], m[1] === 'cf'); else go(u);
     }
   });
@@ -11794,7 +11807,7 @@ function openStoryViewer(groups, startGroup = 0, opts = {}) {
   // 기록 한 칸 쌓기: 이때 '앞으로 가기' 기록(예: 방금 나온 DM)도 지워져서, 옆으로 쓸어도 DM이 나오지 않아요.
   // 뒤로 가기 제스처를 하면 스토리만 닫혀요.
   let closedByPop = false;
-  try { history.pushState({ ...(history.state || {}), sv: true }, '', location.href); } catch { /* 무시 */ }
+  if (!noHist()) try { history.pushState({ ...(history.state || {}), sv: true }, '', location.href); } catch { /* 무시 */ }
   const onPop = () => { if (!closed && !svBackPending) { closedByPop = true; close(); } };
   window.addEventListener('popstate', onPop);
 
