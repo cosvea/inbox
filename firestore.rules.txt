@@ -137,10 +137,16 @@ service cloud.firestore {
           && d.mpos.k in ['pill', 'card']));
     }
     function storyPath(sid) { return /databases/$(database)/documents/stories/$(sid); }
-    function canSeeStory(st) {
+    function canListStory(st) {
       return request.auth.uid == st.author
         || (st.public == true && st.closeFriends == false)
         || request.auth.uid in st.audience;
+    }
+    // open: 공개 계정이 몇 사람에게만 숨긴 스토리 → 숨긴 사람·차단한 사람만 빼고 누구나
+    function canSeeStory(st) {
+      return canListStory(st)
+        || (st.get('open', false) == true && st.closeFriends == false
+          && !hidesStoryFrom(st.author, request.auth.uid) && !blockedBy(st.author));
     }
     function validOpt(p, i) { return p.o.size() <= i || (p.o[i] is string && p.o[i].size() > 0 && p.o[i].size() <= 24); }
     function validPoll(p) {
@@ -166,10 +172,19 @@ service cloud.firestore {
         && request.resource.data.uids is list && request.resource.data.uids.size() <= 500;
     }
 
+    // 숨긴 사람만 빼고 모두 볼 수 있는 스토리 번호 목록
+    match /storyOpen/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || (!isPrivate(uid) && !hidesStoryFrom(uid, request.auth.uid) && !blockedBy(uid)));
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['ids']) && request.resource.data.ids is list && request.resource.data.ids.size() <= 100;
+      allow delete: if signedIn() && request.auth.uid == uid;
+    }
+
     match /stories/{sid} {
-      allow read: if signedIn() && canSeeStory(resource.data);
+      allow get: if signedIn() && canSeeStory(resource.data);
+      allow list: if signedIn() && canListStory(resource.data);
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['author', 'caption', 'closeFriends', 'public', 'audience', 'createdAt', 'expiresAt', 'w', 'h', 'capX', 'capY', 'poll', 'video', 'music', 'mpos'])
+        && request.resource.data.keys().hasOnly(['author', 'caption', 'closeFriends', 'public', 'audience', 'createdAt', 'expiresAt', 'w', 'h', 'capX', 'capY', 'poll', 'video', 'music', 'mpos', 'open'])
         // 음악 스티커 (노래 번호·제목·자리만, 음악 파일은 저장하지 않아요)
         && validStoryMusic(request.resource.data)
         // 동영상 스토리: 30초까지 (영상 조각은 tmedia/{스토리id}_{번호})
@@ -185,7 +200,9 @@ service cloud.firestore {
         && request.resource.data.get('capX', 0.5) is number && request.resource.data.get('capX', 0.5) >= 0 && request.resource.data.get('capX', 0.5) <= 1
         && request.resource.data.get('capY', 0.5) is number && request.resource.data.get('capY', 0.5) >= 0 && request.resource.data.get('capY', 0.5) <= 1
         && request.resource.data.author == request.auth.uid
-        // 공개 계정의 일반 스토리만 public (숨긴 사람이 있으면 팔로워 전용)
+        // 공개 계정의 일반 스토리만 public, 숨긴 사람이 있으면 대신 open
+        && request.resource.data.get('open', false) is bool
+        && (request.resource.data.get('open', false) == false || (request.resource.data.public == false && !isPrivate(request.auth.uid) && request.resource.data.closeFriends == false))
         && request.resource.data.public is bool
         && (request.resource.data.public == false || (!isPrivate(request.auth.uid) && request.resource.data.closeFriends == false))
         && storyHideOk(request.auth.uid, request.resource.data)
@@ -199,8 +216,10 @@ service cloud.firestore {
         && request.resource.data.expiresAt < request.time + duration.value(25, 'h');
       // 올려 둔 스토리는 팔로워 전용으로 돌리거나, 볼 수 있는 사람을 빼는 것만 가능 (새로 넣는 건 안 됨)
       allow update: if signedIn() && resource.data.author == request.auth.uid
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['public', 'audience'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['public', 'audience', 'open'])
         && request.resource.data.public == false
+        // open은 원래 모두에게 공개였던 스토리만
+        && (request.resource.data.get('open', false) == false || (request.resource.data.open == true && resource.data.closeFriends == false && (resource.data.public == true || resource.data.get('open', false) == true)))
         && request.resource.data.audience is list && resource.data.audience.hasAll(request.resource.data.audience);
       allow delete: if signedIn() && resource.data.author == request.auth.uid;
 
