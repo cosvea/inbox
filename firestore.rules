@@ -151,6 +151,21 @@ service cloud.firestore {
         && p.x is number && p.x >= 0 && p.x <= 1 && p.y is number && p.y >= 0 && p.y <= 1
         && p.s is number && p.s >= 0.2 && p.s <= 1 && p.r is number && p.r >= -4 && p.r <= 4;
     }
+    // 스토리 숨기기: 내 스토리·하이라이트를 못 보게 할 사람 (목록은 나만 볼 수 있어요)
+    function storyHidePath(uid) { return /databases/$(database)/documents/storyHide/$(uid); }
+    function hidesStoryFrom(owner, uid) { return exists(storyHidePath(owner)) && uid in get(storyHidePath(owner)).data.uids; }
+    // 숨긴 사람이 있으면: 전체 공개로 올릴 수 없고, 볼 사람 목록에 숨긴 사람이 들어갈 수 없음
+    function storyHideOk(uid, st) {
+      return !exists(storyHidePath(uid)) || get(storyHidePath(uid)).data.uids.size() == 0
+        || (st.public == false && !st.audience.hasAny(get(storyHidePath(uid)).data.uids));
+    }
+    match /storyHide/{uid} {
+      allow read, delete: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['uids'])
+        && request.resource.data.uids is list && request.resource.data.uids.size() <= 500;
+    }
+
     match /stories/{sid} {
       allow read: if signedIn() && canSeeStory(resource.data);
       allow create: if signedIn()
@@ -170,8 +185,10 @@ service cloud.firestore {
         && request.resource.data.get('capX', 0.5) is number && request.resource.data.get('capX', 0.5) >= 0 && request.resource.data.get('capX', 0.5) <= 1
         && request.resource.data.get('capY', 0.5) is number && request.resource.data.get('capY', 0.5) >= 0 && request.resource.data.get('capY', 0.5) <= 1
         && request.resource.data.author == request.auth.uid
-        // 공개 계정의 일반 스토리만 public
-        && request.resource.data.public == (!isPrivate(request.auth.uid) && request.resource.data.closeFriends == false)
+        // 공개 계정의 일반 스토리만 public (숨긴 사람이 있으면 팔로워 전용)
+        && request.resource.data.public is bool
+        && (request.resource.data.public == false || (!isPrivate(request.auth.uid) && request.resource.data.closeFriends == false))
+        && storyHideOk(request.auth.uid, request.resource.data)
         && request.resource.data.caption is string && request.resource.data.caption.size() <= 200
         && request.resource.data.closeFriends is bool
         && request.resource.data.audience is list && request.resource.data.audience.size() <= 1000
@@ -180,10 +197,11 @@ service cloud.firestore {
         && request.resource.data.expiresAt is timestamp
         && request.resource.data.expiresAt > request.time + duration.value(23, 'h')
         && request.resource.data.expiresAt < request.time + duration.value(25, 'h');
-      // 비공개 계정으로 바꾸면 올려 둔 스토리를 팔로워 전용으로 돌릴 수 있음
+      // 올려 둔 스토리는 팔로워 전용으로 돌리거나, 볼 수 있는 사람을 빼는 것만 가능 (새로 넣는 건 안 됨)
       allow update: if signedIn() && resource.data.author == request.auth.uid
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['public'])
-        && request.resource.data.public == false;
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['public', 'audience'])
+        && request.resource.data.public == false
+        && request.resource.data.audience is list && resource.data.audience.hasAll(request.resource.data.audience);
       allow delete: if signedIn() && resource.data.author == request.auth.uid;
 
       // 스토리 사진 (목록을 빠르게 불러오도록 따로 저장)
@@ -348,6 +366,7 @@ service cloud.firestore {
       return request.auth.uid == owner
         || ((!isPrivate(owner) || acceptedFollower(request.auth.uid, owner)) && !blockedBy(owner));
     }
+    function canSeeHighlightsOf(owner) { return canSeeProfileOf(owner) && (request.auth.uid == owner || !hidesStoryFrom(owner, request.auth.uid)); }
     match /highlights/{owner}/list/{hid} {
       function validHl(d) {
         return d.keys().hasOnly(['title', 'cover', 'count', 'createdAt', 'updatedAt'])
@@ -356,7 +375,7 @@ service cloud.firestore {
           && d.count is int && d.count >= 0 && d.count <= 100
           && d.updatedAt == request.time;
       }
-      allow read: if signedIn() && canSeeProfileOf(owner);
+      allow read: if signedIn() && canSeeHighlightsOf(owner);
       allow create: if signedIn() && request.auth.uid == owner
         && validHl(request.resource.data) && request.resource.data.createdAt == request.time;
       allow update: if signedIn() && request.auth.uid == owner
@@ -364,7 +383,7 @@ service cloud.firestore {
       allow delete: if signedIn() && request.auth.uid == owner;
 
       match /items/{iid} {
-        allow read: if signedIn() && canSeeProfileOf(owner);
+        allow read: if signedIn() && canSeeHighlightsOf(owner);
         allow create: if signedIn() && request.auth.uid == owner
           && request.resource.data.keys().hasOnly(['caption', 'capX', 'capY', 'w', 'h', 'at', 'addedAt', 'music', 'mpos'])
           && validStoryMeta(request.resource.data)
@@ -372,7 +391,7 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if signedIn() && request.auth.uid == owner;
         match /media/{mid} {
-          allow read: if signedIn() && canSeeProfileOf(owner);
+          allow read: if signedIn() && canSeeHighlightsOf(owner);
           allow create: if signedIn() && request.auth.uid == owner
             && request.resource.data.keys().hasOnly(['image'])
             && request.resource.data.image is string && request.resource.data.image.size() <= 900000;
