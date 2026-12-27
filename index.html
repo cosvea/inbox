@@ -4,9 +4,9 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />
   <title>inbox</title>
-  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#f1f5f0" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#16a34a" id="launch-theme" />
-  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#0c100d" media="(prefers-color-scheme: dark)" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <!-- 아이폰 홈 화면 앱: 다이나믹 아일랜드 양옆(상태 표시줄)까지 앱 화면으로 꽉 채움 -->
@@ -47,7 +47,7 @@
         de.dataset.scheme = p;
         var dark = p === 'dark' || (p === 'system' && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
         document.querySelectorAll('meta[name="theme-color"][media]').forEach(function (m) {
-          m.content = p === 'system' ? (/dark/.test(m.media) ? '#000000' : '#ffffff') : (dark ? '#000000' : '#ffffff');
+          m.content = p === 'system' ? (/dark/.test(m.media) ? '#0c100d' : '#f1f5f0') : (dark ? '#0c100d' : '#f1f5f0');
         });
       }
       window.__applyScheme = apply;

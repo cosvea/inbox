@@ -192,8 +192,8 @@ function liquidGlassPref() { return lsGet(LG_KEY) || 'auto'; }
 // =====================================================================
 const UI_KEY = 'uiTheme';
 const UI_THEMES = [
-  { id: 'insta', name: t("기본"), desc: t("깔끔하고 단정하게"),
-    pv: { bg: '#ffffff', head: '#ffffff', fg: '#111', other: '#efeff2', me: 'linear-gradient(135deg,#16a34a,#8fd630)', meFg: '#fff', font: 'inherit', r: '18px', border: 'none' } },
+  { id: 'insta', name: t("기본"), desc: t("말랑하고 포근하게"),
+    pv: { bg: '#f1f5f0', head: '#f1f5f0', fg: '#16211a', other: '#ffffff', me: '#12994b', meFg: '#fff', font: 'inherit', r: '14px', border: 'none' } },
   { id: 'y2k', name: 'Y2K', desc: t("반짝이는 크롬 · 홀로그램"),
     pv: { bg: 'linear-gradient(160deg,#ffd6f5,#dfe6ff 50%,#d9fff1)', head: 'rgba(255,255,255,.55)', fg: '#3b0764', other: 'linear-gradient(180deg,#fff,#dfe4ff)', me: 'linear-gradient(180deg,#ff9be6,#ff2fb3 55%,#c026d3)', meFg: '#fff', font: "'Jua',sans-serif", r: '20px', border: '1.5px solid #fff' } },
   { id: 'dot', name: t("도트"), desc: t("레트로 픽셀 게임"),
@@ -453,7 +453,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '17.22';
+const APP_VERSION = '17.23';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -766,7 +766,7 @@ function nickOf(c, u) {
 
 // 채팅방 테마 (기본 초록 + 8개)
 const CHAT_THEMES = [
-  { id: 'green', name: t("기본"), me: 'linear-gradient(135deg, #16a34a 0%, #4cb83a 55%, #8fd630 100%)' },
+  { id: 'green', name: t("기본"), me: 'var(--me-default, #12994b)', meDark: 'var(--me-default-dark, #1a8f4a)' },
   { id: 'ocean', name: t("바다"), me: 'linear-gradient(135deg, #2563eb 0%, #0ea5e9 100%)', bg: 'linear-gradient(180deg, #e0f2fe, #f0f9ff)', bgDark: 'linear-gradient(180deg, #0b1d2e, #060d16)', accent: '#2563eb', accentDark: '#38bdf8' },
   { id: 'lavender', name: t("라벤더"), me: 'linear-gradient(135deg, #7c3aed 0%, #c084fc 100%)', bg: 'linear-gradient(180deg, #f3e8ff, #faf5ff)', bgDark: 'linear-gradient(180deg, #1b1230, #0c0816)', accent: '#7c3aed', accentDark: '#c084fc' },
   { id: 'sunset', name: t("노을"), me: 'linear-gradient(135deg, #f97316 0%, #ec4899 100%)', bg: 'linear-gradient(180deg, #ffedd5, #fce7f3)', bgDark: 'linear-gradient(180deg, #2a160c, #1f0b17)', accent: '#ea580c', accentDark: '#fb923c' },
@@ -1974,6 +1974,7 @@ const ROUTES = [
   [/^#\/settings\/(\w+)$/, (m) => viewSettingsPage(m[1])],
   [/^#\/delete-account$/, () => viewDeleteAccount()],
   [/^#\/close-friends$/, () => viewCloseFriends()],
+  [/^#\/story-hide$/, () => viewStoryHide()],
   [/^#\/blocked$/, () => viewBlockedList()],
 ];
 
@@ -3006,15 +3007,15 @@ function viewInbox() {
   const inboxHeader = header({
       left: h('div', { class: 'hdr-side' }, h('button', { class: 'icon-btn ui-theme-btn', 'aria-label': t("스타일"), onclick: openUiThemePicker, html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.7 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.8-1.7 1.8-1.7H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/><circle cx="7.5" cy="11" r="1.2" fill="currentColor" stroke="none"/><circle cx="10.5" cy="7.3" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="7.5" r="1.2" fill="currentColor" stroke="none"/></svg>' })),
       titleEl: h('div', { class: 'title big center' }, h('span', { class: 'shimmer' }, me.username)),
-      // 인스타처럼 알림(하트)을 홈 화면 위쪽으로
+    // 알림(종)은 홈 화면 위쪽에
       right: h('div', { class: 'hdr-btns hdr-side right' },
-        h('button', { class: 'icon-btn act-btn', 'aria-label': t("알림"), onclick: () => go('#/activity') }, icon('heart'), h('span', { class: 'badge', id: 'badge-activity' })),
+        h('button', { class: 'icon-btn act-btn', 'aria-label': t("알림"), onclick: () => go('#/activity') }, h('span', { style: 'display:contents', html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.500 2h-15z"/><path d="M10 20.500a2 2 0 0 0 4 0"/></svg>' }), h('span', { class: 'badge', id: 'badge-activity' })),
         h('button', { class: 'icon-btn', 'aria-label': t("새 메시지"), onclick: () => go('#/new') }, icon('edit'))),
     });
   inboxHeader.classList.add('center-hdr');
-  mount(h('div', { class: 'screen' }, inboxHeader, list));
+  mount(h('div', { class: 'screen inbox-screen' }, inboxHeader, list));
   // 스토리·검색창도 목록과 함께 스크롤 → 스토리 영역에서 당겨도 새로고침 (인스타그램처럼)
-  const listBody = h('div', {});
+  const listBody = h('div', { class: 'inbox-list' });
   const focusBar = h('div', { class: 'focus-bar', style: 'display:none' });
   const updFocusBar = () => {
     if (!inFocus()) { focusBar.style.display = 'none'; return; }
@@ -8700,7 +8701,7 @@ function viewProfile(param, initialTab = 'wall') {
   setTabs(isMe ? 'me' : null);
   const body = h('div', { class: 'scroll' });
   const headerSlot = h('div', { style: 'display:contents' });
-  mount(h('div', { class: 'screen' }, headerSlot, body));
+  mount(h('div', { class: 'screen profile-screen' }, headerSlot, body));
   enablePullToRefresh(body);
   const unsubs = [];
   let user = null;
@@ -9206,6 +9207,7 @@ const SET_IC = {
   lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
   star: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>',
   block: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/></svg>',
+  eyeOff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 6.200A9.300 9.300 0 0112 6c5.500 0 9 6 9 6a15 15 0 01-2.600 3.200M6.500 7.700A15.500 15.500 0 003 12s3.500 6 9 6a8.800 8.800 0 004.100-1M9.900 9.900a3 3 0 004.200 4.200M4 4l16 16"/></svg>',
   dot: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none"/></svg>',
   bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>',
   palette: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5a8.5 8.5 0 1 0 0 17c1.2 0 1.8-.8 1.8-1.7 0-1.2-1-1.6-1-2.6 0-1 .8-1.7 1.8-1.7h2.2a3.7 3.7 0 0 0 3.7-3.7C20.5 7 16.7 3.5 12 3.5z"/><circle cx="7.8" cy="11" r="1.1" fill="currentColor"/><circle cx="10.5" cy="7.5" r="1.1" fill="currentColor"/><circle cx="14.8" cy="7.6" r="1.1" fill="currentColor"/></svg>',
@@ -9233,6 +9235,7 @@ function settingsGroups() {
     { title: t("내 콘텐츠를 볼 수 있는 사람"), items: [
       { ic: 'lock', label: t("계정 공개 범위"), value: me.isPrivate ? t("비공개") : t("공개"), keys: t("비공개 계정 공개 팔로우 승인"), href: '#/settings/privacy' },
       { ic: 'star', label: t("친한 친구"), keys: t("스토리"), href: '#/close-friends' },
+      { ic: 'eyeOff', label: t("스토리 숨기기"), sub: t("내 스토리를 못 보게 할 사람"), keys: t("스토리 하이라이트 숨김 가리기 안 보이게"), href: '#/story-hide' },
       { ic: 'block', label: t("차단된 계정"), value: myBlocks.size ? String(myBlocks.size) : '', keys: t("차단 해제"), href: '#/blocked' },
     ] },
     { title: t("다른 사람과의 상호작용"), items: [
@@ -10242,6 +10245,7 @@ async function deleteAccount(password, onProgress = () => {}) {
   // 4-2) 인증 이메일 목록에서 빼기 (다른 계정이 이 이메일을 쓸 수 있게)
   try { if (user.email) await deleteDoc(doc(db, 'emails', await emailHash(user.email))); } catch { /* 무시 */ }
   try { await deleteDoc(doc(db, 'focusLog', uid)); } catch { /* 무시 */ }
+  try { await deleteDoc(doc(db, 'storyHide', uid)); } catch { /* 무시 */ }
   try { const mm = await getDocs(collection(db, 'memos', uid, 'items')); await runInBatches(mm.docs.map((d) => (b) => b.delete(d.ref))); } catch { /* 무시 */ }
   try { const sv = await getDocs(collection(db, 'saves', uid, 'items')); await runInBatches(sv.docs.map((d) => (b) => b.delete(d.ref))); } catch { /* 무시 */ }
   try { const nf = await getDocs(collection(db, 'notifs', uid, 'items')); await runInBatches(nf.docs.map((d) => (b) => b.delete(d.ref))); } catch { /* 무시 */ }
@@ -10398,37 +10402,111 @@ function storyRing(content, kind) {
   return h('div', { class: `story-ring ${kind}` }, h('div', { class: 'story-gap' }, content));
 }
 
+// 스토리 카드 묶음: 친구 스토리가 뒤로 겹겹이 쌓이고, 옆으로 밀면 맨 앞 카드가 빠지면서 다음 카드가 나와요 (끝나면 처음으로)
+const storyCardImg = new Map(); // 스토리 id → 사진 (한 번 받은 건 다시 받지 않음)
+function loadStoryCard(st) {
+  if (!storyCardImg.has(st.id)) {
+    if (storyCardImg.size > 40) storyCardImg.delete(storyCardImg.keys().next().value);
+    storyCardImg.set(st.id, getDoc(doc(db, 'stories', st.id, 'media', 'main')).then((d) => (d.exists() ? d.data().image : null)).catch(() => { storyCardImg.delete(st.id); return null; }));
+  }
+  return storyCardImg.get(st.id);
+}
+const STORY_PLUS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 6v12M6 12h12"/></svg>';
 function renderStoryTray(tray) {
   const groups = storyGroups();
   const mine = myStories.filter(storyAlive);
   const seen = getSeenStories();
-  const items = [];
+  const sig = JSON.stringify([me.username, (me.photo || '').length, mine.map((s) => [s.id, seen.has(s.id)]), groups.map((g) => [g.uid, g.unseen, g.unseenCF, g.stories.map((s) => s.id)])]);
+  if (tray._sig === sig) return; // 바뀐 게 없으면 그대로 (밀던 자리 유지)
+  tray._sig = sig;
+  tray._stop?.();
+  const paint = (el, st) => loadStoryCard(st).then((src) => { if (src) { el.style.backgroundImage = `url("${src}")`; el.classList.add('has-img'); } });
 
   // 내 스토리
-  const myKind = !mine.length ? 'none'
-    : mine.some((st) => !seen.has(st.id) && st.closeFriends) ? 'purple'
-      : mine.some((st) => !seen.has(st.id)) ? 'green' : 'seen';
-  const myAv = h('div', { class: 'story-av-wrap' },
-    storyRing(avatar(me, 58), myKind),
-    h('button', { class: 'story-add', 'aria-label': t("스토리 추가"), onclick: (e) => { e.stopPropagation(); openStoryComposer(); },
-      html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 6.5v11M6.5 12h11"/></svg>' }));
-  items.push(h('button', {
-    class: 'story-item', onclick: () => (mine.length ? openStoryViewer([{ uid: me.uid, stories: mine }], 0) : openStoryComposer()),
-  }, myAv, h('div', { class: 'story-name' }, t("내 스토리"))));
+  const n = groups.length;
+  const myKind = !mine.length ? 'none' : mine.some((st) => !seen.has(st.id) && st.closeFriends) ? 'purple' : mine.some((st) => !seen.has(st.id)) ? 'green' : 'seen';
+  const myBg = h('i', { class: 'sd-bg' });
+  if (mine.length) paint(myBg, mine[mine.length - 1]);
+  const my = h('div', { class: 'sd-mine' + (mine.length ? ' has' : '') + (n ? '' : ' wide') },
+    h('button', { class: 'sd-mine-main', 'aria-label': t("내 스토리"), onclick: () => (mine.length ? openStoryViewer([{ uid: me.uid, stories: mine }], 0) : openStoryComposer()) },
+      myBg, storyRing(avatar(me, 38), myKind), h('span', { class: 'sd-mine-t' }, t("내 스토리"), n ? null : h('small', {}, t("오늘의 순간을 올려 보세요")))),
+    h('button', { class: 'sd-add', 'aria-label': t("스토리 추가"), onclick: () => openStoryComposer(), html: STORY_PLUS }));
+  if (!n) { tray.replaceChildren(my); return; }
 
-  groups.forEach((g, i) => {
-    const kind = g.unseenCF ? 'purple' : g.unseen ? 'green' : 'seen';
-    const avSlot = h('div', { style: 'width:58px;height:58px' });
-    const nameEl = h('div', { class: 'story-name' + (g.unseen ? '' : ' seen') }, ' ');
-    getUser(g.uid).then((u) => { avSlot.replaceChildren(avatar(u, 58)); nameEl.textContent = u.username; });
-    items.push(h('button', { class: 'story-item', onclick: () => openStoryViewer(groups, i) },
-      h('div', { class: 'story-av-wrap' }, storyRing(avSlot, kind)), nameEl));
+  // 친구 스토리 카드
+  const deck = h('div', { class: 'sd-deck' });
+  const cards = groups.map((g, i) => {
+    const bg = h('i', { class: 'sd-bg' }), av = h('div', { class: 'sd-av' }), name = h('b', {}, ' ');
+    const last = g.stories.find((s) => !seen.has(s.id)) || g.stories[g.stories.length - 1];
+    const cnt = g.stories.filter((s) => !seen.has(s.id)).length;
+    const el = h('button', { class: 'sd-card' + (g.unseen ? '' : ' seen'), type: 'button' }, bg, h('i', { class: 'sd-shade' }), av,
+      h('span', { class: 'sd-txt' }, name, h('small', {}, !g.unseen ? timeAgo(last.createdAt) : g.unseenCF ? t("친한 친구 스토리") : tt("새 스토리 {0}개", cnt))));
+    getUser(g.uid).then((u) => {
+      av.replaceChildren(storyRing(avatar(u, 30), g.unseenCF ? 'purple' : g.unseen ? 'green' : 'seen'));
+      name.textContent = u.displayName || u.username; el.setAttribute('aria-label', name.textContent);
+    });
+    el.addEventListener('click', () => { if (!moved) openStoryViewer(groups, i); });
+    return { el, load: () => { if (!el._ld) { el._ld = 1; paint(bg, last); } } };
   });
+  deck.append(...cards.map((c) => c.el));
+  tray.replaceChildren(my, deck);
 
-  // 스크롤 위치 유지
-  const x = tray.scrollLeft;
-  tray.replaceChildren(...items);
-  tray.scrollLeft = x;
+  const loop = n > 2, peek = Math.min(n - 1, 3), GAP = 44;
+  let pos = 0, raf = 0, moved = false, W = 0;
+  const draw = () => {
+    W = deck.clientWidth || W; if (!W) return;
+    const cw = Math.min(W - peek * GAP, 280); // 넓은 화면에서는 카드가 너무 옆으로 퍼지지 않게
+    cards.forEach((c, i) => {
+      let k = i - pos; // 0 = 맨 앞, 양수 = 뒤, 음수 = 왼쪽으로 빠지는 중
+      if (loop) { k = ((k % n) + n) % n; if (k > n - 1) k -= n; }
+      const out = k < 0, vis = k > -1 && k < peek + 1, st = c.el.style;
+      st.visibility = vis ? '' : 'hidden'; if (!vis) return;
+      if (k < peek + 1) c.load();
+      const s = out ? 1 : 1 - 0.085 * k;
+      const x = out ? k * (cw + 60) : cw + GAP * Math.min(k, peek) - cw * s;
+      st.width = `${cw}px`; st.zIndex = String(50 - Math.round(k * 10));
+      st.transform = `translate3d(${x.toFixed(1)}px,0,0) scale(${s.toFixed(4)})${out ? ` rotate(${(k * 4).toFixed(2)}deg)` : ''}`;
+      st.opacity = String(out ? Math.max(0, Math.min(1, (1 + k) * 2.2)) : k > peek ? Math.max(0, 1 - (k - peek) * 2) : 1);
+      st.setProperty('--near', String(Math.max(0, 1 - Math.abs(k) * 1.6).toFixed(3)));
+      st.setProperty('--far', String(Math.max(0, Math.min(k, 3) * 0.1).toFixed(3)));
+    });
+  };
+  const settle = (to) => {
+    cancelAnimationFrame(raf);
+    if (REDUCED()) { pos = to; draw(); return; }
+    let v = 0, last = performance.now();
+    const step = (now) => { // 살짝 통통한 용수철
+      const dt = Math.min(0.032, (now - last) / 1000); last = now;
+      v += ((to - pos) * 210 - v * 23) * dt; pos += v * dt;
+      if (Math.abs(to - pos) < 0.002 && Math.abs(v) < 0.02) { pos = loop ? ((to % n) + n) % n : to; draw(); return; }
+      draw(); raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+  };
+  let sx = 0, sy = 0, p0 = 0, mode = '', lx = 0, lt = 0, vx = 0;
+  deck.addEventListener('pointerdown', (e) => { if (n < 2 || e.button > 0) return; cancelAnimationFrame(raf); sx = lx = e.clientX; sy = e.clientY; p0 = pos; mode = 'wait'; moved = false; vx = 0; lt = e.timeStamp; });
+  deck.addEventListener('pointermove', (e) => {
+    if (!mode) return;
+    const dx = e.clientX - sx;
+    if (mode === 'wait') { if (Math.abs(dx) < 7) return; if (Math.abs(e.clientY - sy) > Math.abs(dx)) { mode = ''; settle(Math.round(pos)); return; } mode = 'drag'; moved = true; try { deck.setPointerCapture(e.pointerId); } catch { /* 무시 */ } }
+    const dt = e.timeStamp - lt; if (dt > 0) { vx = vx * 0.6 + ((e.clientX - lx) / dt) * 0.4; lx = e.clientX; lt = e.timeStamp; }
+    pos = p0 - dx / Math.max(120, (W - peek * GAP) * 0.9);
+    if (!loop) pos = pos < 0 ? pos * 0.25 : pos > n - 1 ? n - 1 + (pos - n + 1) * 0.25 : pos;
+    draw();
+  });
+  const end = () => {
+    if (!mode) return; const drag = mode === 'drag'; mode = '';
+    let to = Math.round(pos);
+    if (drag && Math.abs(vx) > 0.3) to = vx < 0 ? Math.floor(p0) + 1 : Math.ceil(p0) - 1;
+    if (!loop) to = Math.max(0, Math.min(n - 1, to));
+    if (drag && to !== Math.round(p0)) haptic();
+    settle(to); setTimeout(() => { moved = false; }, 60);
+  };
+  deck.addEventListener('pointerup', end); deck.addEventListener('pointercancel', end);
+  deck.addEventListener('focusin', (e) => { const i = cards.findIndex((c) => c.el === e.target); if (i >= 0 && !mode && e.target.matches(':focus-visible')) settle(i); });
+  const ro = new ResizeObserver(draw); ro.observe(deck);
+  tray._stop = () => { cancelAnimationFrame(raf); ro.disconnect(); };
+  draw();
 }
 
 // ---------------------------------------------------------------------
@@ -11373,7 +11451,7 @@ async function openStoryComposer() {
     h('div', { class: 'sc-top se-top' }, h('button', { class: 'sc-close', 'aria-label': t("닫기"), onclick: tryClose }, '✕'), tools),
     drawBar,
     h('div', { class: 'sc-bottom se-bottom' }, strip, h('div', { class: 'se-share' }, btnAll, btnCF),
-      h('a', { class: 'sc-cf-link se-cf', href: '#/close-friends', onclick: close }, t("친한 친구 목록 편집"))),
+      h('div', { class: 'se-links' }, h('a', { class: 'sc-cf-link se-cf', href: '#/close-friends', onclick: close }, t("친한 친구 목록 편집")), h('a', { class: 'sc-cf-link se-cf', href: '#/story-hide', onclick: close }, t("스토리 숨기기")))),
   );
   document.body.append(root);
   window.addEventListener('resize', layout);
@@ -11461,22 +11539,14 @@ async function fillMeta(meta) {
   return { ...meta, w: 1080, h: 1920, thumb };
 }
 async function postVideoStory(file, meta, caption, closeFriends, onPct, mus = null) {
-  const followerUids = followers.map((f) => f.follower);
-  let audience = followerUids;
-  if (closeFriends) {
-    const cf = await getDoc(doc(db, 'closeFriends', me.uid));
-    const list = cf.exists() ? (cf.data().uids || []) : [];
-    audience = list.filter((u) => followerUids.includes(u));
-    if (!audience.length) throw new Error(t("친한 친구 목록이 비어 있어요. 먼저 친한 친구를 골라 주세요."));
-  }
+  const who = await storyAudience(closeFriends); // 팔로워 전체 또는 친한 친구, 숨긴 사람은 빼고
   const ref = doc(collection(db, 'stories'));
   const n = await uploadChunks(collection(db, 'tmedia'), ref.id, file, onPct);
   videoBlobCache.set(ref.id, file);
   const b = writeBatch(db);
   b.set(ref, {
     author: me.uid, caption: caption.slice(0, 200), closeFriends: !!closeFriends,
-    public: !me.isPrivate && !closeFriends,
-    audience: audience.slice(0, 1000), createdAt: serverTimestamp(),
+    public: who.public, audience: who.audience, createdAt: serverTimestamp(),
     expiresAt: new Date(Date.now() + 24 * 3600 * 1000), w: meta.w || 0, h: meta.h || 0,
     capX: 0.5, capY: 0.78, ...(mus || {}),
     video: { n, size: file.size, type: String(file.type).slice(0, 120), dur: Math.round((meta.dur || 0) * 10) / 10 },
@@ -11491,21 +11561,12 @@ async function postVideoStory(file, meta, caption, closeFriends, onPct, mus = nu
 }
 
 async function postStory(img, caption, closeFriends, pos = { x: 0.5, y: 0.5 }, poll = null, mus = null) {
-  // 볼 수 있는 사람 정하기: 팔로워 전체 또는 친한 친구(그중 지금도 팔로워인 사람)
-  const followerUids = followers.map((f) => f.follower);
-  let audience = followerUids;
-  if (closeFriends) {
-    const cf = await getDoc(doc(db, 'closeFriends', me.uid));
-    const list = cf.exists() ? (cf.data().uids || []) : [];
-    audience = list.filter((u) => followerUids.includes(u));
-    if (!audience.length) throw new Error(t("친한 친구 목록이 비어 있어요. 먼저 친한 친구를 골라 주세요."));
-  }
+  const who = await storyAudience(closeFriends); // 팔로워 전체 또는 친한 친구, 숨긴 사람은 빼고
   const ref = doc(collection(db, 'stories'));
   const b = writeBatch(db);
   b.set(ref, {
     author: me.uid, caption: caption.slice(0, 200), closeFriends: !!closeFriends,
-    public: !me.isPrivate && !closeFriends,
-    audience: audience.slice(0, 1000), createdAt: serverTimestamp(),
+    public: who.public, audience: who.audience, createdAt: serverTimestamp(),
     expiresAt: new Date(Date.now() + 24 * 3600 * 1000), w: img.w, h: img.h,
     capX: Math.round(pos.x * 1000) / 1000, capY: Math.round(pos.y * 1000) / 1000,
     ...(poll ? { poll } : {}), ...(mus || {}),
@@ -12491,6 +12552,85 @@ async function sendDirectMessage(otherUid, text, extra = {}) {
   b.set(doc(collection(convRef, 'messages')), { senderId: me.uid, text: text.slice(0, MAX_TEXT), createdAt: now, ...(extra.story ? { story: extra.story } : {}) });
   await b.commit();
   notifyServer({ type: 'message', convId: cid });
+}
+
+// ---------------------------------------------------------------------
+//  스토리 숨기기: 내 스토리·하이라이트를 못 보게 할 사람 (storyHide/{나}, 나만 볼 수 있음)
+//  - 숨긴 사람이 있으면 스토리를 '팔로워 전용'으로 올려요. 그래야 숨긴 사람이 프로필로 들어와도 못 봐요 (보안 규칙에서도 확인)
+// ---------------------------------------------------------------------
+let storyHideCache = null; // { uid, set }
+async function loadStoryHide(fresh = false) {
+  if (!fresh && storyHideCache?.uid === me.uid) return storyHideCache.set;
+  const uid = me.uid;
+  const d = await getDoc(doc(db, 'storyHide', uid));
+  storyHideCache = { uid, set: new Set(d.exists() ? (d.data().uids || []) : []) };
+  return storyHideCache.set;
+}
+async function setStoryHide(next) {
+  const uids = [...next].slice(0, 500), added = new Set(uids);
+  await setDoc(doc(db, 'storyHide', me.uid), { uids });
+  storyHideCache = { uid: me.uid, set: added };
+  if (!uids.length) return;
+  // 이미 올려 둔 스토리에서도 바로 빼요
+  await Promise.all(myStories.filter((st) => st.public || (st.audience || []).some((u) => added.has(u)))
+    .map((st) => updateDoc(doc(db, 'stories', st.id), { public: false, audience: (st.audience || []).filter((u) => !added.has(u)) })));
+}
+// 스토리를 올릴 때: 볼 수 있는 사람과 공개 여부
+async function storyAudience(closeFriends) {
+  const followerUids = followers.map((f) => f.follower);
+  const hide = await loadStoryHide(true);
+  let audience = followerUids;
+  if (closeFriends) {
+    const cf = await getDoc(doc(db, 'closeFriends', me.uid));
+    const list = cf.exists() ? (cf.data().uids || []) : [];
+    audience = list.filter((u) => followerUids.includes(u));
+    if (!audience.length) throw new Error(t("친한 친구 목록이 비어 있어요. 먼저 친한 친구를 골라 주세요."));
+  }
+  return { audience: audience.filter((u) => !hide.has(u)).slice(0, 1000), public: !me.isPrivate && !closeFriends && !hide.size };
+}
+function viewStoryHide() {
+  setTabs(null);
+  const list = h('div', { class: 'scroll' }, h('div', { class: 'spinner', style: 'margin:40px auto' }));
+  const search = h('input', { class: 'field', type: 'search', placeholder: t("검색"), autocapitalize: 'none' });
+  const note = h('div', { class: 'hint sh-note' });
+  mount(h('div', { class: 'screen' }, header({ back: true, title: t("스토리 숨기기") }), h('div', { style: 'padding:8px 16px' }, clearable(search)), note, list));
+  let selected = new Set(), users = [], found = [], seq = 0, saving = Promise.resolve(), timer = 0;
+  const toggle = (u) => {
+    const on = selected.has(u.uid);
+    if (on) selected.delete(u.uid); else { if (selected.size >= 500) return; selected.add(u.uid); if (!users.some((x) => x.uid === u.uid)) users.push(u); }
+    haptic(); render();
+    const want = new Set(selected);
+    saving = saving.then(() => setStoryHide(want)).catch((e) => {
+      console.error('스토리 숨기기', e); toast(t("저장하지 못했어요. 잠시 후 다시 시도해 주세요."));
+      return loadStoryHide(true).then((s2) => { selected = new Set(s2); render(); }).catch(() => {});
+    });
+  };
+  function render() {
+    const q2 = search.value.trim().toLowerCase().replace(/^@/, '');
+    const hit = users.filter((u) => !q2 || u.username.includes(q2) || (u.displayName || '').toLowerCase().includes(q2));
+    const shown = q2 ? [...hit, ...found.filter((u) => u.uid !== me.uid && !hit.some((x) => x.uid === u.uid))] : hit;
+    shown.sort((a, b) => (selected.has(b.uid) - selected.has(a.uid)) || a.username.localeCompare(b.username));
+    note.replaceChildren(h('b', {}, selected.size ? tt("{0}명에게 숨기는 중", selected.size) : t("숨긴 사람이 없어요")),
+      h('div', {}, t("고른 사람은 내 스토리와 하이라이트를 볼 수 없어요. 숨긴 사실은 상대에게 알리지 않아요.")),
+      !me.isPrivate && selected.size ? h('div', { class: 'sh-warn' }, t("숨긴 사람이 있는 동안 내 스토리는 팔로워만 볼 수 있어요.")) : '');
+    list.replaceChildren();
+    if (!shown.length) { list.append(h('div', { class: 'empty' }, q2 ? t("검색 결과가 없어요.") : t("아이디나 이름으로 찾아서 숨길 수 있어요."))); return; }
+    shown.forEach((u) => {
+      const on = selected.has(u.uid);
+      list.append(h('button', { class: 'row', 'aria-pressed': String(on), 'data-uid': u.uid, onclick: () => toggle(u) },
+        avatar(u, 44), h('div', { class: 'main' }, h('div', { class: 'l1' }, u.username), h('div', { class: 'l2' }, u.displayName || '')), h('div', { class: 'check' + (on ? ' on' : '') })));
+    });
+  }
+  search.addEventListener('input', () => {
+    render(); clearTimeout(timer); const my = ++seq, q3 = search.value.trim();
+    if (!q3) { found = []; return; }
+    timer = setTimeout(async () => { try { const f = await searchUsers(q3); if (my === seq) { found = f; render(); } } catch { /* 무시 */ } }, 250);
+  });
+  (async () => {
+    selected = new Set(await loadStoryHide(true));
+    users = (await getUsers([...new Set([...followers.map((f) => f.follower), ...selected])])).filter((u) => !u.missing && u.uid !== me.uid);
+    render();
+  })().catch((e) => { console.error(e); list.replaceChildren(h('div', { class: 'empty' }, t("불러오지 못했어요."))); });
 }
 
 // ---------------------------------------------------------------------
@@ -13720,6 +13860,17 @@ function openProfileMenu(user, onChange) {
   back.addEventListener('click', (e) => { if (e.target === back) close(); });
   back.append(h('div', { class: 'sheet menu-sheet' },
     h('div', { class: 'menu-preview', style: 'text-align:center' }, user.username),
+    (() => { // 내 스토리 숨기기 / 다시 보여 주기
+      const b = h('button', { class: 'menu-item sh-item', disabled: true }, t("내 스토리 숨기기"));
+      loadStoryHide().then((set) => {
+        const on = set.has(user.uid); b.disabled = false; if (on) b.textContent = t("내 스토리 다시 보여 주기");
+        b.onclick = async () => {
+          b.disabled = true; const next = new Set(set); if (on) next.delete(user.uid); else next.add(user.uid);
+          try { await setStoryHide(next); toast(on ? t("이제 내 스토리를 볼 수 있어요") : t("이 사람에게 내 스토리를 숨겼어요")); close(); } catch (e) { console.error('스토리 숨기기', e); toast(authErrorText(e)); b.disabled = false; }
+        };
+      }).catch(() => b.remove());
+      return b;
+    })(),
     blocked
       ? h('button', { class: 'menu-item', onclick: async () => { close(); await unblockUser(user.uid); onChange(); } }, t("차단 해제"))
       : h('button', { class: 'menu-item danger', onclick: async () => {
