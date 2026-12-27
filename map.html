@@ -293,7 +293,17 @@ html.lg .dnote{-webkit-backdrop-filter:blur(16px) saturate(185%);backdrop-filter
 .scope button[aria-pressed=true]{background:#16a34a;border-color:#16a34a;color:#fff}
 .scope button.cf[aria-pressed=true]{background:linear-gradient(45deg,#6d28d9,#a855f7);border-color:#8b5cf6}
 .pin .cfdot{position:absolute;right:-7px;top:-6px;width:15px;height:15px;border-radius:50%;background:linear-gradient(45deg,#6d28d9,#a855f7);color:#fff;font-size:9px;font-style:normal;line-height:15px;text-align:center;border:1.5px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.3);pointer-events:none}
-.pin{position:relative}
+/* 핀은 꼭 absolute: relative로 두면 핀이 문서 순서대로 쌓여서 뒤쪽 핀이 실제 위치보다 아래로 밀려요 */
+.pin{position:absolute;left:0;top:0}
+/* 겹치는 핀 묶기: 대표 핀 하나 + 뒤에 숨은 개수 */
+.pin.chide{visibility:hidden!important;pointer-events:none!important}
+.pin .cn{position:absolute;right:-13px;top:-8px;min-width:24px;height:22px;padding:0 6px;border-radius:12px;background:#13161d;color:#fff;font:800 13px/18px system-ui,-apple-system,sans-serif;font-style:normal;text-align:center;border:2px solid #fff;box-shadow:0 2px 5px rgba(0,0,0,.3);pointer-events:none;box-sizing:border-box;white-space:nowrap}
+.pin.clu .cfdot{display:none}.pin.clu>svg{filter:drop-shadow(5px -2px 0 rgba(59,28,18,.35))}.pin.clu .cn{animation:cnin .22s cubic-bezier(.3,1.6,.5,1)}
+@keyframes cnin{from{transform:scale(.4)}to{transform:none}}@media (prefers-reduced-motion:reduce){.pin.clu .cn{animation:none}}
+.clist{width:230px;max-width:100%}.clist>b{display:block;font-size:14px;margin:0 0 6px}.clist ul{list-style:none;margin:0;padding:0;max-height:240px;overflow-y:auto;overscroll-behavior:contain}
+.clist li button{display:flex;align-items:center;gap:9px;width:100%;min-height:48px;padding:5px 2px;border:0;border-top:1px solid rgba(0,0,0,.08);background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.clist .ci{flex:none;width:32px;height:36px;display:grid;place-items:center}.clist .ci svg{width:27px;height:35px}.clist .ci img{width:32px;height:32px;border-radius:9px;object-fit:cover}
+.clist .ct{min-width:0;flex:1}.clist .ct b,.clist .ct span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.clist .ct b{font-size:13px;opacity:.7}.clist .ct span{font-size:15px}
 .pop .cftag{display:inline-block;margin:0 0 6px;font-size:11px;font-weight:700;color:#fff;padding:1px 8px;border-radius:9px;background:linear-gradient(45deg,#6d28d9,#a855f7)}
 /* 댓글 */
 .cmbtn{border:0;background:#eef2f7;color:#13161d;border-radius:999px;min-height:36px;padding:0 12px;font-size:14px;cursor:pointer}
@@ -1429,6 +1439,59 @@ function drawComments(p){
  for(const x of ul.querySelectorAll('.cx'))x.onclick=()=>FB.delComment(o.p,x.dataset.id).catch(()=>hint(__t("댓글을 지우지 못했어요.")));
  if(atEnd)ul.scrollTop=ul.scrollHeight;
 }
+// ── 겹치는 핀 묶기 ──
+// 지도를 축소해서 핀끼리 겹치면 하나만 남기고 '+3'처럼 숨은 개수를 붙임. 누르면 핀이 떨어져 보일 만큼 확대되고,
+// 같은 자리라 끝까지 확대해도 안 떨어지면 목록을 보여 줌. 열려 있는 핀은 묶지 않음
+let clus={},cluZ=null,cluB=0,cluT=0,cluPop=null;
+const pinSize=p=>p.th?[48,66]:[36,46];
+const overlap=(a,b)=>Math.abs(a.x-b.x)<(a.w+b.w)*.48&&Math.abs(a.y-b.y)<(a.h+b.h)*.42;
+function pinPx(p,z,rad){// 확대 z일 때의 화면 거리 (지도를 옮겨도 묶음이 바뀌지 않게 화면 위치 대신 지도 좌표로 계산)
+ const s=512*2**z,mc=maplibregl.MercatorCoordinate.fromLngLat([p.lng,p.lat]),x=mc.x*s,y=mc.y*s,c=Math.cos(rad),n=Math.sin(rad),[w,h]=pinSize(p);
+ return {k:keyOf(p),p,x:x*c+y*n,y:-x*n+y*c,w,h};
+}
+function cluster(){
+ cluZ=map.getZoom();cluB=map.getBearing();const rad=cluB*Math.PI/180,lead=[];clus={};
+ const isOpen=k=>pops[k]&&pops[k].pop.isOpen();
+ // 10일에 한 번 핀이 먼저, 그다음 새 핀이 대표가 됨
+ const list=pins.filter(p=>markers[keyOf(p)]).sort((a,b)=>(b.color===COLORS[1])-(a.color===COLORS[1])||b.at-a.at);
+ for(const p of list){
+  const o=pinPx(p,cluZ,rad);o.in=[];if(isOpen(o.k)){clus[o.k]=o;continue}
+  let best=null,bd=1e9;for(const l of lead)if(overlap(l,o)){const d=Math.hypot(l.x-o.x,l.y-o.y);if(d<bd){bd=d;best=l}}
+  if(best){best.in.push(o);continue}
+  lead.push(o);clus[o.k]=o;
+ }
+ for(const k in markers){
+  const el=markers[k].getElement(),c=clus[k],n=c?c.in.length:0;el.classList.toggle('chide',!c);el.classList.toggle('clu',n>0);
+  let b=el.querySelector('.cn');if(!n){if(b)b.remove();el.setAttribute('aria-label',__tt("핀 {0}개", 1));continue}
+  if(!b){b=document.createElement('i');b.className='cn';el.append(b)}
+  const t='+'+(n>99?99:n);if(b.textContent!==t)b.textContent=t;el.setAttribute('aria-label',__tt("핀 {0}개", n+1));
+ }
+}
+function cluSoon(force){if(!force&&cluZ!=null&&Math.abs(map.getZoom()-cluZ)<.12&&Math.abs(map.getBearing()-cluB)<6)return;if(!cluT)cluT=requestAnimationFrame(()=>{cluT=0;cluster()})}
+map.on('zoom',()=>cluSoon());map.on('rotate',()=>cluSoon());map.on('moveend',()=>cluSoon(cluZ!==map.getZoom()));
+function cluTap(k){// 묶음을 눌렀으면 true
+ const c=clus[k];if(!c||!c.in.length)return false;
+ const all=[c,...c.in].map(o=>o.p),Z=map.getMaxZoom(),far=all.map(p=>pinPx(p,Z,0));
+ const apart=map.getZoom()<Z-.05&&far.some((a,i)=>far.some((b,j)=>j>i&&!overlap(a,b)));
+ for(const x in pops)if(pops[x].pop.isOpen())pops[x].pop.remove();if(cluPop){cluPop.remove();cluPop=null}
+ if(apart){
+  movedByHand=true;const bd=new maplibregl.LngLatBounds();for(const p of all)bd.extend([p.lng,p.lat]);
+  const cam=map.cameraForBounds(bd,{padding:{top:120,bottom:190,left:60,right:60},maxZoom:Z});
+  const z=Math.min(Z,Math.max(cam?cam.zoom:0,map.getZoom()+1.2));
+  map.easeTo({center:bd.getCenter(),zoom:z,offset:[0,-20],duration:reduceMotion?0:650,essential:true});return true;
+ }
+ const box=document.createElement('div');box.className='clist';box.innerHTML=`<b>${__tt("핀 {0}개", all.length)}</b><ul></ul>`;const ul=box.querySelector('ul');
+ for(const p of all){
+  const li=document.createElement('li'),b=document.createElement('button');b.type='button';
+  b.innerHTML=`<span class="ci">${p.th?`<img alt="" src="${esc(p.th)}">`:muffinPin(p.color)}</span><span class="ct"><b>${p.cf?'★ ':''}${esc(who(p))}</b><span>${esc(p.text||(p.music?'♪ '+p.music.t:__t("사진")))}</span></span>`;
+  b.onclick=()=>{if(cluPop){cluPop.remove();cluPop=null}const m=markers[keyOf(p)];if(m&&!pops[keyOf(p)].pop.isOpen())m.togglePopup()};li.append(b);ul.append(li);
+ }
+ cluPop=new maplibregl.Popup({offset:[0,-pinSize(c.p)[1]],anchor:'bottom',closeButton:false,maxWidth:'270px'}).setLngLat([c.p.lng,c.p.lat]).setDOMContent(box).addTo(map);
+ // 화면 끝에서 잘리지 않게 지도를 살짝 옮김
+ const r=cluPop.getElement().getBoundingClientRect(),M=$('map').getBoundingClientRect(),dx=r.left<M.left+12?r.left-M.left-12:r.right>M.right-12?r.right-M.right+12:0,dy=r.top<M.top+76?r.top-M.top-76:0;
+ if(dx||dy)map.panBy([dx,dy],{duration:reduceMotion?0:260});
+ return true;
+}
 async function render(){
  pins.sort((a,b)=>b.at-a.at);rebuildNames();
  const keys=new Set(pins.map(keyOf));
@@ -1441,13 +1504,15 @@ async function render(){
    const pop=new maplibregl.Popup({offset:[0,p.th?-67:-46],anchor:'bottom',closeButton:false,maxWidth:wide?'300px':'260px'}).setDOMContent(box);
    const o=pops[k]={box,med,main,cmEl,pop,p,cm:null,cmOpen:false};
    // 팝업을 열면 댓글을 실시간으로 듣고, 닫으면 그만 들음
-   pop.on('open',()=>{if(wide)openMedia(o);if(fbOn&&!o.cm){o.cm=FB.listenComments(o.p,list=>{if(!o.cm)return;o.cm.list=list;FB.askNicks(list.map(c=>c.uid));drawPop(o.p);if(o.cmOpen)drawComments(o.p)})}});
-   pop.on('close',()=>{med.innerHTML='';document.body.classList.remove('mopen');if(o.cm){o.cm.off();o.cm=null}o.cmOpen=false;cmEl.classList.remove('on');cmEl.innerHTML='';drawPop(o.p)});
-   markers[k]=new maplibregl.Marker({element:pinEl(p.color||COLORS[0],0,p.cf,p),anchor:'bottom'}).setLngLat([p.lng,p.lat]).setPopup(pop).addTo(map);
+   pop.on('open',()=>{cluSoon(true);if(wide)openMedia(o);if(fbOn&&!o.cm){o.cm=FB.listenComments(o.p,list=>{if(!o.cm)return;o.cm.list=list;FB.askNicks(list.map(c=>c.uid));drawPop(o.p);if(o.cmOpen)drawComments(o.p)})}});
+   pop.on('close',()=>{cluSoon(true);med.innerHTML='';document.body.classList.remove('mopen');if(o.cm){o.cm.off();o.cm=null}o.cmOpen=false;cmEl.classList.remove('on');cmEl.innerHTML='';drawPop(o.p)});
+   const el=pinEl(p.color||COLORS[0],0,p.cf,p);
+   el.addEventListener('click',e=>{if(cluTap(k))e.stopPropagation()});el.addEventListener('keypress',e=>{if((e.key==='Enter'||e.key===' ')&&cluTap(k)){e.preventDefault();e.stopImmediatePropagation()}});
+   markers[k]=new maplibregl.Marker({element:el,anchor:'bottom'}).setLngLat([p.lng,p.lat]).setPopup(pop).addTo(map);
   }
   drawPop(p);
  }
- setStatus();
+ cluster();setStatus();
 }
 
 function setStatus(){$('status').textContent=(local&&!fbOn?__t("이 기기에만 저장되는 모드 · "):__t("모두가 함께 보는 지도 · "))+__tt("핀 {0}개", pins.length)}
