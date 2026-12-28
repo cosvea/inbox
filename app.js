@@ -3,6 +3,7 @@
 //  Firebase Authentication + Cloud Firestore, 서버 없이 GitHub Pages에서 동작
 // =====================================================================
 import { firebaseConfig } from './firebase-config.js';
+import { TOWNS } from './towns.js';
 import * as appConfig from './firebase-config.js';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js';
 import {
@@ -453,7 +454,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '17.27';
+const APP_VERSION = '17.28';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -1658,6 +1659,7 @@ function teardown() {
   globalUnsubs = [];
   if (viewCleanup) { viewCleanup(); viewCleanup = null; }
   convs = []; followReqs = []; followers = []; myFollows = new Map(); myFollowsReady = false; mutualCache.clear(); peopleLoading = null; outbox.clear(); me = null; userCache.clear();
+  liveStop();
   storiesFeed = []; myStories = [];
 }
 
@@ -1730,7 +1732,7 @@ async function startApp(user) {
       knownFollowIds = new Set(all.map((f) => f.id));
       followReqs = all.filter((f) => f.status === 'pending').sort((a, b) => followTime(b) - followTime(a));
       followers = all.filter((f) => f.status === 'accepted').sort((a, b) => followTime(b) - followTime(a));
-      updateBadges();
+      updateBadges(); liveSync();
       convWatchers.forEach((f) => f());
     },
     (e) => console.error('팔로워', e),
@@ -1741,6 +1743,7 @@ async function startApp(user) {
     (s) => {
       myFollows = new Map(s.docs.map((d) => [d.data().followee, d.data().status])); myFollowsReady = true;
       watchFollowPosts(); // 팔로잉의 새 엽서 알림
+      liveSync();
       convWatchers.forEach((f) => f());
     },
     (e) => console.error('팔로잉', e),
@@ -1748,7 +1751,7 @@ async function startApp(user) {
   // 내가 차단한 사람
   globalUnsubs.push(onSnapshot(
     query(collection(db, 'blocks'), where('blocker', '==', me.uid)),
-    (s) => { myBlocks = new Set(s.docs.map((d) => d.data().blocked)); convWatchers.forEach((f) => f()); },
+    (s) => { myBlocks = new Set(s.docs.map((d) => d.data().blocked)); liveSync(); convWatchers.forEach((f) => f()); },
     (e) => console.error('차단', e),
   ));
   // 나에게 온, 아직 답하지 않은 질문
@@ -1979,6 +1982,8 @@ const ROUTES = [
   [/^#\/memo$/, () => viewMemo()],
   [/^#\/apps$/, () => viewApps()],
   [/^#\/write$/, () => viewThreadWrite()],
+  [/^#\/town$/, () => viewTown()],
+  [/^#\/town\/write$/, () => viewThreadWrite(true)],
   [/^#\/t\/([\w-]+)$/, (m) => viewThread(m[1])],
   [/^#\/pin\/(cf|all)\/([\w-]+)$/, (m) => viewPin(m[1] === 'cf', m[2])],
   [/^#\/tag\/([^/]+)$/, (m) => viewTag(decodeURIComponent(m[1]))],
@@ -2080,7 +2085,7 @@ function fmtDur(msv, withSec = false) {
 // =====================================================================
 const MAP_SKY = '#a3f6f9';
 let mapPin = null; // 지도를 열면서 바로 보여 줄 핀 (기록에서 눌렀을 때)
-const mapShownMsg = () => ({ type: 'muffin:shown', ...(mapPin ? { pin: mapPin } : {}) });
+const mapShownMsg = () => ({ type: 'muffin:shown', town: townOpen() && myTown() ? townName(myTown().code) : t("동네"), ...(mapPin ? { pin: mapPin } : {}) });
 let mapLayer = null, mapFrame = null, mapShown = false, mapSwipeIn = false, mapTintSaved = null;
 function mapEls() {
   if (mapLayer && mapLayer.isConnected) return mapLayer;
@@ -2169,9 +2174,12 @@ addEventListener('message', (e) => {
     mapLayer?.classList.add('ready');
     // 지도가 다 준비되기 전에 탭을 열었으면, 준비된 지금 '보이는 중'이라고 다시 알려 줌 (처음 내 위치 맞추기용)
     if (mapShown) mapFrame?.contentWindow?.postMessage(mapShownMsg(), location.origin);
+    sendLive();
   }
   else if (d.type === 'muffin:pinok') mapPin = null; // 지도가 받았어요
   else if (d.type === 'muffin:pinned' && typeof d.id === 'string' && /^[\w-]{1,120}$/.test(d.id)) notifyPin(d.id, !!d.cf);
+  else if (d.type === 'muffin:town') { if (!inFocus()) go('#/town'); else toast(t("집중모드 중에는 볼 수 없어요")); }
+  else if (d.type === 'muffin:live') openLiveSheet();
   else if (d.type === 'muffin:close') go('#/');
   else if (d.type === 'muffin:photo' && typeof d.src === 'string' && d.src.startsWith('data:image/jpeg;base64,')) showLightbox(d.src, Number(d.at) || 0);
   else if (d.type === 'muffin:report' && typeof d.uid === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(d.uid)) openReportSheet({ kind: 'user', target: d.uid, label: t("머핀 핀"), excerpt: `[머핀 핀 ${String(d.id || '').slice(0, 60)}] ${String(d.text || '').slice(0, 200)}` });
@@ -5892,8 +5900,8 @@ function viewSearch() {
   const input = h('input', { class: 'field', placeholder: inFocus() ? t("아이디 또는 이름 검색") : t("사람, 엽서, #태그 검색"), autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', type: 'search' });
   const list = h('div', { class: 'scroll' });
   // 검색창 아래: 엽서 피드 (검색창을 누르면 최근 검색/검색 결과로 바뀜). 집중모드 중엔 피드 없음
-  const feed = inFocus() ? null : threadFeed();
-  const fab = feed ? h('a', { class: 'th-fab', href: '#/write', 'aria-label': t("새 엽서 쓰기"), html: TH_IC.pen }) : null;
+  const fab = inFocus() ? null : h('a', { class: 'th-fab', href: '#/write', 'aria-label': t("새 엽서 쓰기"), html: TH_IC.pen });
+  const feed = inFocus() ? null : threadFeed((k) => { fab.setAttribute('href', k === 'town' ? '#/town/write' : '#/write'); fab.setAttribute('aria-label', k === 'town' ? t("동네 글 쓰기") : t("새 엽서 쓰기")); });
   mount(h('div', { class: 'screen search-screen' },
     h('div', { class: 'header' }, h('div', { class: 'search-box' }, clearable(input))),
     list, fab));
@@ -6182,7 +6190,7 @@ function thShare(p) {
   else copyText(url);
 }
 async function thDelete(p) {
-  if (!confirm(t("이 엽서를 삭제할까요? 답장도 함께 지워져요."))) return false;
+  if (!confirm(p.town ? t("이 글을 삭제할까요? 답장도 함께 지워져요.") : t("이 엽서를 삭제할까요? 답장도 함께 지워져요."))) return false;
   try {
     const rs = await getDocs(collection(db, 'threads', p.id, 'replies'));
     const media = p.video?.id ? Array.from({ length: Math.min(FILE_MAX_CHUNKS, p.video.n || 0) }, (_, i) => (b) => b.delete(doc(db, 'tmedia', `${p.video.id}_${i}`))) : [];
@@ -6197,14 +6205,14 @@ function thMenu(p, onDeleted) {
   back.addEventListener('click', (e) => { if (e.target === back) close(); });
   const mine = p.uid === me.uid;
   back.append(h('div', { class: 'sheet' },
-    h('button', { class: 'menu-item', onclick: () => { close(); thShare(p); } }, t("링크 공유")),
+    p.town ? '' : h('button', { class: 'menu-item', onclick: () => { close(); thShare(p); } }, t("링크 공유")),
     mine ? h('button', { class: 'menu-item danger', onclick: async () => { close(); if (await thDelete(p)) onDeleted?.(); } }, t("삭제"))
-      : h('button', { class: 'menu-item danger', onclick: () => { close(); openReportSheet({ kind: 'thread', target: p.uid, targetName: thUser(p.uid).username, threadId: p.id, excerpt: p.text || '' }); } }, t("신고")),
+      : h('button', { class: 'menu-item danger', onclick: () => { close(); openReportSheet({ kind: 'thread', target: p.uid, targetName: thUser(p.uid).username, threadId: p.id, excerpt: p.text || '', ...(p.town ? { label: t("동네 글") } : {}) }); } }, t("신고")),
     h('button', { class: 'menu-item cancel', onclick: close }, t("취소"))));
   document.body.append(back);
 }
 // 글 한 개 (피드·상세 공용)
-function thCard(p, { detail = false, onDeleted } = {}) {
+function thCard(p, { detail = false, onDeleted, inTown = false } = {}) {
   const u = thUser(p.uid);
   const like = h('button', { type: 'button', class: 'th-act like', 'aria-label': t("좋아요") });
   thPaintLike(like, p);
@@ -6214,7 +6222,7 @@ function thCard(p, { detail = false, onDeleted } = {}) {
     h('div', { class: 'th-main' },
       h('div', { class: 'th-head' },
         h('a', { class: 'th-name', href: `#/u/${p.uid}`, onclick: (e) => e.stopPropagation() }, u.username),
-        p.pub === false ? h('span', { class: 'th-lock', title: t("팔로워에게만 보여요") }, '🔒') : '',
+        p.town ? h('span', { class: 'tw-pill' }, detail || !inTown ? `${townName(p.town)} · ${townCat(p.cat)}` : townCat(p.cat)) : p.pub === false ? h('span', { class: 'th-lock', title: t("팔로워에게만 보여요") }, '🔒') : '',
         h('span', { class: 'th-time' }, relAgo(p.createdAt)),
         h('button', { type: 'button', class: 'th-more', 'aria-label': t("더 보기"), html: TH_IC.more, onclick: (e) => { e.preventDefault(); e.stopPropagation(); thMenu(p, onDeleted); } })),
       p.text ? thRichText(p.text) : '',
@@ -6222,7 +6230,7 @@ function thCard(p, { detail = false, onDeleted } = {}) {
       p.video ? videoThumb(p.video, () => openVideoViewer(p.video, () => loadChunks(collection(db, 'tmedia'), p.video.id, p.video.n, p.video.type)), 'th-vid') : '',
       h('div', { class: 'th-acts' }, like,
         h('span', { class: 'th-act', html: TH_IC.reply + (p.replyCount ? `<span>${p.replyCount}</span>` : '') }),
-        h('button', { type: 'button', class: 'th-act', 'aria-label': t("공유"), html: TH_IC.share, onclick: (e) => { e.preventDefault(); e.stopPropagation(); thShare(p); } }),
+        p.town ? '' : h('button', { type: 'button', class: 'th-act', 'aria-label': t("공유"), html: TH_IC.share, onclick: (e) => { e.preventDefault(); e.stopPropagation(); thShare(p); } }),
         thSaveBtn(p))));
   return card;
 }
@@ -6337,13 +6345,14 @@ function thRank(posts) {
   return [...out, ...wait];
 }
 
-function threadFeed() {
+function threadFeed(onTab) {
   const box = h('div', { class: 'th-feed' });
   const tabs = h('div', { class: 'th-tabs' });
   const list = h('div', {});
   const more = h('button', { class: 'th-moreload', type: 'button' }, t("더 보기"));
   const people = h('div', {}, peopleStrip()); // 알 수도 있는 사람 ('추천'에서만)
-  box.append(tabs, people, list);
+  const town = h('div', { class: 'tw-slot', hidden: true }); let townEl = null; // '동네' 탭
+  box.append(tabs, people, list, town);
   // 추천: 최근 공개 엽서 200개 + 내가 팔로우한 비공개 계정의 엽서 → 나에게 맞춰 순서 정하기
   let pubPosts = [], privPosts = [], shown = 30, unsub = null, loaded = false, alive = true;
   let order = null; // 추천 순서 (한 번 정하면 좋아요 수가 바뀌어도 화면이 뒤섞이지 않게 유지)
@@ -6353,6 +6362,9 @@ function threadFeed() {
     if (!alive) return;
     tabs.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.k === thTab));
     people.hidden = thTab !== 'all';
+    onTab?.(thTab);
+    list.hidden = thTab === 'town'; town.hidden = thTab !== 'town';
+    if (thTab === 'town') { if (!townEl) { townEl = townFeed(); town.replaceChildren(townEl); } return; }
     if (!loaded) { list.replaceChildren(h('div', { class: 'mini-loading' }, h('div', { class: 'spinner' }))); return; }
     const all = byId();
     let rows;
@@ -6394,24 +6406,371 @@ function threadFeed() {
     if (!fol.length) return;
     await thLoadUsers(fol);
     const priv = fol.filter((u) => thUsers.get(u)?.isPrivate).slice(0, 30);
-    const res = await Promise.all(priv.map((u) => getDocs(query(collection(db, 'threads'), where('uid', '==', u), limit(10))).then((s) => s.docs.map((d) => ({ id: d.id, ...d.data() }))).catch(() => [])));
+    const res = await Promise.all(priv.map((u) => getDocs(query(collection(db, 'threads'), where('uid', '==', u), limit(10))).then((s) => s.docs.map((d) => ({ id: d.id, ...d.data() })).filter((p) => !p.town)).catch(() => [])));
     privPosts = res.flat();
     if (privPosts.length) { reRank(); draw(); }
   };
   more.addEventListener('click', () => { shown += 30; draw(); });
-  for (const [k, l] of [['all', t("추천")], ['following', t("팔로잉")]]) tabs.append(h('button', { type: 'button', 'data-k': k, onclick: () => { if (thTab === k && k === 'all') reRank(); thTab = k; shown = 30; draw(); } }, l));
+  for (const [k, l] of [['all', t("추천")], ['following', t("팔로잉")], ['town', t("동네")]]) tabs.append(h('button', { type: 'button', 'data-k': k, onclick: () => { if (thTab === k && k === 'all') reRank(); thTab = k; shown = 30; draw(); } }, l));
   draw();
   if (!offTarget) { listen(); loadPrivate(); }
-  box.stop = () => { alive = false; unsub?.(); };
+  box.stop = () => { alive = false; unsub?.(); townEl?.stop(); };
   return box;
 }
 
-// ── 엽서 쓰기 ───────────────────────────────────────────────────────────
-function viewThreadWrite() {
+// =====================================================================
+//  친구와 위치 공유 (머핀 지도): 맞팔이고 '둘 다 켠' 사람끼리만 보여요 (상대가 나를 범위에 안 넣었으면 나만 보일 수 있어요)
+//  liveSet/{내 uid} = { on, ap(대략), hide:[안 보여 줄 사람], sent:[보낸 사람], at } — 나만 읽음
+//  liveTo/{받는 사람}/from/{나} = { lat, lng, ap, at } — 받는 사람마다 따로 보내서, 누구에게 보이는지 서로 알 수 없어요
+//  웹앱이라 앱을 열어 둔 동안만 바뀌어요. 24시간이 지난 위치는 안 보여 줘요. 끄면 보낸 위치를 모두 지워요.
+//  공유 범위: 유령모드(on:false) · 친한 친구(scope:'cf') · 맞팔 친구(scope:'mu'). 친한 친구도 맞팔이어야 보여요
+//  동네와 같은 날(TOWN_OPEN) 열려요. ⚠️ 위치기반서비스사업 신고가 필요한 기능이에요
+// =====================================================================
+const liveOpen = () => townOpen();
+const LIVE_MAX = 50, LIVE_HOLD = 24 * 3600e3;
+let live = null, liveRows = [], liveUnsub = null, liveTimer = null, liveLast = null, liveQ = Promise.resolve(), liveWait = null, liveSheetDraw = null;
+const liveUsers = new Map(); // 화면에 쓸 친구 정보 (uid → 사용자)
+const liveNames = async (ids) => { for (const u of await getUsers(ids)) liveUsers.set(u.uid, u); };
+const liveRef = () => doc(db, 'liveSet', me.uid);
+const liveMutuals = () => { const f = new Set(followers.map((x) => x.follower)); return followingIds().filter((u) => f.has(u) && !myBlocks.has(u)); };
+let liveCfs = { uid: '', set: new Set() }; // 친한 친구 (closeFriends/{나})
+const liveCf = () => (liveCfs.uid === me?.uid ? liveCfs.set : new Set());
+async function liveLoadCf() { const uid = me.uid, d = await getDoc(doc(db, 'closeFriends', uid)); liveCfs = { uid, set: new Set(d.exists() ? d.data().uids || [] : []) }; }
+const liveScope = () => { const cf = live?.scope === 'cf' ? liveCf() : null; return liveMutuals().filter((u) => !cf || cf.has(u)); };
+const liveJob = (fn) => (liveQ = liveQ.then(fn, fn).catch((e) => console.warn('위치 공유', e))); // 켜기·끄기·보내기가 섞이지 않게 차례대로
+function liveStop() { liveUnsub?.(); liveUnsub = null; clearInterval(liveTimer); liveTimer = null; clearTimeout(liveWait); live = null; liveRows = []; liveLast = null; sendLive(); }
+// 로그인했을 때, 팔로우·차단이 바뀔 때
+function liveSync() {
+  if (!me || offTarget || !liveOpen()) return;
+  clearTimeout(liveWait);
+  liveWait = setTimeout(async () => {
+    const uid = me?.uid; if (!uid || !myFollowsReady) return;
+    if (live?.uid !== uid) {
+      try { await liveLoadCf(); const d = await getDoc(liveRef()); if (me?.uid !== uid) return; const v = d.exists() ? d.data() : {}; live = { uid, on: !!v.on, scope: v.scope === 'mu' ? 'mu' : 'cf', ap: v.ap !== false, hide: v.hide || [], sent: v.sent || [] }; }
+      catch (e) { console.warn('위치 공유', e); return; }
+    }
+    if (live.on) liveRun(); else sendLive();
+  }, 700);
+}
+function liveRun() {
+  if (!liveUnsub) liveUnsub = onSnapshot(collection(db, 'liveTo', me.uid, 'from'), async (s) => {
+    const rows = s.docs.map((d) => ({ uid: d.id, ...d.data({ serverTimestamps: 'estimate' }) }));
+    await liveNames(rows.map((x) => x.uid)).catch(() => {}); if (!live?.on) return; liveRows = rows; sendLive(); liveSheetDraw?.();
+  }, (e) => { console.warn('친구 위치', e); liveUnsub = null; });
+  if (!liveTimer) liveTimer = setInterval(() => { if (document.visibilityState === 'visible') { liveBeat(); sendLive(); } }, 60e3);
+  liveBeat(); sendLive();
+}
+const liveBeat = (force) => liveJob(async () => {
+  if (!me || !live?.on || document.visibilityState !== 'visible') return;
+  const uid = me.uid, to = liveScope().filter((u) => !live.hide.includes(u)).slice(0, LIVE_MAX);
+  // 맞팔이 끝났거나 숨긴 사람에게 간 위치는 지우기 (지우지 못하면 목록에 남겨 다음에 다시)
+  const gone = live.sent.filter((u) => !to.includes(u)), left = [];
+  await Promise.all(gone.map((u) => deleteDoc(doc(db, 'liveTo', u, 'from', uid)).catch(() => left.push(u))));
+  let c; try { c = await townPos(); } catch (e) { live.err = e.message; liveSheetDraw?.(); c = null; }
+  if (me?.uid !== uid || !live?.on) return;
+  const sent = [...new Set([...left, ...(c ? to : live.sent.filter((u) => to.includes(u)))])];
+  if (gone.length || sent.length !== live.sent.length || sent.some((u) => !live.sent.includes(u))) { await updateDoc(liveRef(), { sent }); } // 보내기 전에 적어 둬야 끌 때 빠짐없이 지워요
+  const fresh = to.filter((u) => !live.sent.includes(u)); live.sent = sent;
+  if (!c) return;
+  live.err = '';
+  const lat = live.ap ? Math.round(c.latitude * 100) / 100 : +c.latitude.toFixed(5), lng = live.ap ? Math.round(c.longitude * 80) / 80 : +c.longitude.toFixed(5);
+  const L = liveLast, moved = !L || L.ap !== live.ap || Math.hypot((lat - L.lat) * 111e3, (lng - L.lng) * 111e3 * Math.cos(lat * Math.PI / 180)) > 60 || Date.now() - L.t > 10 * 60e3;
+  const targets = force || moved ? to : fresh;
+  if (!targets.length) return;
+  await Promise.all(targets.map((u) => setDoc(doc(db, 'liveTo', u, 'from', uid), { lat, lng, ap: live.ap, at: serverTimestamp() }).catch((e) => console.warn('위치 보내기', e.code))));
+  if (targets === to) liveLast = { lat, lng, ap: live.ap, t: Date.now() };
+});
+const liveTurn = (on) => liveJob(async () => {
+  const v = { on, scope: live.scope, ap: live.ap, hide: live.hide, sent: live.sent, at: serverTimestamp() };
+  await setDoc(liveRef(), v); live.on = on; // 먼저 꺼야 뒤늦은 보내기도 서버가 막아요
+  if (on) return;
+  liveUnsub?.(); liveUnsub = null; clearInterval(liveTimer); liveTimer = null; liveRows = []; liveLast = null;
+  const left = [];
+  await Promise.all(live.sent.map((u) => deleteDoc(doc(db, 'liveTo', u, 'from', me.uid)).catch(() => left.push(u))));
+  live.sent = left; await updateDoc(liveRef(), { sent: left });
+});
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && live?.on) { liveBeat(); sendLive(); } });
+function liveFriends() {
+  const mu = new Set(liveMutuals());
+  return liveRows.filter((x) => mu.has(x.uid) && isFinite(x.lat) && isFinite(x.lng) && Date.now() - ms(x.at) < LIVE_HOLD).map((x) => ({ ...x, u: liveUsers.get(x.uid) })).filter((x) => x.u && !x.u.missing);
+}
+function sendLive() {
+  if (!mapFrame) return;
+  const open = !!me && liveOpen();
+  mapFrame.contentWindow?.postMessage({ type: 'muffin:friends', open, on: !!live?.on, label: t("친구 위치"), profile: t("프로필"),
+    list: open && live?.on ? liveFriends().map((x) => ({ id: x.uid, name: x.u.username, photo: x.u.photo || '', lat: x.lat, lng: x.lng, ap: !!x.ap, now: Date.now() - ms(x.at) < 120e3, ago: Date.now() - ms(x.at) < 120e3 ? t("지금 여기|친구").split('|')[0] : tt("{0} 전 위치", timeAgo(x.at)), note: x.ap ? t("대략적인 위치예요") : '' })) : [] }, location.origin);
+}
+const LV_IC = {
+  off: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20V11a7 7 0 0114 0v9l-2.300-1.800L14.300 20 12 18.200 9.700 20l-2.400-1.800z"/><path d="M9.500 11v.6M14.500 11v.6"/></svg>',
+  cf: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3.500l2.600 5.300 5.900.9-4.300 4.100 1 5.800L12 16.900l-5.200 2.700 1-5.800-4.300-4.100 5.900-.9z"/></svg>',
+  mu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8.500" r="3.500"/><path d="M2.500 20c.6-3.400 3.300-5.500 6.500-5.500s5.900 2.100 6.500 5.500"/><path d="M16 5.300a3.500 3.500 0 010 6.400M18 14.900c1.800.8 3.100 2.500 3.500 5.100"/></svg>',
+};
+function openLiveSheet() {
+  if (!me || !liveOpen()) return;
+  if (!live) { liveSync(); toast(t("잠시 후 다시 눌러 주세요")); return; }
+  const back = h('div', { class: 'sheet-back fixed' }), sheet = h('div', { class: 'sheet tw-sheet lv-sheet' });
+  const close = () => { liveSheetDraw = null; back.remove(); };
+  back.addEventListener('click', (e) => { if (e.target === back) close(); });
+  let busy = '', ask = ''; // ask: 처음 켤 때 동의를 받는 중인 범위
+  const cur = () => (live.on ? live.scope : 'off');
+  const oops = (e) => { console.warn('위치 공유', e); toast(t("바꾸지 못했어요. 인터넷 연결을 확인해 주세요")); };
+  const pick = async (k) => {
+    if (busy || !live || (k === cur() && !ask)) return;
+    if (k !== 'off' && !live.on && ask !== k) { ask = k; draw(); return; }
+    busy = k; draw();
+    const old = live.scope;
+    try {
+      if (k === 'off') { await liveTurn(false); if (live?.on) throw new Error('off'); sendLive(); toast(t("유령모드예요. 내 위치를 지웠어요")); }
+      else {
+        if (!live.on) {
+          try { await townPos(); } catch (e) { toast(e.message === 'denied' ? t("위치 권한이 꺼져 있어요. 폰 설정에서 허용해 주세요") : t("위치를 찾지 못했어요. 잠시 후 다시 해 주세요")); return; }
+          live.scope = k; await liveTurn(true); if (!live?.on) throw new Error('on');
+          liveRun(); toast(t("위치 공유를 켰어요"));
+        } else { await updateDoc(liveRef(), { scope: k }); live.scope = k; liveBeat(); }
+      }
+      ask = '';
+    } catch (e) { if (live) live.scope = old; oops(e); }
+    finally { busy = ''; draw(); }
+  };
+  const row = (k, title, sub) => { const on = (ask || cur()) === k; return h('button', { type: 'button', class: 'lv-opt' + (on ? ' on' : ''), role: 'radio', 'aria-checked': String(on), 'data-k': k, disabled: !!busy, onclick: () => { if (ask && k === 'off') { ask = ''; draw(); } else if (ask !== k) pick(k); } },
+    h('span', { class: 'lv-ic', html: LV_IC[k] }), h('span', { class: 'lv-n' }, h('b', {}, title), h('small', {}, sub)), h('span', { class: 'lv-dot' })); };
+  const seg = () => h('div', { class: 'lv-seg', role: 'radiogroup' }, ...[[true, t("대략"), t("1km쯤 안으로 흐리게")], [false, t("정확히"), t("지금 있는 곳 그대로")]].map(([v, a, b]) =>
+    h('button', { type: 'button', role: 'radio', 'aria-checked': String(live.ap === v), class: live.ap === v ? 'on' : '', onclick: async () => {
+      if (live.ap === v || busy) return; live.ap = v; draw(); if (!live.on) return;
+      try { await updateDoc(liveRef(), { ap: v }); liveBeat(true); } catch (e) { live.ap = !v; draw(); oops(e); }
+    } }, h('b', {}, a), h('small', {}, b))));
+  function draw() {
+    if (!live) { close(); return; }
+    const y = sheet.scrollTop, on = live.on, ppl = on ? liveScope() : [], seen = new Set(liveFriends().map((x) => x.uid));
+    sheet.replaceChildren(h('div', { class: 'qa-sheet-t' }, t("내 위치를 누구에게 보여 줄까요?")),
+      h('div', { class: 'lv-opts', role: 'radiogroup' },
+        row('off', t("유령모드"), t("아무에게도 안 보여요. 나도 친구 위치를 못 봐요")),
+        row('cf', t("친한 친구"), t("친한 친구 중 맞팔인 사람만")),
+        row('mu', t("맞팔 친구"), t("서로 팔로우하는 모두. 새로 맞팔이 된 사람도 포함돼요"))),
+      on && live.err ? h('div', { class: 'lv-warn' }, live.err === 'denied' ? t("위치 권한이 꺼져 있어요. 폰 설정에서 허용해 주세요") : t("지금은 내 위치를 찾지 못했어요")) : '',
+      on || ask ? seg() : '',
+      ask ? h('div', {}, h('ul', { class: 'lv-info' },
+        h('li', {}, t("위치 공유를 켠 친구만 내 위치를 볼 수 있어요.")),
+        h('li', {}, t("앱을 열어 둔 동안만 바뀌고, 24시간이 지나면 안 보여요.")),
+        h('li', {}, t("유령모드로 바꾸면 바로 지워져요."))),
+        h('div', { class: 'lv-warn' }, t("실제로 아는 친구에게만 보여 주세요.")),
+        h('button', { class: 'btn primary block lv-go', disabled: !!busy, onclick: () => pick(ask) }, busy ? t("켜는 중…") : t("동의하고 켜기"))) : '',
+      on ? h('div', { class: 'lv-h' }, t("내 위치를 볼 수 있는 친구")) : '',
+      on ? (ppl.length ? h('div', { class: 'lv-list' }, ...ppl.map((u) => {
+        const usr = liveUsers.get(u);
+        return h('label', { class: 'lv-row' }, avatar(usr, 40), h('span', { class: 'lv-n' }, h('b', {}, usr?.username || '…'), h('small', {}, seen.has(u) ? t("서로 보여요") : t("아직 이 친구 위치는 안 보여요"))),
+          h('input', { type: 'checkbox', class: 'lv-sw', 'data-u': u, checked: !live.hide.includes(u), onchange: async (e) => {
+            const old = live.hide, show = e.target.checked; live.hide = show ? old.filter((x) => x !== u) : [...old, u];
+            try { await updateDoc(liveRef(), { hide: live.hide }); liveBeat(); } catch (err) { live.hide = old; draw(); oops(err); }
+          } }));
+      })) : h('div', { class: 'lv-warn' }, live.scope === 'cf' ? t("친한 친구 중에 맞팔인 사람이 아직 없어요.") : t("아직 맞팔 친구가 없어요."))) : '',
+      on && live.scope === 'cf' ? h('button', { class: 'menu-item', onclick: () => { close(); go('#/close-friends'); } }, t("친한 친구 정하기")) : '',
+      h('button', { class: 'menu-item cancel', onclick: close }, t("닫기")));
+    sheet.scrollTop = y;
+  }
+  liveSheetDraw = () => { if (!busy) draw(); }; back.append(sheet); document.body.append(back); draw();
+  liveNames(liveMutuals()).then(() => { if (back.isConnected && !busy) draw(); }).catch(() => {});
+}
+
+// ── 동네 커뮤니티 (검색 탭 '동네' · 머핀 지도의 동네 버튼 → #/town) ──────────
+//  글은 엽서와 같은 곳(threads)에 town(시·군·구 번호)·cat(주제)을 붙여 저장해요. pub:false 라 추천 피드에는 섞이지 않아요.
+//  내 동네: myTowns/{내 uid} = { code, at } (나만 읽음). 정확한 위치는 이 기기 안에서만 쓰고 서버로 보내지 않아요.
+//  글쓰기는 인증 뒤 30일 동안, 읽기는 내 동네 글만 (둘 다 서버 규칙으로도 막아요).
+const TOWN_DAYS = 30;
+const TOWN_IDX = { ko: 1, en: 3, hi: 3, zh: 4, zht: 5, ja: 6 };
+const townMap = new Map(TOWNS.map((x) => [x[0], x]));
+// 해외: towns-world.json(GeoNames 도시, 인증할 때만 받음) → 번호는 'W'+GeoNames 번호. 한 번 찾은 도시는 기기에 이름을 적어 둬요
+//  도시 한 줄: [번호, 나라, 이름, 위도, 경도, 인구(천 명), 현지 이름, 미국 주]
+const TOWN_OPEN = new Date('2027-01-05T00:00:00+09:00').getTime(); // 개인정보처리방침 7일 전 예고 뒤 저절로 열려요 (그 전에는 예고 화면)
+const townOpen = () => Date.now() >= TOWN_OPEN || lsGet('town_test') === '1';
+const worldTown = new Map();
+const townKnown = (c) => townMap.has(c) || worldTown.has(c);
+const countryName = (cc) => { try { return new Intl.DisplayNames([LOCALE], { type: 'region' }).of(cc) || cc; } catch { return cc; } };
+let worldLoad = null;
+const loadWorld = () => (worldLoad ||= fetch('./towns-world.json').then((q) => { if (!q.ok) throw new Error('geo'); return q.json(); }).catch((e) => { worldLoad = null; throw e; }));
+const townName = (c) => { const w = worldTown.get(c); if (w) return (['ja', 'zh', 'zht'].includes(LANG) && w[6]) || w[2]; const x = townMap.get(c); return x ? x[TOWN_IDX[LANG] || 3] : t("동네"); };
+const TOWN_SIDO = { 서울: ["Seoul", "首尔", "首爾", "सियोल", "ソウル"], 부산: ["Busan", "釜山", "釜山", "बुसान", "釜山"], 대구: ["Daegu", "大邱", "大邱", "डेगू", "大邱"], 인천: ["Incheon", "仁川", "仁川", "इंचियोन", "仁川"], 전남광주: ["Jeonnam-Gwangju", "全南光州", "全南光州", "जोन्नाम-ग्वांगजू", "全南光州"], 대전: ["Daejeon", "大田", "大田", "डेजॉन", "大田"], 울산: ["Ulsan", "蔚山", "蔚山", "उलसान", "蔚山"], 세종: ["Sejong", "世宗", "世宗", "सेजोंग", "世宗"], 경기: ["Gyeonggi", "京畿", "京畿", "ग्योंगी", "京畿"], 강원: ["Gangwon", "江原", "江原", "गांगवोन", "江原"], 충북: ["Chungbuk", "忠北", "忠北", "चुंगबुक", "忠北"], 충남: ["Chungnam", "忠南", "忠南", "चुंगनाम", "忠南"], 전북: ["Jeonbuk", "全北", "全北", "जोनबुक", "全北"], 경북: ["Gyeongbuk", "庆北", "慶北", "ग्योंगबुक", "慶北"], 경남: ["Gyeongnam", "庆南", "慶南", "ग्योंगनाम", "慶南"], 제주: ["Jeju", "济州", "濟州", "जेजू", "済州"] };
+const townSido = (c) => { const w = worldTown.get(c); if (w) return (w[7] ? w[7] + ', ' : '') + countryName(w[1]); const k = townMap.get(c)?.[2] || ''; const i = { en: 0, zh: 1, zht: 2, hi: 3, ja: 4 }[LANG]; return i === undefined ? k : TOWN_SIDO[k]?.[i] || k; };
+const TOWN_CATS = [['talk', t("일상|동네")], ['news', t("동네 소식|동네")], ['food', t("맛집|동네")], ['ask', t("질문|동네")], ['lost', t("분실물|동네")]].map(([k, l]) => [k, l.split('|')[0]]);
+const townCat = (k) => (TOWN_CATS.find((c) => c[0] === k) || TOWN_CATS[0])[1];
+const TW_PIN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21.2s7-6.3 7-11.4a7 7 0 10-14 0c0 5.100 7 11.400 7 11.400z"/><path d="M9 11.200v-2.600L12 6.400l3 2.200v2.600z"/></svg>';
+let townState = null; // { uid, code, at }
+const townKey = () => `myTown_${me?.uid}`;
+function myTown() {
+  if (!me) return null;
+  if (townState?.uid !== me.uid) { let c = null; try { c = JSON.parse(lsGet(townKey()) || 'null'); } catch { /* 무시 */ } if (Array.isArray(c?.w) && /^W\d+$/.test(c.code)) worldTown.set(c.code, c.w); townState = { uid: me.uid, code: townKnown(c?.code) ? c.code : '', at: Number(c?.at) || 0 }; }
+  return townState.code ? townState : null;
+}
+const townFresh = () => { const m = myTown(); return !!m && Date.now() - m.at < TOWN_DAYS * 86400e3 - 60e3; };
+function setMyTown(code, at) { townState = { uid: me.uid, code, at }; lsSet(townKey(), JSON.stringify(code ? { code, at, ...(worldTown.has(code) ? { w: worldTown.get(code) } : {}) } : null)); }
+// 다른 기기에서 인증한 동네도 맞춰 와요
+async function loadMyTown() {
+  const uid = me.uid;
+  try { const d = await getDoc(doc(db, 'myTowns', uid)); if (me?.uid !== uid) return; const v = d.exists() ? d.data() : null; if (/^W\d+$/.test(v?.code || '') && !townKnown(v.code)) { const w = (await loadWorld()).find((x) => 'W' + x[0] === v.code); if (w) worldTown.set(v.code, w); if (me?.uid !== uid) return; } setMyTown(townKnown(v?.code) ? v.code : '', ms(v?.at)); } catch (e) { console.warn('동네', e); }
+}
+// 위치 → 시·군·구: 경계 자료(towns-geo.json)를 받아 이 기기에서 계산. 경계 근처면 이웃 동네도 고를 수 있게 함께 돌려줘요
+async function townsNear(lat, lng, acc) {
+  const r = await fetch('./towns-geo.json'); if (!r.ok) throw new Error('geo'); const geo = await r.json();
+  const kx = Math.cos((lat * Math.PI) / 180) * 111320, ky = 110574, out = [];
+  for (const [code, rings] of Object.entries(geo)) {
+    if (!townMap.has(code)) continue;
+    let inside = false, best = Infinity;
+    for (const g of rings) for (let i = 0, j = g.length - 1; i < g.length; j = i++) {
+      const ax = (g[j][0] - lng) * kx, ay = (g[j][1] - lat) * ky, bx = (g[i][0] - lng) * kx, by = (g[i][1] - lat) * ky;
+      if ((ay > 0) !== (by > 0) && 0 < ((bx - ax) * -ay) / (by - ay) + ax) inside = !inside;
+      const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy, k = L ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L)) : 0;
+      best = Math.min(best, Math.hypot(ax + k * dx, ay + k * dy));
+    }
+    out.push({ code, d: inside ? 0 : best });
+  }
+  out.sort((a, b) => a.d - b.d);
+  if (!out.length || out[0].d > 5000) return worldNear(lat, lng); // 한국 밖
+  const lim = Math.max(700, Math.min(acc || 0, 3000));
+  const near = out.filter((x) => x.d <= lim).slice(0, 4);
+  return (near.length ? near : out.slice(0, 1)).map((x) => x.code);
+}
+// 해외: 60km 안의 도시를 가까운 순으로 (큰 도시는 넓으니 인구로 어림한 반지름만큼 빼고 재요)
+async function worldNear(lat, lng) {
+  const kx = Math.cos((lat * Math.PI) / 180) * 111.32, out = [];
+  for (const w of await loadWorld()) {
+    if (Math.abs(w[3] - lat) > 0.6) continue;
+    const dLng = ((w[4] - lng + 540) % 360) - 180, d = Math.hypot(dLng * kx, (w[3] - lat) * 110.57);
+    if (d <= 60) out.push({ w, s: Math.max(0, d - Math.sqrt((w[5] * 1000) / (Math.PI * 4000))), d });
+  }
+  out.sort((a, b) => a.s - b.s || a.d - b.d);
+  return out.slice(0, 4).map(({ w }) => { worldTown.set('W' + w[0], w); return 'W' + w[0]; });
+}
+const townPos = () => new Promise((ok, no) => {
+  if (!navigator.geolocation) { no(new Error('none')); return; }
+  navigator.geolocation.getCurrentPosition((p) => ok(p.coords), (e) => no(new Error(e.code === 1 ? 'denied' : 'fail')), { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 });
+});
+function openTownVerify(onDone) {
+  const back = h('div', { class: 'sheet-back fixed' }), sheet = h('div', { class: 'sheet tw-sheet' });
+  const close = () => back.remove();
+  back.addEventListener('click', (e) => { if (e.target === back) close(); });
+  const cancel = () => h('button', { class: 'menu-item cancel', onclick: close }, t("취소"));
+  const fail = (title, txt) => sheet.replaceChildren(h('div', { class: 'qa-sheet-t' }, title), h('div', { class: 'tw-txt' }, txt), h('button', { class: 'btn primary block', onclick: run }, t("다시 해 보기")), cancel());
+  const pick = (codes) => sheet.replaceChildren(
+    h('div', { class: 'qa-sheet-t' }, codes.length > 1 ? t("어느 동네에 살고 있어요?") : t("여기가 내 동네예요?")),
+    codes.length > 1 ? h('div', { class: 'tw-txt' }, codes[0][0] === 'W' ? t("가까운 도시 중에서 골라 주세요.") : t("동네가 맞닿은 곳이라 하나를 고를 수 있어요.")) : '',
+    ...codes.map((c, i) => h('button', { class: 'tw-pick', 'data-c': c, onclick: async (e) => {
+      sheet.querySelectorAll('.tw-pick').forEach((b) => { b.disabled = true; }); e.currentTarget.classList.add('on');
+      try { await setDoc(doc(db, 'myTowns', me.uid), { code: c, at: serverTimestamp() }); setMyTown(c, Date.now()); close(); toast(tt("{0} 인증 완료!", townName(c))); onDone?.(c); }
+      catch (err) { console.warn(err); fail(t("동네를 저장하지 못했어요"), t("인터넷 연결을 확인하고 다시 해 주세요.")); }
+    } }, h('span', { class: 'tw-pick-ic', html: TW_PIN }), h('span', { class: 'tw-pick-n' }, h('b', {}, townName(c)), h('small', {}, townSido(c))), i === 0 && codes.length > 1 ? h('span', { class: 'tw-here' }, c[0] === 'W' ? t("제일 가까워요") : t("지금 여기")) : '')),
+    cancel());
+  async function run() {
+    sheet.replaceChildren(h('div', { class: 'qa-sheet-t' }, t("동네를 찾는 중…")), h('div', { class: 'mini-loading' }, h('div', { class: 'spinner' })), cancel());
+    try {
+      const c = await townPos();
+      if (c.accuracy > 5000) { fail(t("위치가 정확하지 않아요"), t("폰 설정에서 이 앱의 ‘정확한 위치’를 켜고 다시 해 주세요.")); return; }
+      const codes = await townsNear(c.latitude, c.longitude, c.accuracy);
+      if (!back.isConnected) return;
+      if (!codes.length) { fail(t("근처에 고를 도시가 없어요"), t("도시와 가까운 곳에서 다시 해 주세요.")); return; }
+      pick(codes);
+    } catch (e) {
+      console.warn(e); if (!back.isConnected) return;
+      if (e.message === 'denied') fail(t("위치 권한이 꺼져 있어요"), t("폰 설정에서 위치를 허용한 뒤 다시 해 주세요."));
+      else fail(t("동네를 찾지 못했어요"), t("창가나 바깥에서 다시 해 보세요. 인터넷 연결도 확인해 주세요."));
+    }
+  }
+  back.append(sheet); document.body.append(back); run();
+}
+// 인증 안내 (처음 또는 30일이 지났을 때)
+function townIntro(onDone, again = false) {
+  if (!townOpen()) { // 열기 전 예고 (개인정보처리방침 변경 안내를 겸해요). 아이콘을 7번 누르면 이 기기에서만 미리 열려요
+    let n = 0;
+    return h('div', { class: 'tw-intro' },
+      h('div', { class: 'tw-intro-ic', html: TW_PIN, onclick: () => { if (++n === 7) { lsSet('town_test', '1'); route(); } } }),
+      h('div', { class: 'tw-intro-t' }, tt("{0}, 동네와 친구 위치가 열려요", new Date(TOWN_OPEN).toLocaleDateString(LOCALE, { month: 'long', day: 'numeric' }))),
+      h('div', { class: 'tw-txt' }, t("맛집, 질문, 잃어버린 물건까지 이웃끼리 나눠요.")),
+      h('div', { class: 'tw-notice' }, h('b', {}, t("개인정보처리방침이 바뀌어요")), t("동네를 인증하면 고른 동네와 시각을, 친구와 위치 공유를 켜면 내 최근 위치를 저장해요. 둘 다 직접 켤 때만 쓰이고, 켜지 않으면 달라지는 건 없어요."),
+        h('a', { href: 'privacy.html', target: '_blank', rel: 'noopener' }, t("자세히 보기"))));
+  }
+  return h('div', { class: 'tw-intro' },
+    h('div', { class: 'tw-intro-ic', html: TW_PIN }),
+    h('div', { class: 'tw-intro-t' }, again ? t("동네를 다시 확인해 주세요") : t("우리 동네 이야기, 여기 다 있어요")),
+    h('div', { class: 'tw-txt' }, again ? t("글을 쓰려면 30일에 한 번, 동네에 있는지 확인해요.") : t("맛집, 질문, 잃어버린 물건까지 이웃끼리 나눠요.")),
+    h('button', { class: 'btn primary block', type: 'button', onclick: () => openTownVerify(onDone) }, t("내 위치로 동네 인증")),
+    h('div', { class: 'tw-fine' }, t("정확한 위치는 이 기기에서만 쓰고, 동네 이름만 저장해요.")));
+}
+function townChips(cur, onPick, all = true) {
+  const row = h('div', { class: 'tw-chips no-swipe-back' });
+  for (const [k, l] of [...(all ? [['', t("전체")]] : []), ...TOWN_CATS]) row.append(h('button', { type: 'button', class: 'tw-chip' + (k === cur ? ' on' : ''), 'data-k': k, 'aria-pressed': String(k === cur), onclick: () => {
+    row.querySelectorAll('button').forEach((b) => { const on = b.dataset.k === k; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }); onPick(k);
+  } }, l));
+  return row;
+}
+function townFeed() {
+  const box = h('div', { class: 'tw-feed' });
+  const list = h('div', {});
+  const more = h('button', { class: 'th-moreload', type: 'button', onclick: () => { shown += 30; draw(); } }, t("더 보기"));
+  let posts = [], cat = '', shown = 30, unsub = null, loaded = false, failed = false, alive = true, code = '';
+  const draw = () => {
+    if (!alive) return;
+    if (!loaded) { list.replaceChildren(h('div', { class: 'mini-loading' }, h('div', { class: 'spinner' }))); return; }
+    if (failed) { list.replaceChildren(h('div', { class: 'empty' }, h('div', { class: 'big' }, t("동네 글을 불러오지 못했어요")), h('button', { type: 'button', class: 'btn sm', onclick: () => listen() }, t("다시 해 보기")))); return; }
+    const rows = posts.filter((p) => thVisible(p) && (!cat || p.cat === cat));
+    if (!rows.length) { list.replaceChildren(h('div', { class: 'empty' }, h('div', { class: 'big' }, cat ? tt("아직 ‘{0}’ 글이 없어요", townCat(cat)) : tt("{0}의 첫 글을 남겨 보세요", townName(code))), t("오른쪽 아래 연필을 누르면 이웃에게 보여요."))); return; }
+    list.replaceChildren(...rows.slice(0, shown).map((p) => thCard(p, { inTown: true })));
+    if (rows.length > shown) list.append(more);
+  };
+  const listen = () => {
+    unsub?.(); loaded = false; failed = false; draw();
+    unsub = onSnapshot(query(collection(db, 'threads'), where('town', '==', code), limit(200)), async (s) => {
+      posts = s.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) }));
+      await thLoadUsers(posts.map((p) => p.uid)).catch(() => {}); loaded = true; draw();
+    }, (e) => { console.warn('동네 글', e); loaded = failed = true; draw(); });
+  };
+  const build = () => {
+    if (!alive) return;
+    const m = myTown();
+    if (!m || !townOpen()) { unsub?.(); unsub = null; code = ''; box.replaceChildren(townIntro(build)); return; }
+    if (m.code === code) return;
+    code = m.code; posts = [];
+    box.replaceChildren(
+      h('div', { class: 'tw-head' }, h('span', { class: 'tw-head-ic', html: TW_PIN }),
+        h('div', { class: 'tw-head-n' }, h('b', {}, townName(code)), h('small', {}, tt("{0} · 이웃끼리만 보여요", townSido(code)))),
+        h('button', { type: 'button', class: 'tw-change', onclick: () => openTownVerify(build) }, t("동네 바꾸기"))),
+      townChips(cat, (k) => { cat = k; shown = 30; draw(); }), list);
+    if (!offTarget) listen(); else draw();
+  };
+  build();
+  if (!offTarget) loadMyTown().then(build);
+  box.stop = () => { alive = false; unsub?.(); };
+  return box;
+}
+// 엽서·동네 글 화면의 뒤로 가기: 동네 화면(#/town)에서 왔으면 거기로, 아니면 검색 탭으로
+function thBack() {
+  const prev = navStack[navStack.length - 1];
+  if (prev === '#/town') return { back: true, go: goBack, to: prev };
+  return { back: '#/search', go: () => go('#/search', { replace: true, back: true }), to: '#/search' };
+}
+function viewTown() {
   setTabs(null);
+  const feed = townFeed();
+  const body = h('div', { class: 'scroll tw-body' }, feed);
+  const scr = h('div', { class: 'screen tw-screen' }, header({ back: true, title: t("동네") }), body,
+    h('a', { class: 'th-fab', href: '#/town/write', 'aria-label': t("동네 글 쓰기"), html: TH_IC.pen }));
+  mount(scr);
+  enableSwipeBack(scr, goBack, () => navStack[navStack.length - 1] || HOME);
+  return () => feed.stop();
+}
+
+// ── 엽서 쓰기 ───────────────────────────────────────────────────────────
+function viewThreadWrite(town = false) {
+  setTabs(null);
+  const bk = thBack();
+  let cat = 'talk';
+  if (town && (!townFresh() || !townOpen())) { // 동네 인증이 아직이거나 30일이 지남 → 인증부터
+    const scr = h('div', { class: 'screen th-write' }, header({ back: bk.back, title: t("동네 글 쓰기") }), h('div', { class: 'scroll' }, townIntro(() => route(), !!myTown())));
+    mount(scr); enableSwipeBack(scr, bk.go, bk.to);
+    if (!offTarget) loadMyTown().then(() => { if (scr.isConnected && townFresh() && townOpen()) route(); });
+    return;
+  }
   let image = '', vid = null, busy = false; // vid = { file, meta } (사진과 영상 중 하나만)
-  const ta = h('textarea', { class: 'th-ta', rows: '3', maxlength: String(TH_MAX), placeholder: t("누구에게나 보내는 엽서를 써 보세요\n#태그 를 달면 같은 태그끼리 모아 볼 수 있어요") });
-  if (thDraft) { ta.value = thDraft; thDraft = ''; }
+  const ta = h('textarea', { class: 'th-ta', rows: '3', maxlength: String(TH_MAX), placeholder: town ? tt("{0} 이웃에게 하고 싶은 말을 써 보세요", townName(myTown().code)) : t("누구에게나 보내는 엽서를 써 보세요\n#태그 를 달면 같은 태그끼리 모아 볼 수 있어요") });
+  if (thDraft && !town) { ta.value = thDraft; thDraft = ''; }
   const tagBox = h('div', { class: 'th-w-tags' });
   const cnt = h('span', { class: 'th-cnt' });
   const pic = h('div', {});
@@ -6465,23 +6824,24 @@ function viewThreadWrite() {
         video = { id, n, size: vid.file.size, type: String(vid.file.type).slice(0, 120), dur: Math.round((m.dur || 0) * 10) / 10, w: m.w || 0, h: m.h || 0, ...(m.thumb ? { thumb: m.thumb } : {}) };
         videoBlobCache.set(id, vid.file);
       }
-      await setDoc(doc(db, 'threads', id), { uid: me.uid, text: ta.value.trim(), tags: thTagsOf(ta.value), image, ...(video ? { video } : {}), pub: !me.isPrivate, likes: [], replyCount: 0, createdAt: serverTimestamp() });
+      await setDoc(doc(db, 'threads', id), { uid: me.uid, text: ta.value.trim(), tags: thTagsOf(ta.value), image, ...(video ? { video } : {}), pub: town ? false : !me.isPrivate, ...(town ? { town: myTown().code, cat } : {}), likes: [], replyCount: 0, createdAt: serverTimestamp() });
       thPool = null;
-      toast(t("엽서를 올렸어요"));
-      go('#/search', { replace: true });
+      toast(town ? t("동네에 올렸어요") : t("엽서를 올렸어요"));
+      if (town) bk.go(); else go('#/search', { replace: true });
     } catch (e) {
-      console.warn(e); toast(t("엽서를 올리지 못했어요")); busy = false; post.textContent = t("올리기"); upd();
+      console.warn(e); toast(town ? t("글을 올리지 못했어요. 잠시 후 다시 해 주세요") : t("엽서를 올리지 못했어요")); busy = false; post.textContent = t("올리기"); upd();
     }
   });
   const scr = h('div', { class: 'screen th-write' },
-    header({ back: '#/search', title: t("새 엽서"), right: post }),
+    header({ back: bk.back, title: town ? t("동네 글 쓰기") : t("새 엽서"), right: post }),
     h('div', { class: 'scroll th-write-body' },
+      town ? townChips(cat, (k) => { cat = k; }, false) : '',
       h('div', { class: 'th-w-row' }, avatar(me, 40),
         h('div', { class: 'th-w-main' }, h('div', { class: 'th-name' }, me.username), ta, pic,
           tagBox, h('div', { class: 'th-w-tools' }, addPic, addVid, hashBtn, cnt))),
-      h('div', { class: 'th-w-note' }, me.isPrivate ? t("🔒 비공개 계정이라 팔로워에게만 보여요.") : t("🌏 누구나 볼 수 있어요."))));
+      h('div', { class: 'th-w-note' }, town ? h('span', {}, tt("{0} 이웃에게 아이디와 함께 보여요.", townName(myTown().code)), h('br'), t("집 주소, 학교, 전화번호는 적지 마세요.")) : me.isPrivate ? t("🔒 비공개 계정이라 팔로워에게만 보여요.") : t("🌏 누구나 볼 수 있어요."))));
   mount(scr);
-  enableSwipeBack(scr, () => go('#/search', { replace: true, back: true }), '#/search');
+  enableSwipeBack(scr, bk.go, bk.to);
   setTimeout(() => ta.focus(), 80);
   upd();
 }
@@ -6489,13 +6849,14 @@ function viewThreadWrite() {
 // ── 엽서 보기 + 답장 ───────────────────────────────────────────────────
 function viewThread(id) {
   setTabs(null);
+  const bk = thBack(), ttl = h('div', { class: 'title' }, t("엽서"));
   const body = h('div', { class: 'scroll th-detail-body' });
   const ta = h('textarea', { rows: '1', maxlength: String(TH_MAX), placeholder: t("답장 남기기...") });
   const send = h('button', { class: 'send-btn', type: 'button', disabled: true }, t("보내기"));
   const composer = h('div', { class: 'composer' }, h('div', { class: 'composer-inner' }, ta, send));
-  const scr = h('div', { class: 'screen th-detail' }, header({ back: '#/search', title: t("엽서") }), body, composer);
+  const scr = h('div', { class: 'screen th-detail' }, header({ back: bk.back, titleEl: ttl }), body, composer);
   mount(scr);
-  enableSwipeBack(scr, () => go('#/search', { replace: true, back: true }), '#/search');
+  enableSwipeBack(scr, bk.go, bk.to);
   let p = null, replies = [], busy = false;
   const upd = () => { send.disabled = busy || !ta.value.trim() || !p; ta.style.height = 'auto'; ta.style.height = `${Math.min(ta.scrollHeight, 120)}px`; };
   ta.addEventListener('input', upd);
@@ -6515,7 +6876,8 @@ function viewThread(id) {
   });
   const draw = () => {
     if (!p) return;
-    body.replaceChildren(thCard(p, { detail: true, onDeleted: () => go('#/search', { replace: true }) }),
+    if (p.town) ttl.textContent = t("동네 글");
+    body.replaceChildren(thCard(p, { detail: true, onDeleted: bk.go }),
       h('div', { class: 'th-replies-h' }, tt("답장 {0}", replies.length)),
       ...replies.filter((r) => !myBlocks.has(r.uid)).map((r) => {
         const u = thUser(r.uid), canDel = r.uid === me.uid || p.uid === me.uid;
@@ -6536,7 +6898,7 @@ function viewThread(id) {
     if (!s.exists()) { body.replaceChildren(h('div', { class: 'empty' }, t("없어진 엽서예요."))); composer.remove(); return; }
     p = { id: s.id, ...s.data({ serverTimestamps: 'estimate' }) };
     await thLoadUsers([p.uid]); draw(); upd();
-  }, () => body.replaceChildren(h('div', { class: 'empty' }, t("볼 수 없는 엽서예요."))));
+  }, () => body.replaceChildren(h('div', { class: 'empty' }, t("볼 수 없는 글이에요. 다른 동네 글은 그 동네에서만 보여요."))));
   const u2 = onSnapshot(query(collection(db, 'threads', id, 'replies'), orderBy('createdAt', 'asc'), limit(300)), async (s) => {
     replies = s.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) }));
     await thLoadUsers(replies.map((r) => r.uid)); draw();
@@ -8469,7 +8831,7 @@ function backUnder(to) {
   let scrolls = [];
   if (tab) {
     const lv = tabLive.get(tab), c = snapClone(tab);
-    c.style.transform = 'none'; c.style.transition = 'none'; g.append(c);
+    c.style.transform = 'none'; c.style.transition = 'none'; if (tab === 'map') c.style.background = MAP_SKY; g.append(c);
     if (lv) scrolls = [...c.querySelectorAll('.scroll')].map((e, i) => [e, lv.scrolls[i]?.[1] || 0]);
   } else if (snap && !snap.el.isConnected) { resetSlide(snap.el); snap.el.classList.remove('swiping-back', 'push-shadow'); g.append(snap.el); scrolls = snap.scrolls; }
   return { g, scrolls };
@@ -8633,7 +8995,7 @@ function recomputeFollowPosts() {
   const since = Date.now() - FP_DAYS * 86400e3;
   const all = [...fpPub.list, ...[...fpPriv.values()].flatMap((x) => x.list)];
   const seen = new Set();
-  const next = all.filter((p) => fol.has(p.uid) && !myBlocks.has(p.uid) && ms(p.createdAt) >= since && !seen.has(p.id) && seen.add(p.id))
+  const next = all.filter((p) => !p.town && fol.has(p.uid) && !myBlocks.has(p.uid) && ms(p.createdAt) >= since && !seen.has(p.id) && seen.add(p.id))
     .map((p) => ({ id: `np_${p.id}`, from: p.uid, type: 'new_post', ref: p.id, text: (p.text || (p.video ? t("🎬 동영상") : p.image ? t("📷 사진") : '')).slice(0, 60), at: p.createdAt }));
   // 앱을 쓰는 중에 새로 올라온 팔로잉 엽서는 위에 잠깐 띄워요
   if (followPostsReady) {
@@ -9329,6 +9691,7 @@ function settingsGroups() {
       { ic: 'lock', label: t("계정 공개 범위"), value: me.isPrivate ? t("비공개") : t("공개"), keys: t("비공개 계정 공개 팔로우 승인"), href: '#/settings/privacy' },
       { ic: 'star', label: t("친한 친구"), keys: t("스토리"), href: '#/close-friends' },
       { ic: 'eyeOff', label: t("스토리 숨기기"), sub: t("내 스토리를 못 보게 할 사람"), keys: t("스토리 하이라이트 숨김 가리기 안 보이게"), href: '#/story-hide' },
+      ...(liveOpen() ? [{ ic: 'users', label: t("친구와 위치 공유"), sub: t("머핀 지도에서 맞팔 친구와 서로 보기"), keys: t("위치 지도 젠리 친구"), act: () => openLiveSheet() }] : []),
       { ic: 'block', label: t("차단된 계정"), value: myBlocks.size ? String(myBlocks.size) : '', keys: t("차단 해제"), href: '#/blocked' },
     ] },
     { title: t("다른 사람과의 상호작용"), items: [
@@ -10343,6 +10706,12 @@ async function deleteAccount(password, onProgress = () => {}) {
   // 4-2) 인증 이메일 목록에서 빼기 (다른 계정이 이 이메일을 쓸 수 있게)
   try { if (user.email) await deleteDoc(doc(db, 'emails', await emailHash(user.email))); } catch { /* 무시 */ }
   try { await deleteDoc(doc(db, 'focusLog', uid)); } catch { /* 무시 */ }
+  try { await deleteDoc(doc(db, 'myTowns', uid)); } catch { /* 무시 */ }
+  try { // 친구에게 보이던 내 위치, 나에게 온 친구 위치
+    const ls = await getDoc(doc(db, 'liveSet', uid)), inbox = await getDocs(collection(db, 'liveTo', uid, 'from')).catch(() => ({ docs: [] }));
+    await Promise.all([...(ls.exists() ? ls.data().sent || [] : []).map((v) => deleteDoc(doc(db, 'liveTo', v, 'from', uid)).catch(() => {})), ...inbox.docs.map((d) => deleteDoc(d.ref).catch(() => {}))]);
+    await deleteDoc(doc(db, 'liveSet', uid));
+  } catch { /* 무시 */ }
   try { await deleteDoc(doc(db, 'storyOpen', uid)); } catch { /* 무시 */ }
   try { await deleteDoc(doc(db, 'storyHide', uid)); } catch { /* 무시 */ }
   try { const mm = await getDocs(collection(db, 'memos', uid, 'items')); await runInBatches(mm.docs.map((d) => (b) => b.delete(d.ref))); } catch { /* 무시 */ }
@@ -12767,7 +13136,7 @@ function viewCloseFriends() {
   let saving = Promise.resolve();
 
   const save = () => {
-    saving = saving.then(() => setDoc(doc(db, 'closeFriends', me.uid), { uids: [...selected] }))
+    saving = saving.then(() => setDoc(doc(db, 'closeFriends', me.uid), { uids: [...selected] }).then(() => { liveCfs = { uid: me.uid, set: new Set(selected) }; if (live?.on && live.scope === 'cf') liveBeat(); }))
       .catch((e) => toast(authErrorText(e)));
   };
   function render() {
