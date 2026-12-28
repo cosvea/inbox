@@ -1114,6 +1114,49 @@ service cloud.firestore {
     // =================================================================
     function threadPath(id) { return /databases/$(database)/documents/threads/$(id); }
     function canReadThread(d) { return d.pub == true || d.uid == request.auth.uid || acceptedFollower(request.auth.uid, d.uid); }
+    // 동네 글: town(시·군·구 번호, 해외는 W+도시 번호)이 붙은 글은 같은 동네로 인증한 사람도 읽어요
+    function myTownData() { return get(/databases/$(database)/documents/myTowns/$(request.auth.uid)).data; }
+    function inMyTown(d) { return d.town == myTownData().code; }
+    function validTownPost(d) {
+      return d.pub == false && d.town is string && d.town.matches('^([0-9]{5}|W[0-9]{1,9})$')
+        && d.cat in ['talk', 'news', 'food', 'ask', 'lost']
+        && d.town == myTownData().code
+        && request.time < myTownData().at + duration.value(30, 'd');
+    }
+    // 친구와 위치 공유: 맞팔이고 둘 다 켠 사람끼리만 (범위: cf 친한 친구 / mu 맞팔 전체). 받는 사람마다 따로 저장해요
+    function liveOn(uid) { return get(/databases/$(database)/documents/liveSet/$(uid)).data.on == true; }
+    match /liveSet/{uid} {
+      allow read, delete: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['on', 'scope', 'ap', 'hide', 'sent', 'at'])
+        && request.resource.data.scope in ['cf', 'mu']
+        && request.resource.data.on is bool && request.resource.data.ap is bool
+        && request.resource.data.hide is list && request.resource.data.hide.size() <= 1000
+        && request.resource.data.sent is list && request.resource.data.sent.size() <= 200;
+    }
+    match /liveTo/{vid}/from/{oid} {
+      allow read: if signedIn() && request.auth.uid == vid && liveOn(vid);
+      allow delete: if signedIn() && (request.auth.uid == vid || request.auth.uid == oid);
+      allow create, update: if signedIn() && request.auth.uid == oid && oid != vid
+        && request.resource.data.keys().hasOnly(['lat', 'lng', 'ap', 'at'])
+        && request.resource.data.lat is number && request.resource.data.lat >= -90 && request.resource.data.lat <= 90
+        && request.resource.data.lng is number && request.resource.data.lng >= -180 && request.resource.data.lng <= 180
+        && request.resource.data.ap is bool && request.resource.data.at == request.time
+        && liveOn(oid)
+        && !(vid in get(/databases/$(database)/documents/liveSet/$(oid)).data.hide)
+        && (get(/databases/$(database)/documents/liveSet/$(oid)).data.scope == 'mu'
+            || vid in get(/databases/$(database)/documents/closeFriends/$(oid)).data.uids)
+        && acceptedFollower(oid, vid) && acceptedFollower(vid, oid)
+        && !exists(blockPath(vid, oid)) && !exists(blockPath(oid, vid));
+    }
+    // 내 동네: 나만 읽고, 인증할 때마다 시각을 새로 적어요 (정확한 위치는 저장하지 않음)
+    match /myTowns/{uid} {
+      allow read, delete: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['code', 'at'])
+        && request.resource.data.code is string && request.resource.data.code.matches('^([0-9]{5}|W[0-9]{1,9})$')
+        && request.resource.data.at == request.time;
+    }
     function validThreadVideo(v, tid) {
       return v is map && v.keys().hasOnly(['id', 'n', 'size', 'type', 'dur', 'w', 'h', 'thumb'])
         && v.id == tid
@@ -1135,8 +1178,9 @@ service cloud.firestore {
     }
     match /threads/{tid} {
       allow read: if signedIn() && canReadThread(resource.data);
+      allow read: if signedIn() && inMyTown(resource.data);
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['uid', 'text', 'tags', 'image', 'video', 'pub', 'likes', 'replyCount', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['uid', 'text', 'tags', 'image', 'video', 'pub', 'town', 'cat', 'likes', 'replyCount', 'createdAt'])
         && request.resource.data.keys().hasAll(['uid', 'text', 'image', 'pub', 'likes', 'replyCount', 'createdAt'])
         // 해시태그: 최대 10개
         && (!('tags' in request.resource.data) || (request.resource.data.tags is list && request.resource.data.tags.size() <= 10))
@@ -1147,11 +1191,13 @@ service cloud.firestore {
         && (request.resource.data.text.size() > 0 || request.resource.data.image.size() > 0 || 'video' in request.resource.data)
         // 동영상(조각은 tmedia/{엽서id}_{번호}): 사진과 함께는 안 됨
         && (!('video' in request.resource.data) || (request.resource.data.image == '' && validThreadVideo(request.resource.data.video, tid)))
-        && request.resource.data.pub == !isPrivate(request.auth.uid)
+        && (('town' in request.resource.data || 'cat' in request.resource.data)
+            ? validTownPost(request.resource.data)
+            : request.resource.data.pub == !isPrivate(request.auth.uid))
         && request.resource.data.likes == [] && request.resource.data.replyCount == 0
         && request.resource.data.createdAt == request.time;
       // 좋아요(나만 넣고 빼기) 또는 답글 수(답글을 같은 묶음에서 쓰거나 지울 때 1씩)
-      allow update: if signedIn() && canReadThread(resource.data) && (
+      allow update: if signedIn() && (canReadThread(resource.data) || inMyTown(resource.data)) && (
         (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes'])
           && ((request.resource.data.likes.hasAll(resource.data.likes)
                && request.resource.data.likes.removeAll(resource.data.likes) == [request.auth.uid])
@@ -1163,8 +1209,8 @@ service cloud.firestore {
       );
       allow delete: if signedIn() && resource.data.uid == request.auth.uid;
       match /replies/{rid} {
-        allow read: if signedIn() && canReadThread(get(threadPath(tid)).data);
-        allow create: if signedIn() && canReadThread(get(threadPath(tid)).data)
+        allow read: if signedIn() && (canReadThread(get(threadPath(tid)).data) || inMyTown(get(threadPath(tid)).data));
+        allow create: if signedIn() && (canReadThread(get(threadPath(tid)).data) || inMyTown(get(threadPath(tid)).data))
           && request.resource.data.keys().hasOnly(['uid', 'text', 'createdAt'])
           && request.resource.data.uid == request.auth.uid
           && request.resource.data.text is string
