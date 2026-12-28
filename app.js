@@ -455,7 +455,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '18.0';
+const APP_VERSION = '18.1';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -2105,7 +2105,7 @@ function loadMap() {
   mapEls();
   if (mapFrame) return;
   mapFrame = document.createElement('iframe');
-  mapFrame.src = 'map.html'; mapFrame.title = t("지도"); mapFrame.allow = 'geolocation';
+  mapFrame.src = 'map.html'; mapFrame.title = t("지도"); mapFrame.allow = 'geolocation; accelerometer; gyroscope; magnetometer';
   mapLayer.append(mapFrame);
 }
 // 지도를 화면(#view) 자리에 맞춰 놓기. 아래 탭 바는 가리지 않아요.
