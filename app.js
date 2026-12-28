@@ -455,7 +455,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '18.3';
+const APP_VERSION = '18.4';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -1908,6 +1908,41 @@ function setTabs(active) {
 //  리퀴드 글래스 탭 바: 고른 탭 뒤의 유리 알약이 탭 사이를 미끄러져 다니고,
 //  탭 바를 누른 채 옆으로 밀면 알약이 손가락을 따라오다가 놓은 곳의 탭으로 (iOS 26 인스타그램처럼)
 // =====================================================================
+// =====================================================================
+//  위치 허용은 앱 전체에서 한 번만: 머핀 지도(iframe)도 이걸 같이 써요
+//  화면마다 따로 물으면 아이폰은 허용 창을 그때마다 다시 띄워요
+//  - 받은 위치는 잠깐 기억해 두고 나눠 써요 · 동시에 여러 곳에서 물어도 창은 하나
+//  - '허용 안 함'을 고른 사람에게는 저절로 다시 묻지 않아요 (auto). 직접 누른 버튼에서만 다시 물어요
+// =====================================================================
+const GEO_KEY = 'geo_ok';
+const geo = navigator.geolocation ? (() => {
+  const G = navigator.geolocation;
+  let last = null, lastAt = 0, okNow = false, noNow = false, first = null; // first: 허용 창이 떠 있는 동안의 첫 요청
+  const good = (p) => { last = p; lastAt = Date.now(); okNow = true; noNow = false; if (lsGet(GEO_KEY) !== '1') lsSet(GEO_KEY, '1'); };
+  const bad = (e) => { if (e?.code === 1) { okNow = false; noNow = true; last = null; if (lsGet(GEO_KEY) !== '0') lsSet(GEO_KEY, '0'); } };
+  const state = async () => {
+    if (okNow) return 'granted';
+    try { const s = (await navigator.permissions.query({ name: 'geolocation' })).state; if (s) return s; } catch { /* 못 물어보는 기기 */ }
+    return noNow ? 'denied' : 'prompt';
+  };
+  const mayAsk = async (o) => { if (!o?.auto || okNow) return true; const s = await state(); return s === 'granted' || (s === 'prompt' && !noNow && lsGet(GEO_KEY) !== '0'); };
+  const no = (fail) => fail?.({ code: 1, message: 'denied' });
+  async function getCurrentPosition(ok, fail, o = {}) {
+    if (last && Date.now() - lastAt <= (o.maximumAge || 0)) { ok(last); return; }
+    if (!await mayAsk(o)) { no(fail); return; }
+    if (!okNow && first) { // 이미 묻는 중이면 그 대답을 같이 기다리기
+      const w = await first; if (w?.code === 1) { no(fail); return; }
+      if (last && Date.now() - lastAt <= Math.max(o.maximumAge || 0, 15000)) { ok(last); return; }
+    }
+    let done; const mine = okNow ? null : (first = new Promise((r) => { done = r; }));
+    const fin = (v) => { done?.(v); if (mine && first === mine) first = null; };
+    G.getCurrentPosition((p) => { good(p); fin(p); ok(p); }, (e) => { bad(e); fin(e); fail?.(e); }, { enableHighAccuracy: !!o.enableHighAccuracy, timeout: o.timeout, maximumAge: o.maximumAge || 0 });
+  }
+  const watchPosition = (ok, fail, o = {}) => G.watchPosition((p) => { good(p); ok(p); }, (e) => { bad(e); fail?.(e); }, o);
+  return { getCurrentPosition, watchPosition, clearWatch: (id) => G.clearWatch(id), state };
+})() : null;
+window.inboxGeo = geo;
+
 let tabPillDragging = false;
 function placeTabPill(active, animate = true) {
   const tabs = document.getElementById('tabs');
@@ -6573,7 +6608,9 @@ const liveBeat = (force) => liveJob(async () => {
   // 맞팔이 끝났거나 숨긴 사람에게 간 위치는 지우기 (지우지 못하면 목록에 남겨 다음에 다시)
   const gone = live.sent.filter((u) => !to.includes(u)), left = [];
   await Promise.all(gone.map((u) => deleteDoc(doc(db, 'liveTo', u, 'from', uid)).catch(() => left.push(u))));
-  let c; try { c = await livePos(); } catch (e) { live.err = e.message; liveSheetDraw?.(); c = null; }
+  // 앱을 켜자마자 허용 창이 뜨지 않게: 이미 허용된 상태가 아니면 머핀을 열 때까지 기다려요
+  if (!force && !mapShown && await geo?.state() !== 'granted') return;
+  let c; try { c = await livePos(!force); } catch (e) { live.err = e.message; liveSheetDraw?.(); c = null; }
   if (me?.uid !== uid || !live?.on) return;
   const sent = [...new Set([...left, ...(c ? to : live.sent.filter((u) => to.includes(u)))])];
   if (gone.length || sent.length !== live.sent.length || sent.some((u) => !live.sent.includes(u))) { await updateDoc(liveRef(), { sent }); } // 보내기 전에 적어 둬야 끌 때 빠짐없이 지워요
@@ -6588,7 +6625,7 @@ const liveBeat = (force) => liveJob(async () => {
   liveSheetDraw?.();
   if (targets === to) liveLast = { lat, lng, ap: live.ap, t: Date.now() };
 });
-const livePos = () => townPos().catch((e) => { if (e.message === 'denied' || !navigator.geolocation) throw e; return new Promise((ok, no) => navigator.geolocation.getCurrentPosition((p) => ok(p.coords), () => no(e), { enableHighAccuracy: false, timeout: 15000, maximumAge: 10 * 60e3 })); });
+const livePos = (auto = false) => townPos(auto).catch((e) => { if (e.message === 'denied' || !geo) throw e; return new Promise((ok, no) => geo.getCurrentPosition((p) => ok(p.coords), () => no(e), { enableHighAccuracy: false, timeout: 15000, maximumAge: 10 * 60e3, auto })); });
 const liveTurn = (on) => liveJob(async () => {
   const v = { on, scope: live.scope, ap: live.ap, hide: live.hide, sent: live.sent, at: serverTimestamp() };
   await setDoc(liveRef(), v); live.on = on; // 먼저 꺼야 뒤늦은 보내기도 서버가 막아요
@@ -6758,9 +6795,9 @@ async function worldNear(lat, lng) {
   out.sort((a, b) => a.s - b.s || a.d - b.d);
   return out.slice(0, 4).map(({ w }) => { worldTown.set('W' + w[0], w); return 'W' + w[0]; });
 }
-const townPos = () => new Promise((ok, no) => {
-  if (!navigator.geolocation) { no(new Error('none')); return; }
-  navigator.geolocation.getCurrentPosition((p) => ok(p.coords), (e) => no(new Error(e.code === 1 ? 'denied' : 'fail')), { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 });
+const townPos = (auto = false) => new Promise((ok, no) => {
+  if (!geo) { no(new Error('none')); return; }
+  geo.getCurrentPosition((p) => ok(p.coords), (e) => no(new Error(e.code === 1 ? 'denied' : 'fail')), { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000, auto });
 });
 function openTownVerify(onDone) {
   const back = h('div', { class: 'sheet-back fixed' }), sheet = h('div', { class: 'sheet tw-sheet' });
@@ -7218,8 +7255,8 @@ const WMO = (c, day = 1) => {
 const WX_KEY = 'mini.weather';
 // ── 날씨 공용 (미니앱 · 스토리 날씨 스티커 · 디엠 날씨 공유 · 약속 잡기) ──
 const wxPos = () => new Promise((ok) => {
-  if (!navigator.geolocation) return ok(null);
-  try { navigator.geolocation.getCurrentPosition((p) => ok(p.coords), () => ok(null), { timeout: 8000, maximumAge: 600000 }); } catch { ok(null); }
+  if (!geo) return ok(null);
+  try { geo.getCurrentPosition((p) => ok(p.coords), () => ok(null), { timeout: 8000, maximumAge: 600000, auto: true }); } catch { ok(null); }
 });
 function wxCached() { try { const d = JSON.parse(lsGet(WX_KEY) || 'null'); return d?.w?.daily ? d : null; } catch { return null; } }
 let wxInflight = null;
@@ -10452,7 +10489,7 @@ async function enablePush() {
   if (st === 'no-server') throw new Error(t("알림 서버 주소가 아직 설정되지 않았어요"));
   if (st === 'need-install') throw new Error(t("아이폰은 홈 화면에 추가한 앱에서만 알림을 켤 수 있어요"));
   if (st === 'unsupported') throw new Error(t("이 기기·브라우저는 알림을 지원하지 않아요"));
-  const perm = await Notification.requestPermission();
+  const perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
   if (perm !== 'granted') throw new Error(t("알림이 차단돼 있어요. 폰 설정에서 이 앱의 알림을 허용해 주세요"));
   const reg = await navigator.serviceWorker.ready;
   let sub = await reg.pushManager.getSubscription();
@@ -10471,7 +10508,7 @@ async function enablePush() {
 }
 
 async function disablePush() {
-  try { localStorage.removeItem(pushFlagKey()); } catch { /* 무시 */ }
+  lsSet(pushFlagKey(), '0'); // 직접 끈 것 (저절로 다시 켜지 않게)
   if (!pushSupported()) return;
   const reg = await navigator.serviceWorker.ready;
   const sub = await reg.pushManager.getSubscription();
@@ -10487,7 +10524,11 @@ async function disablePush() {
 async function refreshPushSubscription() {
   try {
     if (!PUSH_SERVER || !pushSupported() || Notification.permission !== 'granted') return;
-    if (lsGet(pushFlagKey()) !== '1') return; // 이 계정에서 알림을 켠 적이 없으면 그대로
+    // 폰에서 이미 허용했으면 다시 묻지 않고 켜 두기 (계정을 바꾸거나 다시 로그인해도). 설정에서 직접 끈 사람만 그대로
+    if (lsGet(pushFlagKey()) !== '1') {
+      if (lsGet(pushFlagKey()) === '0' || lsGet(`${pushFlagKey()}_t`)) return;
+      lsSet(pushFlagKey(), '1');
+    }
     const reg = await navigator.serviceWorker.ready;
     let sub = await reg.pushManager.getSubscription();
     if (!sub) {
