@@ -2069,7 +2069,7 @@ html[data-ui="bump"] .hl-ring { border: 2px solid var(--line); box-shadow: 0 3px
 /* 하이라이트 커버 고르기 */
 .hlc-sheet { max-height: 82vh; display: flex; flex-direction: column; }
 .hlc-now { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px 0 10px; }
-.hlc-now img, .hlc-now .hl-blank { width: 76px; height: 76px; border-radius: 50%; object-fit: cover; border: 2px solid var(--line); }
+.hlc-now img, .hlc-now .hl-blank { width: 76px; height: 102px; border-radius: 20px; object-fit: cover; border: 2px solid var(--line); }
 .hlc-cap, .hlc-label { font-size: 12px; color: var(--fg2); text-align: center; }
 .hlc-label { padding: 2px 16px 8px; text-align: left; }
 .hlc-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; padding: 0 3px 12px; overflow-y: auto; }
@@ -3320,3 +3320,11 @@ html[data-ui="dot"] .lv-seg button { border-radius: 0; }
 html[data-ui="dot"] .lv-opt { border-radius: 0; }
 .lv-n small { word-break: keep-all; }
 .lv-dot { border-color: color-mix(in srgb, var(--fg) 28%, transparent); }
+.lv-goto { width: 100%; text-align: left; color: var(--fg); }
+.lv-sheet > * { flex-shrink: 0; }
+/* ── 사진 편집 틀: 실제 칸과 같은 모양 (17.29) ── */
+.cc-circle { border-radius: 0; }
+.cc-f-avatar, .cc-f-avatar .cc-grid { border-radius: var(--r-av); }
+.cc-f-hl, .cc-f-hl .cc-grid { border-radius: calc(var(--cc-w, 300px) * 20 / 76); }
+html[data-ui="dot"] .cc-circle, html[data-ui="dot"] .cc-grid, html[data-ui="dot"] .hlc-now :is(img, .hl-blank) { border-radius: 0; }
+.tw-chips { overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }

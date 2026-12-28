@@ -296,6 +296,7 @@ let convs = [];           // 내가 속한 대화 목록
 let followReqs = [];      // 나에게 온 팔로우 요청
 let followers = [];       // 나를 팔로우하는 사람 (최신순)
 let myFollowsReady = false;
+let followersReady = false;
 let myFollows = new Map(); // 내가 팔로우한 사람 uid → 'accepted' | 'pending'
 let pendingQuestions = 0;   // 답변을 기다리는 질문 수
 let myBlocks = new Set();   // 내가 차단한 사람
@@ -454,7 +455,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '17.28';
+const APP_VERSION = '18.0';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -1237,10 +1238,12 @@ function pickImage() {
 }
 
 // ---------------------------------------------------------------------
-//  동그라미 사진 편집기 (프로필 사진 · 하이라이트 커버)
-//  한 손가락 이동 · 두 손가락/슬라이더 확대 · 90° 회전 · 좌우 반전 · 밝기 → 정사각형 JPEG(dataURL)로 돌려줘요
+//  사진 편집기 (프로필 사진 · 하이라이트 커버): 편집 틀이 실제로 보이는 칸과 똑같은 모양이에요
+//  frame: 'avatar'(프로필 네모) | 'hl'(하이라이트 세로 카드 76×102)
+//  한 손가락 이동 · 두 손가락/슬라이더 확대 · 90° 회전 · 좌우 반전 · 밝기 → 틀 비율 그대로 JPEG(dataURL)로 돌려줘요
 // ---------------------------------------------------------------------
-function openCircleCropper({ src, title = t("사진 편집"), size = 320, maxChars = AVATAR_LIMIT, confirmLabel = t("완료") }) {
+function openCircleCropper({ src, title = t("사진 편집"), frame = 'avatar', size = 320, maxChars = AVATAR_LIMIT, confirmLabel = t("완료") }) {
+  const AR = frame === 'hl' ? 102 / 76 : 1; // 세로 ÷ 가로
   return new Promise((resolve) => {
     const img = new Image();
     img.onerror = () => { toast(t("사진을 열 수 없어요")); resolve(null); };
@@ -1250,7 +1253,7 @@ function openCircleCropper({ src, title = t("사진 편집"), size = 320, maxCha
       const st = { rot: 0, flip: false, zoom: 1, ox: 0, oy: 0, bright: 100 };
       const cv = h('canvas', { class: 'cc-canvas' });
       const grid = h('div', { class: 'cc-grid' }, h('span'), h('span'), h('span'), h('span'));
-      const stage = h('div', { class: 'cc-stage' }, cv, h('div', { class: 'cc-circle' }, grid));
+      const stage = h('div', { class: 'cc-stage' }, cv, h('div', { class: `cc-circle cc-f-${frame}` }, grid));
       const zoomIn = h('input', { class: 'cc-range', type: 'range', min: '100', max: '500', value: '100', 'aria-label': t("확대") });
       const brightIn = h('input', { class: 'cc-range', type: 'range', min: '50', max: '150', value: '100', 'aria-label': t("밝기") });
       const zoomVal = h('span', { class: 'cc-val' }, '100%');
@@ -1259,17 +1262,17 @@ function openCircleCropper({ src, title = t("사진 편집"), size = 320, maxCha
       const rotated = () => st.rot % 180 !== 0;
       const iw = () => (rotated() ? img.naturalHeight : img.naturalWidth);
       const ih = () => (rotated() ? img.naturalWidth : img.naturalHeight);
-      const baseScale = (box) => Math.max(box / iw(), box / ih()); // 동그라미를 빈틈없이 덮는 크기
+      const baseScale = (box) => Math.max(box / iw(), box * AR / ih()); // 틀을 빈틈없이 덮는 크기 (box = 가로)
       function clamp() {
         const sc = baseScale(S) * st.zoom;
-        const mx = Math.max(0, (iw() * sc - S) / 2), my = Math.max(0, (ih() * sc - S) / 2);
+        const mx = Math.max(0, (iw() * sc - S) / 2), my = Math.max(0, (ih() * sc - S * AR) / 2);
         st.ox = Math.max(-mx, Math.min(mx, st.ox)); st.oy = Math.max(-my, Math.min(my, st.oy));
       }
       function draw(ctx, box, ratio) {
         ctx.save();
-        ctx.clearRect(0, 0, box * ratio, box * ratio);
+        ctx.clearRect(0, 0, box * ratio, box * AR * ratio);
         ctx.scale(ratio, ratio);
-        ctx.translate(box / 2 + st.ox * box / S, box / 2 + st.oy * box / S);
+        ctx.translate(box / 2 + st.ox * box / S, box * AR / 2 + st.oy * box / S);
         ctx.rotate(st.rot * Math.PI / 180);
         if (st.flip) ctx.scale(-1, 1);
         const sc = baseScale(box) * st.zoom;
@@ -1285,10 +1288,11 @@ function openCircleCropper({ src, title = t("사진 편집"), size = 320, maxCha
         brightVal.textContent = String(st.bright - 100 > 0 ? `+${st.bright - 100}` : st.bright - 100);
       };
       function layout() {
-        S = Math.round(Math.min(window.innerWidth - 32, window.innerHeight * 0.52, 440));
-        stage.style.width = stage.style.height = `${S}px`;
-        cv.width = cv.height = Math.round(S * DPR);
-        cv.style.width = cv.style.height = `${S}px`;
+        S = Math.round(Math.min(window.innerWidth - 32, window.innerHeight * 0.52 / AR, 440));
+        const SH = Math.round(S * AR);
+        stage.style.width = `${S}px`; stage.style.height = `${SH}px`; stage.style.setProperty('--cc-w', `${S}px`);
+        cv.width = Math.round(S * DPR); cv.height = Math.round(SH * DPR);
+        cv.style.width = `${S}px`; cv.style.height = `${SH}px`;
         paint();
       }
       // ---- 손가락 조작 ----
@@ -1332,13 +1336,16 @@ function openCircleCropper({ src, title = t("사진 편집"), size = 320, maxCha
       const finish = (val) => { window.removeEventListener('resize', layout); root.classList.add('closing'); setTimeout(() => root.remove(), 180); resolve(val); };
       const done = h('button', { class: 'cc-done', type: 'button' }, confirmLabel);
       done.addEventListener('click', () => {
-        // 결과: size×size, 화면에서 본 그대로
-        const out = document.createElement('canvas'); out.width = out.height = size;
-        const octx = out.getContext('2d');
-        octx.fillStyle = '#fff'; octx.fillRect(0, 0, size, size);
-        draw(octx, size, 1);
+        // 결과: 가로 size, 틀 비율 그대로 화면에서 본 대로. 너무 크면 화질 → 크기 순으로 줄여요
         let url = '';
-        for (const q of [0.88, 0.8, 0.7, 0.6, 0.5, 0.4]) { url = out.toDataURL('image/jpeg', q); if (url.length <= maxChars) break; }
+        for (const k of [1, 0.85, 0.7]) {
+          const w = Math.round(size * k), out = document.createElement('canvas'); out.width = w; out.height = Math.round(w * AR);
+          const octx = out.getContext('2d');
+          octx.fillStyle = '#fff'; octx.fillRect(0, 0, out.width, out.height);
+          draw(octx, w, 1);
+          for (const q of k === 0.7 ? [0.7, 0.55, 0.4] : [0.88, 0.8, 0.7, 0.6]) { url = out.toDataURL('image/jpeg', q); if (url.length <= maxChars) break; }
+          if (url.length <= maxChars) break;
+        }
         if (url.length > maxChars) { toast(t("사진이 너무 커요. 다른 사진을 골라 주세요")); return; }
         finish(url);
       });
@@ -1720,7 +1727,7 @@ async function startApp(user) {
     (e) => console.error('대화 목록', e),
   ));
   // 나를 팔로우하는 사람 / 나에게 온 팔로우 요청
-  let knownFollowIds = null;
+  let knownFollowIds = null; followersReady = false;
   globalUnsubs.push(onSnapshot(
     query(collection(db, 'follows'), where('followee', '==', me.uid)),
     (s) => {
@@ -1729,7 +1736,7 @@ async function startApp(user) {
       if (knownFollowIds) {
         all.filter((f) => !knownFollowIds.has(f.id)).forEach(notifyFollow);
       }
-      knownFollowIds = new Set(all.map((f) => f.id));
+      knownFollowIds = new Set(all.map((f) => f.id)); followersReady = true;
       followReqs = all.filter((f) => f.status === 'pending').sort((a, b) => followTime(b) - followTime(a));
       followers = all.filter((f) => f.status === 'accepted').sort((a, b) => followTime(b) - followTime(a));
       updateBadges(); liveSync();
@@ -2144,7 +2151,7 @@ function showMapLayer(animate) {
     setMapX(-w, 0);
     requestAnimationFrame(() => requestAnimationFrame(() => setMapX(0, 420)));
   } else setMapX(0, 0);
-  setTimeout(() => mapFrame?.contentWindow?.postMessage(mapShownMsg(), location.origin), animate ? 300 : 30);
+  setTimeout(() => { mapFrame?.contentWindow?.postMessage(mapShownMsg(), location.origin); sendLive(); if (live?.on) liveRun(); else if (!live) liveSync(); }, animate ? 300 : 30);
 }
 function hideMapLayer(animate) {
   if (!mapLayer || !mapShown) return;
@@ -2712,6 +2719,13 @@ function prerenderTabs() {
   }, 700);
 }
 
+// 옆으로 넘기는 줄(카테고리·하이라이트 등) 위에서 시작한 손짓인지: 그 줄이 움직여야 하니 탭은 안 넘겨요
+function inSideScroll(el) {
+  for (let n = el; n && n.id !== 'view' && n !== document.body; n = n.parentElement) {
+    if (!n.classList.contains('scroll') && n.scrollWidth > n.clientWidth + 4 && /auto|scroll/.test(getComputedStyle(n).overflowX)) return true;
+  }
+  return false;
+}
 function enableTabSwipe() {
   const view = document.getElementById('view');
   const EDGE = 24;
@@ -2730,7 +2744,7 @@ function enableTabSwipe() {
     const target = e.target;
     const EG = IOS_TOUCH ? 0 : EDGE; // 가장자리는 제외 (아이폰은 폰의 넘기기를 막았으니 끝에서 밀어도 옆 탭으로)
     if (t.clientX - vb.left < EG || t.clientX - vb.left > w - EG
-      || target.closest?.('input, textarea, select, [contenteditable], .story-tray, .no-tab-swipe')) { mode = 'off'; return; }
+      || target.closest?.('input, textarea, select, [contenteditable], .story-tray, .no-tab-swipe, .no-swipe-back') || inSideScroll(target)) { mode = 'off'; return; }
     sx = t.clientX; sy = t.clientY; st = performance.now(); dx = 0;
     idx = TAB_ORDER.indexOf(currentTab);
     el = view.firstElementChild;
@@ -6429,6 +6443,7 @@ function threadFeed(onTab) {
 const liveOpen = () => townOpen();
 const LIVE_MAX = 50, LIVE_HOLD = 24 * 3600e3;
 let live = null, liveRows = [], liveUnsub = null, liveTimer = null, liveLast = null, liveQ = Promise.resolve(), liveWait = null, liveSheetDraw = null;
+const liveFail = new Map(); // 보내지 못한 사람 → 오류
 const liveUsers = new Map(); // 화면에 쓸 친구 정보 (uid → 사용자)
 const liveNames = async (ids) => { for (const u of await getUsers(ids)) liveUsers.set(u.uid, u); };
 const liveRef = () => doc(db, 'liveSet', me.uid);
@@ -6438,13 +6453,13 @@ const liveCf = () => (liveCfs.uid === me?.uid ? liveCfs.set : new Set());
 async function liveLoadCf() { const uid = me.uid, d = await getDoc(doc(db, 'closeFriends', uid)); liveCfs = { uid, set: new Set(d.exists() ? d.data().uids || [] : []) }; }
 const liveScope = () => { const cf = live?.scope === 'cf' ? liveCf() : null; return liveMutuals().filter((u) => !cf || cf.has(u)); };
 const liveJob = (fn) => (liveQ = liveQ.then(fn, fn).catch((e) => console.warn('위치 공유', e))); // 켜기·끄기·보내기가 섞이지 않게 차례대로
-function liveStop() { liveUnsub?.(); liveUnsub = null; clearInterval(liveTimer); liveTimer = null; clearTimeout(liveWait); live = null; liveRows = []; liveLast = null; sendLive(); }
+function liveStop() { liveUnsub?.(); liveUnsub = null; clearInterval(liveTimer); liveTimer = null; clearTimeout(liveWait); liveFail.clear(); live = null; liveRows = []; liveLast = null; sendLive(); }
 // 로그인했을 때, 팔로우·차단이 바뀔 때
 function liveSync() {
   if (!me || offTarget || !liveOpen()) return;
   clearTimeout(liveWait);
   liveWait = setTimeout(async () => {
-    const uid = me?.uid; if (!uid || !myFollowsReady) return;
+    const uid = me?.uid; if (!uid || !myFollowsReady || !followersReady) return;
     if (live?.uid !== uid) {
       try { await liveLoadCf(); const d = await getDoc(liveRef()); if (me?.uid !== uid) return; const v = d.exists() ? d.data() : {}; live = { uid, on: !!v.on, scope: v.scope === 'mu' ? 'mu' : 'cf', ap: v.ap !== false, hide: v.hide || [], sent: v.sent || [] }; }
       catch (e) { console.warn('위치 공유', e); return; }
@@ -6455,31 +6470,33 @@ function liveSync() {
 function liveRun() {
   if (!liveUnsub) liveUnsub = onSnapshot(collection(db, 'liveTo', me.uid, 'from'), async (s) => {
     const rows = s.docs.map((d) => ({ uid: d.id, ...d.data({ serverTimestamps: 'estimate' }) }));
-    await liveNames(rows.map((x) => x.uid)).catch(() => {}); if (!live?.on) return; liveRows = rows; sendLive(); liveSheetDraw?.();
-  }, (e) => { console.warn('친구 위치', e); liveUnsub = null; });
-  if (!liveTimer) liveTimer = setInterval(() => { if (document.visibilityState === 'visible') { liveBeat(); sendLive(); } }, 60e3);
+    await liveNames(rows.map((x) => x.uid)).catch(() => {}); if (!live?.on) return; live.inErr = ''; liveRows = rows; sendLive(); liveSheetDraw?.();
+  }, (e) => { console.warn('친구 위치', e); liveUnsub = null; if (live) live.inErr = e.code || 'error'; liveSheetDraw?.(); });
+  if (!liveTimer) liveTimer = setInterval(() => { if (document.visibilityState === 'visible' && live?.on) liveRun(); }, 60e3);
   liveBeat(); sendLive();
 }
 const liveBeat = (force) => liveJob(async () => {
-  if (!me || !live?.on || document.visibilityState !== 'visible') return;
+  if (!me || !live?.on || !followersReady || !myFollowsReady || document.visibilityState !== 'visible') return;
   const uid = me.uid, to = liveScope().filter((u) => !live.hide.includes(u)).slice(0, LIVE_MAX);
   // 맞팔이 끝났거나 숨긴 사람에게 간 위치는 지우기 (지우지 못하면 목록에 남겨 다음에 다시)
   const gone = live.sent.filter((u) => !to.includes(u)), left = [];
   await Promise.all(gone.map((u) => deleteDoc(doc(db, 'liveTo', u, 'from', uid)).catch(() => left.push(u))));
-  let c; try { c = await townPos(); } catch (e) { live.err = e.message; liveSheetDraw?.(); c = null; }
+  let c; try { c = await livePos(); } catch (e) { live.err = e.message; liveSheetDraw?.(); c = null; }
   if (me?.uid !== uid || !live?.on) return;
   const sent = [...new Set([...left, ...(c ? to : live.sent.filter((u) => to.includes(u)))])];
   if (gone.length || sent.length !== live.sent.length || sent.some((u) => !live.sent.includes(u))) { await updateDoc(liveRef(), { sent }); } // 보내기 전에 적어 둬야 끌 때 빠짐없이 지워요
-  const fresh = to.filter((u) => !live.sent.includes(u)); live.sent = sent;
+  const fresh = to.filter((u) => !live.sent.includes(u) || liveFail.has(u)); live.sent = sent;
   if (!c) return;
   live.err = '';
   const lat = live.ap ? Math.round(c.latitude * 100) / 100 : +c.latitude.toFixed(5), lng = live.ap ? Math.round(c.longitude * 80) / 80 : +c.longitude.toFixed(5);
   const L = liveLast, moved = !L || L.ap !== live.ap || Math.hypot((lat - L.lat) * 111e3, (lng - L.lng) * 111e3 * Math.cos(lat * Math.PI / 180)) > 60 || Date.now() - L.t > 10 * 60e3;
   const targets = force || moved ? to : fresh;
   if (!targets.length) return;
-  await Promise.all(targets.map((u) => setDoc(doc(db, 'liveTo', u, 'from', uid), { lat, lng, ap: live.ap, at: serverTimestamp() }).catch((e) => console.warn('위치 보내기', e.code))));
+  await Promise.all(targets.map((u) => setDoc(doc(db, 'liveTo', u, 'from', uid), { lat, lng, ap: live.ap, at: serverTimestamp() }).then(() => liveFail.delete(u), (e) => { console.warn('위치 보내기', e.code); liveFail.set(u, e.code || 'error'); })));
+  liveSheetDraw?.();
   if (targets === to) liveLast = { lat, lng, ap: live.ap, t: Date.now() };
 });
+const livePos = () => townPos().catch((e) => { if (e.message === 'denied' || !navigator.geolocation) throw e; return new Promise((ok, no) => navigator.geolocation.getCurrentPosition((p) => ok(p.coords), () => no(e), { enableHighAccuracy: false, timeout: 15000, maximumAge: 10 * 60e3 })); });
 const liveTurn = (on) => liveJob(async () => {
   const v = { on, scope: live.scope, ap: live.ap, hide: live.hide, sent: live.sent, at: serverTimestamp() };
   await setDoc(liveRef(), v); live.on = on; // 먼저 꺼야 뒤늦은 보내기도 서버가 막아요
@@ -6489,7 +6506,7 @@ const liveTurn = (on) => liveJob(async () => {
   await Promise.all(live.sent.map((u) => deleteDoc(doc(db, 'liveTo', u, 'from', me.uid)).catch(() => left.push(u))));
   live.sent = left; await updateDoc(liveRef(), { sent: left });
 });
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && live?.on) { liveBeat(); sendLive(); } });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && live?.on) liveRun(); });
 function liveFriends() {
   const mu = new Set(liveMutuals());
   return liveRows.filter((x) => mu.has(x.uid) && isFinite(x.lat) && isFinite(x.lng) && Date.now() - ms(x.at) < LIVE_HOLD).map((x) => ({ ...x, u: liveUsers.get(x.uid) })).filter((x) => x.u && !x.u.missing);
@@ -6497,8 +6514,13 @@ function liveFriends() {
 function sendLive() {
   if (!mapFrame) return;
   const open = !!me && liveOpen();
-  mapFrame.contentWindow?.postMessage({ type: 'muffin:friends', open, on: !!live?.on, label: t("친구 위치"), profile: t("프로필"),
+  mapFrame.contentWindow?.postMessage({ type: 'muffin:friends', shape: getComputedStyle(document.documentElement).getPropertyValue('--r-av').trim(), blank: SILHOUETTE, open, on: !!live?.on, label: open && live?.on && liveFriends().length ? tt("친구 {0}명", liveFriends().length) : t("친구 위치"), profile: t("프로필"),
     list: open && live?.on ? liveFriends().map((x) => ({ id: x.uid, name: x.u.username, photo: x.u.photo || '', lat: x.lat, lng: x.lng, ap: !!x.ap, now: Date.now() - ms(x.at) < 120e3, ago: Date.now() - ms(x.at) < 120e3 ? t("지금 여기|친구").split('|')[0] : tt("{0} 전 위치", timeAgo(x.at)), note: x.ap ? t("대략적인 위치예요") : '' })) : [] }, location.origin);
+}
+function liveGoto(id, done) {
+  const f = liveFriends().find((x) => x.uid === id); if (!f) return;
+  done?.(); if (location.hash !== '#/map') go('#/map');
+  setTimeout(() => { sendLive(); mapFrame?.contentWindow?.postMessage({ type: 'muffin:goto', id }, location.origin); }, mapShown ? 60 : 900);
 }
 const LV_IC = {
   off: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20V11a7 7 0 0114 0v9l-2.300-1.800L14.300 20 12 18.200 9.700 20l-2.400-1.800z"/><path d="M9.500 11v.6M14.500 11v.6"/></svg>',
@@ -6523,7 +6545,7 @@ function openLiveSheet() {
       if (k === 'off') { await liveTurn(false); if (live?.on) throw new Error('off'); sendLive(); toast(t("유령모드예요. 내 위치를 지웠어요")); }
       else {
         if (!live.on) {
-          try { await townPos(); } catch (e) { toast(e.message === 'denied' ? t("위치 권한이 꺼져 있어요. 폰 설정에서 허용해 주세요") : t("위치를 찾지 못했어요. 잠시 후 다시 해 주세요")); return; }
+          try { await livePos(); } catch (e) { toast(e.message === 'denied' ? t("위치 권한이 꺼져 있어요. 폰 설정에서 허용해 주세요") : t("위치를 찾지 못했어요. 잠시 후 다시 해 주세요")); return; }
           live.scope = k; await liveTurn(true); if (!live?.on) throw new Error('on');
           liveRun(); toast(t("위치 공유를 켰어요"));
         } else { await updateDoc(liveRef(), { scope: k }); live.scope = k; liveBeat(); }
@@ -6541,7 +6563,7 @@ function openLiveSheet() {
     } }, h('b', {}, a), h('small', {}, b))));
   function draw() {
     if (!live) { close(); return; }
-    const y = sheet.scrollTop, on = live.on, ppl = on ? liveScope() : [], seen = new Set(liveFriends().map((x) => x.uid));
+    const y = sheet.scrollTop, on = live.on, ppl = on ? liveScope() : [], fr = liveFriends(), seen = new Set(fr.map((x) => x.uid));
     sheet.replaceChildren(h('div', { class: 'qa-sheet-t' }, t("내 위치를 누구에게 보여 줄까요?")),
       h('div', { class: 'lv-opts', role: 'radiogroup' },
         row('off', t("유령모드"), t("아무에게도 안 보여요. 나도 친구 위치를 못 봐요")),
@@ -6555,10 +6577,14 @@ function openLiveSheet() {
         h('li', {}, t("유령모드로 바꾸면 바로 지워져요."))),
         h('div', { class: 'lv-warn' }, t("실제로 아는 친구에게만 보여 주세요.")),
         h('button', { class: 'btn primary block lv-go', disabled: !!busy, onclick: () => pick(ask) }, busy ? t("켜는 중…") : t("동의하고 켜기"))) : '',
+      on ? h('div', { class: 'lv-h' }, t("지도에 보이는 친구")) : '',
+      on ? (fr.length ? h('div', { class: 'lv-list' }, ...fr.map((x) => h('button', { type: 'button', class: 'lv-row lv-goto', 'data-u': x.uid, onclick: () => liveGoto(x.uid, close) }, avatar(x.u, 40),
+        h('span', { class: 'lv-n' }, h('b', {}, x.u.username), h('small', {}, `${Date.now() - ms(x.at) < 120e3 ? t("지금 여기|친구").split('|')[0] : tt("{0} 전 위치", timeAgo(x.at))}${x.ap ? ` · ${t("대략")}` : ''}`)), h('span', { class: 'tw-here' }, t("지도에서 보기")))))
+        : h('div', { class: 'lv-warn' }, live.inErr ? tt("친구 위치를 불러오지 못했어요 ({0})", live.inErr) : t("아직 없어요. 친구도 위치 공유를 켜고, 나를 볼 수 있는 범위에 넣어야 보여요."))) : '',
       on ? h('div', { class: 'lv-h' }, t("내 위치를 볼 수 있는 친구")) : '',
       on ? (ppl.length ? h('div', { class: 'lv-list' }, ...ppl.map((u) => {
         const usr = liveUsers.get(u);
-        return h('label', { class: 'lv-row' }, avatar(usr, 40), h('span', { class: 'lv-n' }, h('b', {}, usr?.username || '…'), h('small', {}, seen.has(u) ? t("서로 보여요") : t("아직 이 친구 위치는 안 보여요"))),
+        return h('label', { class: 'lv-row' }, avatar(usr, 40), h('span', { class: 'lv-n' }, h('b', {}, usr?.username || '…'), h('small', {}, liveFail.has(u) ? tt("내 위치를 보내지 못했어요 ({0})", liveFail.get(u)) : seen.has(u) ? t("서로 보여요") : t("아직 이 친구 위치는 안 보여요"))),
           h('input', { type: 'checkbox', class: 'lv-sw', 'data-u': u, checked: !live.hide.includes(u), onchange: async (e) => {
             const old = live.hide, show = e.target.checked; live.hide = show ? old.filter((x) => x !== u) : [...old, u];
             try { await updateDoc(liveRef(), { hide: live.hide }); liveBeat(); } catch (err) { live.hide = old; draw(); oops(err); }
@@ -6681,7 +6707,7 @@ function townIntro(onDone, again = false) {
   if (!townOpen()) { // 열기 전 예고 (개인정보처리방침 변경 안내를 겸해요). 아이콘을 7번 누르면 이 기기에서만 미리 열려요
     let n = 0;
     return h('div', { class: 'tw-intro' },
-      h('div', { class: 'tw-intro-ic', html: TW_PIN, onclick: () => { if (++n === 7) { lsSet('town_test', '1'); route(); } } }),
+      h('div', { class: 'tw-intro-ic', html: TW_PIN, onclick: () => { if (++n === 7) { lsSet('town_test', '1'); liveSync(); sendLive(); route(); } } }),
       h('div', { class: 'tw-intro-t' }, tt("{0}, 동네와 친구 위치가 열려요", new Date(TOWN_OPEN).toLocaleDateString(LOCALE, { month: 'long', day: 'numeric' }))),
       h('div', { class: 'tw-txt' }, t("맛집, 질문, 잃어버린 물건까지 이웃끼리 나눠요.")),
       h('div', { class: 'tw-notice' }, h('b', {}, t("개인정보처리방침이 바뀌어요")), t("동네를 인증하면 고른 동네와 시각을, 친구와 위치 공유를 켜면 내 최근 위치를 저장해요. 둘 다 직접 켤 때만 쓰이고, 켜지 않으면 달라지는 건 없어요."),
@@ -12968,7 +12994,7 @@ async function openHighlightCoverPicker(hl, reload) {
       h('div', { class: 'hlc-label' }, t("커버로 쓸 사진을 골라요")), grid));
   document.body.append(back);
   const apply = async (src) => {
-    const out = await openCircleCropper({ src, title: t("커버 수정"), size: 200, maxChars: 28000 });
+    const out = await openCircleCropper({ src, title: t("커버 수정"), frame: 'hl', size: 220, maxChars: 28000 });
     if (!out) return;
     try {
       await updateDoc(doc(hlList(me.uid), hl.id), { cover: out, updatedAt: serverTimestamp() });
