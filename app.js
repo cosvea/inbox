@@ -455,7 +455,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '18.1';
+const APP_VERSION = '18.2';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -652,6 +652,36 @@ function quickArt(kind, cls = '') {
 
 // ── 부드럽게 사라지기: 시트·토스트는 .remove() 해도 닫히는 애니메이션이 끝난 뒤에 빠져요 ──
 const REDUCED = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+// ── 말랑한 버튼 (18.2) ── 어떤 버튼·줄을 눌러도 살짝 눌렸다가 통 하고 돌아와요
+//  scale 속성만 따로 움직여서 버튼마다 있는 모양·색 변화와 겹치지 않아요. 이미 자기만의 눌림이 있는 것(own)은 빼요
+function pressFeel(own, root = document) {
+  if (!Element.prototype.animate) return;
+  const bnc = CSS.supports('transition-timing-function', 'linear(0, 1)') ? getComputedStyle(document.documentElement).getPropertyValue('--bounce').trim() : '';
+  const BNC = bnc.startsWith('linear') ? bnc : 'cubic-bezier(.34,1.45,.64,1)';
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+  let cur = null;
+  const free = () => {
+    if (!cur) return;
+    const { el, a, k } = cur; cur = null;
+    const now = parseFloat(getComputedStyle(el).scale) || 1;
+    a.cancel();
+    el.animate([{ scale: now, easing: 'ease-out' }, { scale: k, offset: now - k > 0.01 ? 0.1 : 0.001, easing: BNC }, { scale: 1 }], { duration: 640 });
+  };
+  root.addEventListener('pointerdown', (e) => {
+    free();
+    if (calm.matches || e.button > 0 || !e.isPrimary) return;
+    const el = e.target.closest?.('button, a[href], [role="button"], .row, .toggle-row, .set-row, .conv-row, .cv-row, .story-item, summary');
+    if (!el || el.disabled || el.closest(own)) return;
+    const w = el.offsetWidth, hh = el.offsetHeight;
+    if (!w || (w > 200 && hh > 200)) return; // 화면만 한 누름 자리(스토리 넘기기 등)는 제외
+    const k = w > 240 ? 0.98 : w > 130 ? 0.96 : w > 64 ? 0.93 : 0.87;
+    cur = { el, k, x: e.clientX, y: e.clientY, a: el.animate([{ scale: parseFloat(getComputedStyle(el).scale) || 1 }, { scale: k }], { duration: 150, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' }) };
+  }, { capture: true, passive: true });
+  root.addEventListener('pointermove', (e) => { if (cur && Math.hypot(e.clientX - cur.x, e.clientY - cur.y) > 12) free(); }, { capture: true, passive: true });
+  for (const t of ['pointerup', 'pointercancel']) root.addEventListener(t, free, { capture: true, passive: true });
+}
+pressFeel('.call-btn, .react-btn, .cam-shutter, .theme-swatch, .quick-btn, .utp-card, .lb-save, .jump-bottom, .plus-btn, .lt-cell, .calc-k, .radial-btn, .sd-add, .sd-card, .qa-fab, .qa-item, .hl-item, .msg-actions, .no-press');
+
 {
   const rawRemove = Element.prototype.remove;
   Element.prototype.remove = function () {
@@ -2092,7 +2122,7 @@ function fmtDur(msv, withSec = false) {
 // =====================================================================
 const MAP_SKY = '#a3f6f9';
 let mapPin = null; // 지도를 열면서 바로 보여 줄 핀 (기록에서 눌렀을 때)
-const mapShownMsg = () => ({ type: 'muffin:shown', town: townOpen() && myTown() ? townName(myTown().code) : t("동네"), ...(mapPin ? { pin: mapPin } : {}) });
+const mapShownMsg = () => ({ type: 'muffin:shown', town: myTown() ? townName(myTown().code) : t("동네"), ...(mapPin ? { pin: mapPin } : {}) });
 let mapLayer = null, mapFrame = null, mapShown = false, mapSwipeIn = false, mapTintSaved = null;
 function mapEls() {
   if (mapLayer && mapLayer.isConnected) return mapLayer;
@@ -2797,20 +2827,20 @@ function enableTabSwipe() {
     snap = null; snapDir = 0; mapDrag = false;
     reset();
     if (!go2) {
-      const ease = 'transform .24s cubic-bezier(.2,.8,.3,1)';
+      const ease = 'transform .36s var(--ios)';
       cur.style.transition = ease; cur.style.transform = '';
       if (sn) { sn.style.transition = ease; sn.style.transform = `translate3d(${dir * w}px,0,0)`; }
-      if (md) setMapX(dir * w, 240);
+      if (md) setMapX(dir * w, 360);
       setTimeout(() => {
         cur.style.transition = ''; sn?.remove();
         if (md && !mapShown && mapLayer) { mapLayer.classList.remove('on'); mapLayer.style.transform = ''; }
-      }, 270);
+      }, 380);
       return;
     }
     // 남은 거리에 맞춰 빠르기를 정함 (빨리 밀었으면 더 빨리)
     const left = w - Math.abs(dx);
-    const dur = Math.round(Math.max(150, Math.min(300, v > 0.3 ? left / (v * 1.4) : left / 1.6)));
-    const ease = `transform ${dur}ms cubic-bezier(.2,.75,.25,1)`;
+    const dur = Math.round(Math.max(200, Math.min(380, v > 0.3 ? left / (v * 1.1) : left / 1.2)));
+    const ease = `transform ${dur}ms cubic-bezier(.16,.84,.24,1)`;
     cur.style.transition = ease; cur.style.transform = `translate3d(${-dir * w}px,0,0)`;
     if (sn) { sn.style.transition = ease; sn.style.transform = 'translate3d(0,0,0)'; }
     if (md) setMapX(0, dur);
@@ -2900,7 +2930,7 @@ function enablePullToRefresh(scrollEl, onRefresh = softRefresh) {
   let busy = false;
   let ready = false;
   const set = (y, animate) => {
-    scrollEl.style.transition = animate ? 'transform .3s cubic-bezier(.2,.8,.3,1)' : 'none';
+    scrollEl.style.transition = animate ? 'transform .56s var(--spring)' : 'none';
     scrollEl.style.transform = y ? `translateY(${y}px)` : '';
     const p = Math.min(1, y / TRIGGER);
     stage.style.transition = animate ? 'opacity .25s' : 'none';
@@ -2961,7 +2991,7 @@ function enablePullToRefresh(scrollEl, onRefresh = softRefresh) {
   // 맨 아래까지 내린 뒤 더 밀면 살짝 더 밀렸다가 돌아오는 고무줄 효과 (인스타그램처럼)
   let bStart = null, bounce = 0, lastY = 0;
   const setB = (y, animate) => {
-    scrollEl.style.transition = animate ? 'transform .36s cubic-bezier(.2,.8,.3,1)' : 'none';
+    scrollEl.style.transition = animate ? 'transform .56s var(--spring)' : 'none';
     scrollEl.style.transform = y ? `translate3d(0,${-y}px,0)` : '';
   };
   scrollEl.addEventListener('touchstart', (e) => { bStart = null; lastY = e.touches[0]?.clientY || 0; }, { passive: true });
@@ -4507,7 +4537,7 @@ function viewChat(cid) {
       const replyRow = sw.mine;
       if (sw.raf) { cancelAnimationFrame(sw.raf); sw.raf = 0; }
       const rows = sw.rows, col = sw.mineCol, arrow = sw.arrow;
-      const ease = 'transform .28s cubic-bezier(.2,.8,.3,1)';
+      const ease = 'transform .52s var(--spring)';
       for (const r of rows) {
         r.style.transition = ease; r.style.transform = '';
         const tm = r.querySelector(':scope > .msg-time');
@@ -4515,7 +4545,7 @@ function viewChat(cid) {
       }
       if (col) { col.style.transition = ease; col.style.transform = ''; }
       arrow?.remove();
-      setTimeout(() => rows.forEach((r) => { r.style.transition = ''; const tm = r.querySelector(':scope > .msg-time'); if (tm) tm.style.transition = ''; }), 320);
+      setTimeout(() => rows.forEach((r) => { r.style.transition = ''; const tm = r.querySelector(':scope > .msg-time'); if (tm) tm.style.transition = ''; }), 560);
       Object.assign(sw, { on: false, x: 0, rows: [], mine: null, mineCol: null, arrow: null, extra: 0, pull: 0, replyBuzz: false });
       if (doReply && replyRow) {
         const m = [...msgs, ...pending].find((x) => x.id === replyRow.dataset.id);
@@ -4849,7 +4879,7 @@ function viewChat(cid) {
       if (!swipe) { swipe = null; arrow?.remove(); arrow = null; return; }
       e?.stopPropagation?.();
       const col = bubble.closest('.col');
-      if (col) { col.style.transition = 'transform .25s cubic-bezier(.2,.8,.3,1)'; col.style.transform = ''; }
+      if (col) { col.style.transition = 'transform .52s var(--spring)'; col.style.transform = ''; }
       if (Math.abs(sdx) >= 56) startReply(m, { buzz: true });
       arrow?.remove(); arrow = null;
       swipe = null; sdx = 0;
@@ -6438,9 +6468,8 @@ function threadFeed(onTab) {
 //  liveTo/{받는 사람}/from/{나} = { lat, lng, ap, at } — 받는 사람마다 따로 보내서, 누구에게 보이는지 서로 알 수 없어요
 //  웹앱이라 앱을 열어 둔 동안만 바뀌어요. 24시간이 지난 위치는 안 보여 줘요. 끄면 보낸 위치를 모두 지워요.
 //  공유 범위: 유령모드(on:false) · 친한 친구(scope:'cf') · 맞팔 친구(scope:'mu'). 친한 친구도 맞팔이어야 보여요
-//  동네와 같은 날(TOWN_OPEN) 열려요. ⚠️ 위치기반서비스사업 신고가 필요한 기능이에요
+//  ⚠️ 위치기반서비스사업 신고가 필요한 기능이에요 (잠시 닫으려면 sendLive 의 open 을 false 로)
 // =====================================================================
-const liveOpen = () => townOpen();
 const LIVE_MAX = 50, LIVE_HOLD = 24 * 3600e3;
 let live = null, liveRows = [], liveUnsub = null, liveTimer = null, liveLast = null, liveQ = Promise.resolve(), liveWait = null, liveSheetDraw = null;
 const liveFail = new Map(); // 보내지 못한 사람 → 오류
@@ -6456,7 +6485,7 @@ const liveJob = (fn) => (liveQ = liveQ.then(fn, fn).catch((e) => console.warn('�
 function liveStop() { liveUnsub?.(); liveUnsub = null; clearInterval(liveTimer); liveTimer = null; clearTimeout(liveWait); liveFail.clear(); live = null; liveRows = []; liveLast = null; sendLive(); }
 // 로그인했을 때, 팔로우·차단이 바뀔 때
 function liveSync() {
-  if (!me || offTarget || !liveOpen()) return;
+  if (!me || offTarget) return;
   clearTimeout(liveWait);
   liveWait = setTimeout(async () => {
     const uid = me?.uid; if (!uid || !myFollowsReady || !followersReady) return;
@@ -6513,7 +6542,7 @@ function liveFriends() {
 }
 function sendLive() {
   if (!mapFrame) return;
-  const open = !!me && liveOpen();
+  const open = !!me;
   mapFrame.contentWindow?.postMessage({ type: 'muffin:friends', shape: getComputedStyle(document.documentElement).getPropertyValue('--r-av').trim(), blank: SILHOUETTE, open, on: !!live?.on, label: open && live?.on && liveFriends().length ? tt("친구 {0}명", liveFriends().length) : t("친구 위치"), profile: t("프로필"),
     list: open && live?.on ? liveFriends().map((x) => ({ id: x.uid, name: x.u.username, photo: x.u.photo || '', lat: x.lat, lng: x.lng, ap: !!x.ap, now: Date.now() - ms(x.at) < 120e3, ago: Date.now() - ms(x.at) < 120e3 ? t("지금 여기|친구").split('|')[0] : tt("{0} 전 위치", timeAgo(x.at)), note: x.ap ? t("대략적인 위치예요") : '' })) : [] }, location.origin);
 }
@@ -6528,7 +6557,7 @@ const LV_IC = {
   mu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8.500" r="3.500"/><path d="M2.500 20c.6-3.400 3.300-5.500 6.500-5.500s5.900 2.100 6.500 5.500"/><path d="M16 5.300a3.500 3.500 0 010 6.400M18 14.900c1.800.8 3.100 2.500 3.500 5.100"/></svg>',
 };
 function openLiveSheet() {
-  if (!me || !liveOpen()) return;
+  if (!me) return;
   if (!live) { liveSync(); toast(t("잠시 후 다시 눌러 주세요")); return; }
   const back = h('div', { class: 'sheet-back fixed' }), sheet = h('div', { class: 'sheet tw-sheet lv-sheet' });
   const close = () => { liveSheetDraw = null; back.remove(); };
@@ -6542,6 +6571,7 @@ function openLiveSheet() {
     busy = k; draw();
     const old = live.scope;
     try {
+      if (k === 'cf') await liveLoadCf().catch(() => {});
       if (k === 'off') { await liveTurn(false); if (live?.on) throw new Error('off'); sendLive(); toast(t("유령모드예요. 내 위치를 지웠어요")); }
       else {
         if (!live.on) {
@@ -6585,7 +6615,7 @@ function openLiveSheet() {
       on ? (ppl.length ? h('div', { class: 'lv-list' }, ...ppl.map((u) => {
         const usr = liveUsers.get(u);
         return h('label', { class: 'lv-row' }, avatar(usr, 40), h('span', { class: 'lv-n' }, h('b', {}, usr?.username || '…'), h('small', {}, liveFail.has(u) ? tt("내 위치를 보내지 못했어요 ({0})", liveFail.get(u)) : seen.has(u) ? t("서로 보여요") : t("아직 이 친구 위치는 안 보여요"))),
-          h('input', { type: 'checkbox', class: 'lv-sw', 'data-u': u, checked: !live.hide.includes(u), onchange: async (e) => {
+          h('input', { type: 'checkbox', class: 'lv-sw switch-input', 'data-u': u, checked: !live.hide.includes(u), onchange: async (e) => {
             const old = live.hide, show = e.target.checked; live.hide = show ? old.filter((x) => x !== u) : [...old, u];
             try { await updateDoc(liveRef(), { hide: live.hide }); liveBeat(); } catch (err) { live.hide = old; draw(); oops(err); }
           } }));
@@ -6595,6 +6625,7 @@ function openLiveSheet() {
     sheet.scrollTop = y;
   }
   liveSheetDraw = () => { if (!busy) draw(); }; back.append(sheet); document.body.append(back); draw();
+  if (live.scope === 'cf') liveLoadCf().then(() => { if (live?.on) liveBeat(); if (back.isConnected && !busy) draw(); }).catch(() => {}); // 다른 기기에서 바꾼 친한 친구도 반영
   liveNames(liveMutuals()).then(() => { if (back.isConnected && !busy) draw(); }).catch(() => {});
 }
 
@@ -6607,8 +6638,6 @@ const TOWN_IDX = { ko: 1, en: 3, hi: 3, zh: 4, zht: 5, ja: 6 };
 const townMap = new Map(TOWNS.map((x) => [x[0], x]));
 // 해외: towns-world.json(GeoNames 도시, 인증할 때만 받음) → 번호는 'W'+GeoNames 번호. 한 번 찾은 도시는 기기에 이름을 적어 둬요
 //  도시 한 줄: [번호, 나라, 이름, 위도, 경도, 인구(천 명), 현지 이름, 미국 주]
-const TOWN_OPEN = new Date('2027-01-05T00:00:00+09:00').getTime(); // 개인정보처리방침 7일 전 예고 뒤 저절로 열려요 (그 전에는 예고 화면)
-const townOpen = () => Date.now() >= TOWN_OPEN || lsGet('town_test') === '1';
 const worldTown = new Map();
 const townKnown = (c) => townMap.has(c) || worldTown.has(c);
 const countryName = (cc) => { try { return new Intl.DisplayNames([LOCALE], { type: 'region' }).of(cc) || cc; } catch { return cc; } };
@@ -6704,15 +6733,6 @@ function openTownVerify(onDone) {
 }
 // 인증 안내 (처음 또는 30일이 지났을 때)
 function townIntro(onDone, again = false) {
-  if (!townOpen()) { // 열기 전 예고 (개인정보처리방침 변경 안내를 겸해요). 아이콘을 7번 누르면 이 기기에서만 미리 열려요
-    let n = 0;
-    return h('div', { class: 'tw-intro' },
-      h('div', { class: 'tw-intro-ic', html: TW_PIN, onclick: () => { if (++n === 7) { lsSet('town_test', '1'); liveSync(); sendLive(); route(); } } }),
-      h('div', { class: 'tw-intro-t' }, tt("{0}, 동네와 친구 위치가 열려요", new Date(TOWN_OPEN).toLocaleDateString(LOCALE, { month: 'long', day: 'numeric' }))),
-      h('div', { class: 'tw-txt' }, t("맛집, 질문, 잃어버린 물건까지 이웃끼리 나눠요.")),
-      h('div', { class: 'tw-notice' }, h('b', {}, t("개인정보처리방침이 바뀌어요")), t("동네를 인증하면 고른 동네와 시각을, 친구와 위치 공유를 켜면 내 최근 위치를 저장해요. 둘 다 직접 켤 때만 쓰이고, 켜지 않으면 달라지는 건 없어요."),
-        h('a', { href: 'privacy.html', target: '_blank', rel: 'noopener' }, t("자세히 보기"))));
-  }
   return h('div', { class: 'tw-intro' },
     h('div', { class: 'tw-intro-ic', html: TW_PIN }),
     h('div', { class: 'tw-intro-t' }, again ? t("동네를 다시 확인해 주세요") : t("우리 동네 이야기, 여기 다 있어요")),
@@ -6751,7 +6771,7 @@ function townFeed() {
   const build = () => {
     if (!alive) return;
     const m = myTown();
-    if (!m || !townOpen()) { unsub?.(); unsub = null; code = ''; box.replaceChildren(townIntro(build)); return; }
+    if (!m) { unsub?.(); unsub = null; code = ''; box.replaceChildren(townIntro(build)); return; }
     if (m.code === code) return;
     code = m.code; posts = [];
     box.replaceChildren(
@@ -6788,10 +6808,10 @@ function viewThreadWrite(town = false) {
   setTabs(null);
   const bk = thBack();
   let cat = 'talk';
-  if (town && (!townFresh() || !townOpen())) { // 동네 인증이 아직이거나 30일이 지남 → 인증부터
+  if (town && !townFresh()) { // 동네 인증이 아직이거나 30일이 지남 → 인증부터
     const scr = h('div', { class: 'screen th-write' }, header({ back: bk.back, title: t("동네 글 쓰기") }), h('div', { class: 'scroll' }, townIntro(() => route(), !!myTown())));
     mount(scr); enableSwipeBack(scr, bk.go, bk.to);
-    if (!offTarget) loadMyTown().then(() => { if (scr.isConnected && townFresh() && townOpen()) route(); });
+    if (!offTarget) loadMyTown().then(() => { if (scr.isConnected && townFresh()) route(); });
     return;
   }
   let image = '', vid = null, busy = false; // vid = { file, meta } (사진과 영상 중 하나만)
@@ -8900,14 +8920,14 @@ function enableSwipeBack(screen, onBack, to, { edge = false } = {}) { // edge: �
     if (mode !== 'back') { mode = null; return; }
     mode = null;
     const v = dx / Math.max(1, performance.now() - st);
-    const ease = 'transform .24s cubic-bezier(.2,.8,.2,1)';
+    const ease = 'transform .28s cubic-bezier(.16,.84,.24,1)', soft = 'transform .44s var(--ios)';
     if (dx > W() * 0.3 || (v > 0.45 && dx > 40)) {
       screen.style.transition = ease; screen.style.transform = `translate3d(${W()}px,0,0)`; setUnder(W(), ease + ', opacity .24s ease');
       if (navigator.vibrate) navigator.vibrate(8);
-      setTimeout(onBack, 245);
+      setTimeout(onBack, 285);
     } else {
-      screen.style.transition = ease; screen.style.transform = ''; setUnder(0, ease + ', opacity .24s ease');
-      setTimeout(() => { screen.classList.remove('swiping-back'); screen.style.transition = ''; hideUnder(); }, 260);
+      screen.style.transition = soft; screen.style.transform = ''; setUnder(0, soft + ', opacity .3s ease');
+      setTimeout(() => { screen.classList.remove('swiping-back'); screen.style.transition = ''; hideUnder(); }, 460);
     }
   };
   screen.addEventListener('touchend', end);
@@ -9717,7 +9737,7 @@ function settingsGroups() {
       { ic: 'lock', label: t("계정 공개 범위"), value: me.isPrivate ? t("비공개") : t("공개"), keys: t("비공개 계정 공개 팔로우 승인"), href: '#/settings/privacy' },
       { ic: 'star', label: t("친한 친구"), keys: t("스토리"), href: '#/close-friends' },
       { ic: 'eyeOff', label: t("스토리 숨기기"), sub: t("내 스토리를 못 보게 할 사람"), keys: t("스토리 하이라이트 숨김 가리기 안 보이게"), href: '#/story-hide' },
-      ...(liveOpen() ? [{ ic: 'users', label: t("친구와 위치 공유"), sub: t("머핀 지도에서 맞팔 친구와 서로 보기"), keys: t("위치 지도 젠리 친구"), act: () => openLiveSheet() }] : []),
+      { ic: 'users', label: t("친구와 위치 공유"), sub: t("머핀 지도에서 맞팔 친구와 서로 보기"), keys: t("위치 지도 젠리 친구"), act: () => openLiveSheet() },
       { ic: 'block', label: t("차단된 계정"), value: myBlocks.size ? String(myBlocks.size) : '', keys: t("차단 해제"), href: '#/blocked' },
     ] },
     { title: t("다른 사람과의 상호작용"), items: [
@@ -12404,9 +12424,9 @@ function openStoryViewer(groups, startGroup = 0, opts = {}) {
     stage.style.transition = 'none';
     stage.style.transform = `translate3d(${dir * 100}%,0,0)`;
     void stage.offsetWidth;
-    stage.style.transition = 'transform .26s cubic-bezier(.2,.8,.3,1)';
+    stage.style.transition = 'transform .42s var(--ios)';
     stage.style.transform = '';
-    setTimeout(() => { stage.style.transition = ''; }, 280);
+    setTimeout(() => { stage.style.transition = ''; }, 440);
   }
   function nextGroup() {
     if (gi < groups.length - 1) { gi++; si = groups[gi].uid === me.uid ? 0 : firstUnseenIndex(group()); show(); slideIn(1); return true; }
@@ -12622,10 +12642,10 @@ function openStoryViewer(groups, startGroup = 0, opts = {}) {
   };
   const endPinch = () => {
     pz.on = false;
-    stage.style.transition = 'transform .32s cubic-bezier(.2,.8,.3,1)';
+    stage.style.transition = 'transform .56s var(--spring)';
     stage.style.transform = '';
     root.classList.remove('zooming');
-    setTimeout(() => { if (!pz.on) { stage.style.transition = ''; stage.style.transformOrigin = ''; } }, 340);
+    setTimeout(() => { if (!pz.on) { stage.style.transition = ''; stage.style.transformOrigin = ''; } }, 580);
   };
   // 아이폰 사파리의 화면 전체 확대는 막고, 스토리만 확대
   ['gesturestart', 'gesturechange'].forEach((t) => stage.addEventListener(t, (e) => e.preventDefault()));
@@ -12702,11 +12722,11 @@ function openStoryViewer(groups, startGroup = 0, opts = {}) {
         close();
         return;
       }
-      root.style.transition = 'transform .28s cubic-bezier(.2,.8,.3,1)';
+      root.style.transition = 'transform .56s var(--spring)';
       root.style.transform = '';
       root.style.removeProperty('--pull-fade');
       pullDy = 0;
-      setTimeout(() => { if (!pulling) root.style.transition = ''; }, 300);
+      setTimeout(() => { if (!pulling) root.style.transition = ''; }, 580);
       paused = false; lastTick = performance.now();
       return;
     }
@@ -12714,7 +12734,7 @@ function openStoryViewer(groups, startGroup = 0, opts = {}) {
       hSwipe = false;
       const W = stage.getBoundingClientRect().width || window.innerWidth;
       const done = Math.abs(dx) > Math.min(90, W * 0.22) && (dx < 0 ? nextGroup() : prevGroup());
-      if (!done) { stage.style.transition = 'transform .25s cubic-bezier(.2,.8,.3,1)'; stage.style.transform = ''; setTimeout(() => { stage.style.transition = ''; }, 260); }
+      if (!done) { stage.style.transition = 'transform .5s var(--spring)'; stage.style.transform = ''; setTimeout(() => { stage.style.transition = ''; }, 520); }
       paused = false; lastTick = performance.now();
       return;
     }

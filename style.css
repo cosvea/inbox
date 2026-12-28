@@ -3289,10 +3289,6 @@ html[data-ui="insta"] .th-feed .th-post, html[data-ui="insta"] .tw-body .th-post
 html[data-ui="dot"] :is(.tw-chip, .tw-change, .tw-pill, .tw-pick, .tw-head-ic, .tw-pick-ic, .tw-intro-ic) { border-radius: 0; }
 html[data-ui="bump"] :is(.tw-chip, .tw-change, .tw-pick) { border: 2px solid var(--fg); }
 html[data-ui="glass"] .tw-pill { background: color-mix(in srgb, var(--fg) 14%, transparent); color: var(--fg); }
-.tw-notice { margin-top: 4px; padding: 14px 16px; border-radius: 16px; background: var(--bg2); color: var(--fg2); font-size: 13.5px; line-height: 1.5; text-align: left; word-break: keep-all; }
-.tw-notice b { display: block; margin-bottom: 4px; color: var(--fg); font-size: 14.5px; }
-.tw-notice a { display: block; margin-top: 6px; color: var(--accent); font-weight: 700; }
-html[data-ui="dot"] .tw-notice { border-radius: 0; }
 /* ── 친구와 위치 공유 ── */
 .lv-sheet { max-height: 86vh; overflow-y: auto; }
 .lv-info { margin: 14px 4px 16px; padding-left: 18px; color: var(--fg); font-size: 14.5px; line-height: 1.5; word-break: keep-all; }
@@ -3328,3 +3324,47 @@ html[data-ui="dot"] .lv-opt { border-radius: 0; }
 .cc-f-hl, .cc-f-hl .cc-grid { border-radius: calc(var(--cc-w, 300px) * 20 / 76); }
 html[data-ui="dot"] .cc-circle, html[data-ui="dot"] .cc-grid, html[data-ui="dot"] .hlc-now :is(img, .hl-blank) { border-radius: 0; }
 .tw-chips { overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
+
+/* =====================================================================
+   부드러운 모션 2 (18.2) — 메시지창의 스프링을 나머지 화면에도
+   ===================================================================== */
+/* 스위치: 동그라미가 누르는 동안 늘어났다가 통 하고 넘어감 */
+.switch-input { transition: background .35s var(--out); }
+.switch-input::after { border-radius: 12px; transition: transform .55s var(--bounce), width .3s var(--out); }
+.switch-input:active::after { width: 29px; }
+.switch-input:checked:active::after { transform: translateX(15px); }
+.lv-row .lv-sw { width: 50px; height: 30px; }
+/* 프로필 미리보기 · 꾹 눌러 뜨는 메뉴 · 공감 줄 */
+.peek-avatar { transition: transform .6s var(--spring), opacity .16s ease; }
+.peek.hide .peek-avatar { transition: transform .22s var(--out), opacity .18s ease; }
+.ctx-bubble { transition: top .5s var(--spring), transform .5s var(--bounce) !important; }
+.ctx-menu { transition: transform .55s var(--spring), opacity .18s ease; }
+.ctx-overlay.hide .ctx-menu, .ctx-overlay.hide .react-bar { transform: scale(.92); transition: transform .18s ease-in, opacity .16s ease !important; }
+/* 자기만의 눌림이 있던 것들도 놓을 때 통 */
+.call-btn .circle, .theme-swatch .sw, .mini-ic, .cam-shutter span, .cam-shutter, .utp-card, .lb-save, .plus-btn, .lt-cell, .qa-item, .qa-fab, .sd-add, .hl-ring, .vthumb-play, .radial-ic { transition: transform .5s var(--bounce), background-color .25s ease, border-color .25s ease, opacity .2s ease; }
+.calc-k { transition: transform .45s var(--bounce), filter .2s ease; }
+.calc-k:active, .call-btn:active .circle, .theme-swatch:active .sw, .mini-tile:active .mini-ic, .cam-shutter:active span, .utp-card:active, .lb-save:active, .plus-btn:active, .lt-cell.can:active, .qa-item:active, .qa-fab:active, .sd-add:active, .hl-item:active .hl-ring, .vthumb:active .vthumb-play { transition-duration: .12s; transition-timing-function: var(--out); }
+/* 고른 것이 바뀔 때 색이 스르르 */
+.th-tabs button, .tw-chip, .tw-change, .hist-seg button, .lv-seg button, .lv-opt, .sal-region button { transition: background-color .32s var(--out), color .32s var(--out), border-color .32s var(--out); }
+/* 떠 있는 탭 바의 알약 */
+.liquid-glass .tab-pill { transition: transform .62s var(--spring), width .5s var(--spring), opacity .2s; }
+.liquid-glass .tab-pill.dragging { transition: scale .5s var(--bounce), opacity .2s; }
+.liquid-glass .tab .ic { transition: transform .5s var(--bounce); }
+/* 크게 보기 · 사진 편집: 가까이 다가오듯 */
+.lightbox { animation: lbBack .3s ease backwards; }
+.lightbox > img { animation: lbIn .58s var(--spring) backwards; }
+@keyframes lbBack { from { opacity: 0; } }
+@keyframes lbIn { from { opacity: 0; transform: scale(.84); } }
+.cc-root { transform: translateY(26px) scale(.97); transition: opacity .24s ease, transform .58s var(--spring); }
+.cc-root.show { transform: none; }
+.cc-root.closing { transform: translateY(20px) scale(.97); transition: opacity .18s ease, transform .2s ease-in; }
+.call { animation: callSoft .5s var(--spring) backwards; }
+@keyframes callSoft { from { opacity: 0; transform: scale(1.06); } }
+/* 새로 뜬 시트 안의 고르기 버튼은 차례로 */
+.tw-pick { animation: riseIn .55s var(--spring) backwards; }
+.tw-pick + .tw-pick { animation-delay: 45ms; } .tw-pick + .tw-pick + .tw-pick { animation-delay: 90ms; } .tw-pick + .tw-pick + .tw-pick + .tw-pick { animation-delay: 135ms; }
+@keyframes riseIn { from { opacity: 0; transform: translateY(16px) scale(.96); } }
+.jump-bottom { transition: opacity .25s ease, transform .55s var(--bounce), bottom .3s var(--out) !important; }
+/* 눌림은 app.js 의 pressFeel 이 맡아요 (짧게 톡 눌러도 보이게) */
+:is(.btn, .icon-btn, .menu-item, .sheet-item, .set-row, .conv-row, .cv-row, .mini-chips button, .mini-seg button, .th-act, .dutch-pm, .alba-wk button, .lang-btn, .fab, .tabs .tab, .story-item):active { scale: none; }
+.th-fab:active, .alba-d:active { transform: none; scale: none; }

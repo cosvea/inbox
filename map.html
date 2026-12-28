@@ -27,6 +27,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:700 16px/1.55 "HEEJOY",
 body,body *{font-family:var(--mf,"HEEJOY"),system-ui,sans-serif!important;font-weight:700!important}
 button,textarea,input{font:inherit;color:inherit}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
 </style>
 <script>
 // iOS 26 이상(리퀴드 글래스가 있는 아이폰·아이패드)이면 'lg' 표시를 붙여 유리 재질 디자인을 켬.
@@ -96,7 +97,7 @@ h1 i{display:inline-block;width:14px;height:14px;border-radius:50%;background:va
 .compose.picking textarea,.compose.picking #sws,.compose.picking .scope,.compose.picking .btns,.compose.picking .whoami,.compose.picking .mprev{display:none!important}
 .compose{max-height:calc(100% - 24px);overflow-y:auto}
 /* 사진·음악 핀을 열면 뒤의 버튼들이 겹치지 않게 잠깐 숨김 */
-body.mopen .sbtn,body.mopen .pbtn,body.mopen .cbtn,body.mopen .lbtn,body.mopen .write,body.mopen #mbtn{opacity:0!important;pointer-events:none!important;transition:opacity .15s}
+body.mopen .sbtn,body.mopen .pbtn,body.mopen .cbtn,body.mopen .lbtn,body.mopen .write,body.mopen #mbtn{opacity:0!important;pointer-events:none!important}
 .pop.wide{max-height:calc(100vh - 96px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}.pop.wide::-webkit-scrollbar{display:none}
 .whoami{margin:9px 2px 0;font-size:12.5px;color:var(--mute);text-align:center}
 .mpick{display:none;margin-top:8px}.mpick.on{display:block}
@@ -265,10 +266,12 @@ html.lg .dnote{-webkit-backdrop-filter:blur(16px) saturate(185%);backdrop-filter
 .tbtn{position:absolute;z-index:900;top:calc(max(14px,env(safe-area-inset-top)) + 54px);left:max(14px,env(safe-area-inset-left));display:none;align-items:center;gap:5px;height:38px;max-width:60%;padding:0 14px 0 10px;border:0;border-radius:19px;background:#fff;color:#3b1c12;font-weight:800;font-size:15px;cursor:pointer;box-shadow:0 3px 12px rgba(59,28,18,.24)}
 .tbtn.on{display:inline-flex}.tbtn:active{transform:scale(.96)}.tbtn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tbtn:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
 .lbtn2{top:calc(max(14px,env(safe-area-inset-top)) + 100px)}.lbtn2 i{width:9px;height:9px;margin:0 3px 0 4px;border-radius:50%;background:#b9c0cc}.lbtn2.live i{background:#23c26b;box-shadow:0 0 0 4px rgba(35,194,107,.22)}
-.fr{position:absolute;left:0;top:0;width:50px;height:50px;cursor:pointer;z-index:4}.fr-a{width:50px;height:50px;box-sizing:border-box;border-radius:var(--fr-r,38%);overflow:hidden;display:grid;place-items:center;background:#e3e7ee;box-shadow:0 0 0 3px #fff,0 4px 13px 2px rgba(20,24,34,.34)}.fr-a.no{background:#c9cfd8;color:#fff}.fr-a svg{width:100%;height:100%;display:block;fill:#fff}.fr-a img{width:100%;height:100%;object-fit:cover}
-.fr.now:after{content:'';position:absolute;right:-5px;bottom:-5px;width:13px;height:13px;border:3px solid #fff;border-radius:50%;background:#23c26b}.fr.ap:before{content:'';position:absolute;inset:-26px;border-radius:50%;background:rgba(245,169,63,.2);border:1.5px dashed rgba(240,154,62,.65);pointer-events:none}
-.fr-n{position:absolute;top:53px;left:50%;transform:translateX(-50%);margin-top:4px;max-width:110px;padding:1px 8px;border-radius:9px;background:#fff;color:#3b1c12;font-size:12px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 1px 5px rgba(20,24,34,.2)}
-.fr-c{display:flex;flex-direction:column;gap:3px;min-width:140px}.fr-c b{font-size:16px}.fr-c span{font-size:13px;opacity:.75;line-height:1.35}.fr-c button{margin-top:7px;min-height:36px;border:0;border-radius:12px;background:#f5a93f;color:#3b1c12;font:inherit;font-weight:800;cursor:pointer}
+.fr{position:absolute;left:0;top:0;width:calc(50px*var(--frs,1));height:calc(50px*var(--frs,1));cursor:pointer;z-index:4}.fr-a{position:relative;width:100%;height:100%;box-sizing:border-box;border-radius:var(--fr-r,38%);overflow:hidden;display:grid;place-items:center;background:#e3e7ee;box-shadow:0 0 0 calc(1.5px + 1.5px*var(--frs,1)) #fff,0 4px 13px 2px rgba(20,24,34,.34)}.fr-a.no{background:#c9cfd8;color:#fff}.fr-a svg{width:100%;height:100%;display:block;fill:#fff}.fr-a img{width:100%;height:100%;object-fit:cover}
+.fr.now:after{content:'';position:absolute;right:-5px;bottom:-5px;width:calc(5px + 8px*var(--frs,1));height:calc(5px + 8px*var(--frs,1));border:calc(1px + 2px*var(--frs,1)) solid #fff;border-radius:50%;background:#23c26b}.fr-g{display:none;position:absolute;inset:calc(-40px*var(--frs,1));border-radius:50%;pointer-events:none;-webkit-mask:radial-gradient(closest-side,#000 30%,rgba(0,0,0,.55) 58%,transparent 100%);mask:radial-gradient(closest-side,#000 30%,rgba(0,0,0,.55) 58%,transparent 100%);animation:frg 4s ease-in-out infinite}
+.fr-g b{position:absolute;inset:0;border-radius:50%;background:linear-gradient(135deg,#8fb4ff,#b79cff 55%,#ffb0dc) center/cover;filter:blur(calc(4px + 10px*var(--frs,1))) saturate(1.7);opacity:.7}
+.fr.ap .fr-g{display:block}.fr.ap{z-index:3}@keyframes frg{0%,100%{opacity:.78;transform:scale(.95)}50%{opacity:1;transform:scale(1.06)}}@media (prefers-reduced-motion:reduce){.fr-g{animation:none}}
+.fr-n{transition:opacity .18s;position:absolute;top:calc(50px*var(--frs,1) + 3px);left:50%;transform:translateX(-50%);margin-top:4px;max-width:110px;padding:1px 8px;border-radius:9px;background:#fff;color:#3b1c12;font-size:12px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 1px 5px rgba(20,24,34,.2)}
+.frsmall .fr-n{opacity:0}.fr::after{box-sizing:content-box}.fr-hit{position:absolute;left:50%;top:50%;width:44px;height:44px;transform:translate(-50%,-50%)}.fr-c{display:flex;flex-direction:column;gap:3px;min-width:140px}.fr-c b{font-size:16px}.fr-c span{font-size:13px;opacity:.75;line-height:1.35}.fr-c button{margin-top:7px;min-height:36px;border:0;border-radius:12px;background:#f5a93f;color:#3b1c12;font:inherit;font-weight:800;cursor:pointer}
 .sbar.on~.tbtn,.compose.on~.tbtn,body.mopen .tbtn{display:none}
 .sbar{position:absolute;z-index:1001;top:max(14px,env(safe-area-inset-top));right:calc(max(14px,env(safe-area-inset-right)) + 60px);width:min(320px,calc(100% - 90px));opacity:0;transform:translateX(16px) scaleX(.85);transform-origin:right center;pointer-events:none;transition:opacity .18s ease-out,transform .22s cubic-bezier(.2,.8,.2,1)}
 .sbar.on{opacity:1;transform:none;pointer-events:auto}
@@ -373,6 +376,32 @@ h1{font-size:24px}
 @media (pointer:coarse){.compose{top:max(12px,env(safe-area-inset-top));bottom:auto}}
 .compose .err{margin:8px 0 0;color:var(--acc);font-size:13px}
 .compose .err:empty{display:none}
+
+/* ── 부드러운 모션 (18.2): 앱의 메시지창과 같은 스프링 ── */
+:root{--bounce:linear(0, 0.027, 0.098, 0.198, 0.315, 0.437, 0.557, 0.67, 0.771, 0.858, 0.93, 0.988, 1.031, 1.062, 1.082, 1.092, 1.095, 1.092, 1.085, 1.076, 1.065, 1.053, 1.042, 1.031, 1.021, 1.013, 1.006, 1.001, 0.997, 0.994, 0.992, 0.991, 0.991, 0.991, 0.992, 0.993, 0.994, 0.995, 0.996, 0.997, 1);--spring:linear(0, 0.018, 0.064, 0.129, 0.206, 0.29, 0.375, 0.458, 0.538, 0.612, 0.679, 0.74, 0.793, 0.838, 0.878, 0.91, 0.937, 0.96, 0.977, 0.991, 1.001, 1.009, 1.014, 1.017, 1.019, 1.02, 1.02, 1.019, 1.018, 1.016, 1.015, 1.013, 1.011, 1.01, 1.008, 1.007, 1.006, 1.004, 1.004, 1.003, 1);--out:cubic-bezier(.2,.8,.2,1)}
+@supports not (transition-timing-function:linear(0,1)){:root{--bounce:cubic-bezier(.34,1.45,.64,1);--spring:cubic-bezier(.22,1.12,.36,1)}}
+.sbar{transition:opacity .22s ease,transform .6s var(--spring)!important}
+.prof.on{animation:mpop .6s var(--spring) backwards;transform-origin:26px 0}
+.compose.on{animation:mrise .62s var(--spring) backwards}
+.sres{animation:mdrop .5s var(--spring) backwards;transform-origin:50% 0}
+.hint.on{animation:mhint .6s var(--bounce) backwards}
+.write:not(.off){animation:mwrite .65s var(--bounce) backwards}
+.tbtn.on{animation:mpop .55s var(--bounce) backwards;transform-origin:20px 50%}.lbtn2.on{animation-delay:50ms}
+.tbtn:active{transform:none!important}
+.tbtn,.lbtn2 i{transition:background .3s,box-shadow .3s}
+.cbtn{transition:opacity .2s ease,transform .6s var(--bounce)!important}
+.sbtn,.pbtn,.lbtn,.write,.mflogo,#mbtn{transition:opacity .25s ease}
+.write{transition:transform .5s var(--bounce),opacity .25s ease}.write:active,html.lg .write:active{transform:translateX(-50%) scale(.93);transition-duration:.12s,.25s}
+.maplibregl-popup-content{animation:mpop .58s var(--spring) backwards;transform-origin:50% 100%}
+.maplibregl-popup-anchor-top .maplibregl-popup-content{transform-origin:50% 0}.maplibregl-popup-anchor-left .maplibregl-popup-content{transform-origin:0 50%}.maplibregl-popup-anchor-right .maplibregl-popup-content{transform-origin:100% 50%}
+.maplibregl-popup-tip{animation:mfade .3s ease backwards}
+.pin.born>*,.pin.born::before{animation:mpin .7s var(--bounce) backwards;animation-delay:var(--bd,0ms)}
+.fr.born>.fr-a,.fr.born>.fr-n{animation:mavatar .65s var(--bounce) backwards}.fr.born>.fr-n{animation-name:mfade;animation-delay:.2s}
+.pin.clu .cn{animation:cnin .55s var(--bounce)}
+@keyframes mpop{from{opacity:0;transform:scale(.72)}}@keyframes mrise{from{opacity:0;transform:translateY(46px) scale(.95)}}@keyframes mdrop{from{opacity:0;transform:translateY(-10px) scaleY(.9)}}
+@keyframes mhint{from{opacity:0;transform:translate(-50%,-18px) scale(.86)}}@keyframes mwrite{from{opacity:0;transform:translate(-50%,24px) scale(.7)}}
+@keyframes mfade{from{opacity:0}}@keyframes mavatar{from{opacity:0;transform:scale(.3)}}@keyframes mpin{0%{opacity:0;transform:translateY(-22px) scale(.5)}35%{opacity:1}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-delay:0ms!important;transition-duration:.01ms!important}}
 </style>
 <div class="app">
  <aside>
@@ -556,7 +585,7 @@ html.lg .note::before{background:rgba(255,255,255,.75);border-color:rgba(255,255
 html.lg .compose textarea{background:rgba(255,255,255,.7)!important;border-color:rgba(255,255,255,.9)!important}
 html.lg .prof .stats div,html.lg .prof .nick{background:rgba(255,255,255,.55)!important;border-color:rgba(255,255,255,.8)!important}
 /* 누를 때 유리가 살짝 눌렸다 튕기는 느낌 */
-html.lg .sbtn,html.lg .pbtn,html.lg .lbtn,html.lg .cbtn{transition:transform .25s cubic-bezier(.3,1.6,.5,1)}
+html.lg .sbtn,html.lg .pbtn,html.lg .lbtn,html.lg .cbtn{transition:transform .5s var(--bounce),opacity .25s ease}
 html.lg .sbtn:active,html.lg .pbtn:active,html.lg .lbtn:active,html.lg .cbtn:active{transform:scale(.92)}
 html.lg .write:active{transform:translateX(-50%) scale(.95)}
 @media (prefers-reduced-transparency:reduce){html.lg .sbtn,html.lg .write,html.lg .pbtn,html.lg .lbtn,html.lg .cbtn,html.lg .sbar input,html.lg .compose,html.lg .prof,html.lg .sres,html.lg .maplibregl-popup-content,html.lg .note,html.lg .ltoast,html.lg .hint{-webkit-backdrop-filter:none!important;backdrop-filter:none!important;background:rgba(255,255,255,.96)!important}
@@ -646,6 +675,7 @@ const C=()=>({sea:css('--sea')||'#a3f6f9',land:css('--land')||'#fff',line:css('-
 let land=null;
 if(!maplibregl.supported||(maplibregl.supported&&!maplibregl.supported())){}
 const c0=C();
+const softEase=t=>1-Math.pow(1-t,4),springEase=t=>t>=1?1:1-Math.exp(-6.5*t)*(Math.cos(7.2*t)+.55*Math.sin(7.2*t))*(1-t*.02);
 const map=new maplibregl.Map({container:'map',localIdeographFontFamily:MFONT,pixelRatio:Math.min(window.devicePixelRatio||1,2),style:{version:8,sources:{},layers:[{id:'bg',type:'background',paint:{'background-color':c0.sea}}]},
  center:[127.8,36.4],zoom:6,minZoom:0.5,maxZoom:15.5,attributionControl:false,
  dragRotate:true,pitchWithRotate:true,touchPitch:true,renderWorldCopies:true,fadeDuration:120,maxPitch:60});
@@ -857,9 +887,9 @@ new MutationObserver(recolor).observe(document.documentElement,{attributes:true,
   const end=()=>{if(!s.active)return;s.active=false;s.target=0;zTarget=null;kick();
    // 손을 떼면 쓸던 속도만큼 조금 더 미끄러지며 멈춤
    const a=hist[0],b=hist[hist.length-1];if(a&&b&&b[0]-a[0]>0){const v=(b[1]-a[1])/((b[0]-a[0])/1000);
-    if(Math.abs(v)>.6){const[lo,hi]=range();map.easeTo({zoom:Math.min(hi,Math.max(lo,map.getZoom()+v*.18)),duration:520,easing:t=>1-Math.pow(1-t,3)})}}};
+    if(Math.abs(v)>.6){const[lo,hi]=range();map.easeTo({zoom:Math.min(hi,Math.max(lo,map.getZoom()+v*.18)),duration:760,easing:softEase})}}};
   s.z.addEventListener('pointerup',end);s.z.addEventListener('pointercancel',end);s.z.addEventListener('lostpointercapture',end);
-  s.z.addEventListener('keydown',e=>{if(e.key==='ArrowUp'){e.preventDefault();map.easeTo({zoom:map.getZoom()+.5,duration:250})}if(e.key==='ArrowDown'){e.preventDefault();map.easeTo({zoom:map.getZoom()-.5,duration:250})}});
+  s.z.addEventListener('keydown',e=>{if(e.key==='ArrowUp'){e.preventDefault();map.easeTo({zoom:map.getZoom()+.5,duration:420,easing:softEase})}if(e.key==='ArrowDown'){e.preventDefault();map.easeTo({zoom:map.getZoom()-.5,duration:420,easing:softEase})}});
  }
 }
 // ── 검색창이 열릴 때 프로필 버튼이 '펑' 하고 사라지고, 닫히면 톡 튀어나오며 돌아옴 ──
@@ -1099,10 +1129,10 @@ map.on('touchstart',()=>{$('prof').classList.remove('on');$('pbtn').setAttribute
  const upd=()=>{const b=map.getBearing(),t=map.getPitch();needle.style.transform=`scaleY(${Math.cos(t*.8*Math.PI/180).toFixed(3)}) rotate(${-b}deg)`;cb.classList.toggle('on',Math.abs(b)>.5||t>1)};
  map.on('rotate',upd);map.on('pitch',upd);
  // 거의 눕혀 놓고 손을 떼면 반듯하게
- const flat=()=>setTimeout(()=>{if(map.isMoving()||fingers>0)return;const t=map.getPitch(),c=pitchCap(map.getZoom());if(t>c+.5||t>.5&&t<8)map.easeTo({pitch:t>c+.5&&c>=8?c:0,duration:reduceMotion?0:300})},60);
+ const flat=()=>setTimeout(()=>{if(map.isMoving()||fingers>0)return;const t=map.getPitch(),c=pitchCap(map.getZoom());if(t>c+.5||t>.5&&t<8)map.easeTo({pitch:t>c+.5&&c>=8?c:0,duration:reduceMotion?0:560,easing:softEase})},60);
  map.on('pitchend',flat);map.on('zoomend',flat);
- map.on('rotateend',()=>{setTimeout(()=>{if(map.isRotating()||map.isMoving()||fingers>0)return;const b=map.getBearing();if(Math.abs(b)>.5&&Math.abs(b)<7)map.easeTo({bearing:0,duration:250})},60)});
- cb.onclick=()=>map.easeTo({bearing:0,pitch:0,duration:450,easing:t=>1-Math.pow(1-t,3)});
+ map.on('rotateend',()=>{setTimeout(()=>{if(map.isRotating()||map.isMoving()||fingers>0)return;const b=map.getBearing();if(Math.abs(b)>.5&&Math.abs(b)<7)map.easeTo({bearing:0,duration:reduceMotion?0:600,easing:springEase})},60)});
+ cb.onclick=()=>map.easeTo({bearing:0,pitch:0,duration:reduceMotion?0:900,easing:springEase});
 }
 // ── 프로필 아래 작은 알림: ① 앱 출시 안내 → 닫으면 ② 홈 화면 추가 권유 ──
 // ① 은 하루 한 번, ② 는 '다음에 할게요'를 누르면 7일 동안 다시 안 보여요. 이미 홈 화면 앱으로 열었으면 ②는 건너뛰어요.
@@ -1168,19 +1198,26 @@ const fly=(lng,lat)=>map.flyTo({center:[lng,lat],zoom:Math.max(map.getZoom(),10)
 let draftMarker=null,meMarker=null;
 // 친구 위치 (앱이 보내 주는 것만 그려요: 맞팔이고 서로 켠 친구)
 const frM={};
+// 위치가 바뀌면 순간이동하지 않고 미끄러지듯 옮겨 가요 (아주 멀거나 '동작 줄이기'면 바로)
+const glides=new WeakMap();
+function glide(mk,lng,lat){const a=mk.getLngLat();cancelAnimationFrame(glides.get(mk)||0);if(Math.abs(a.lng-lng)<1e-7&&Math.abs(a.lat-lat)<1e-7)return;
+ const p=map.project(a),q=map.project([lng,lat]);if(reduceMotion||document.hidden||Math.hypot(p.x-q.x,p.y-q.y)>1500){mk.setLngLat([lng,lat]);return}
+ const t0=performance.now(),D=900,st=()=>{const t=Math.min(1,(performance.now()-t0)/D),e=1-Math.pow(1-t,4);mk.setLngLat([a.lng+(lng-a.lng)*e,a.lat+(lat-a.lat)*e]);if(t<1)glides.set(mk,requestAnimationFrame(st))};st()}
+// 축소하면 친구 사진도 작게: 동네(13.5)까지는 50px, 그 아래로 점점 줄어 전국(8)에서는 24px. 작아지면 이름은 숨기고, 눌리는 자리는 그대로
+{let last=0;const siz=()=>{const z=map.getZoom(),k=Math.max(0,Math.min(1,(z-8)/5.5)),s=Math.round((.48+.52*k)*50)/50;if(s===last)return;last=s;const c=map.getCanvasContainer();c.style.setProperty('--frs',s);c.classList.toggle('frsmall',z<11)};map.on('zoom',siz);siz()}
 function drawFriends(d){const b=$('fbtn');b.classList.toggle('on',!!d.open);b.classList.toggle('live',!!d.on);b.querySelector('span').textContent=String(d.label||'');b.onclick=()=>parent.postMessage({type:'muffin:live'},location.origin);
  if(/^[\d.]+(px|%)$/.test(d.shape||'')||d.shape==='0')document.documentElement.style.setProperty('--fr-r',d.shape);
  const seen=new Set();for(const f of Array.isArray(d.list)?d.list:[]){if(!/^[\w-]{1,128}$/.test(f.id)||!isFinite(f.lat)||!isFinite(f.lng))continue;seen.add(f.id);let m=frM[f.id];
-  if(!m){const el=document.createElement('div');el.className='fr';el.innerHTML='<div class="fr-a"></div><div class="fr-n"></div>';const card=document.createElement('div');card.className='fr-c';
-   m=frM[f.id]={el,card,mk:new maplibregl.Marker({element:el,anchor:'center'}).setLngLat([f.lng,f.lat]).setPopup(new maplibregl.Popup({offset:30,closeButton:false,maxWidth:'240px'}).setDOMContent(card)).addTo(map)}}
-  m.mk.setLngLat([f.lng,f.lat]);m.el.classList.toggle('ap',!!f.ap);m.el.classList.toggle('now',!!f.now);m.el.setAttribute('aria-label',f.name+' '+f.ago);
-  const a=m.el.firstChild;if(m.ph!==f.photo){m.ph=f.photo;a.classList.remove('no');a.replaceChildren();if(/^(data:image\/|https:\/\/)/.test(f.photo)){const i=new Image;i.alt='';i.src=f.photo;a.append(i)}else{a.classList.toggle('no',true);a.innerHTML=/^<svg[\s>]/.test(d.blank||'')?d.blank:''}}
+  if(!m){const el=document.createElement('div');el.className='fr';el.innerHTML='<i class="fr-g"><b></b></i><div class="fr-a"></div><i class="fr-hit"></i><div class="fr-n"></div>';const card=document.createElement('div');card.className='fr-c';
+   m=frM[f.id]={el,card,mk:new maplibregl.Marker({element:el,anchor:'center'}).setLngLat([f.lng,f.lat]).setPopup(new maplibregl.Popup({offset:30,closeButton:false,maxWidth:'240px'}).setDOMContent(card)).addTo(map)};born(el,seen.size*50)}
+  glide(m.mk,f.lng,f.lat);m.el.classList.toggle('ap',!!f.ap);m.el.classList.toggle('now',!!f.now);m.el.setAttribute('aria-label',f.name+' '+f.ago);
+  const a=m.el.querySelector('.fr-a');if(m.ph!==f.photo){m.ph=f.photo;m.el.querySelector('.fr-g b').style.backgroundImage=/^(data:image\/[\w.+;=,\/-]+|https:\/\/[^\s"'()\\]+)$/.test(f.photo)?`url("${f.photo}")`:'';a.classList.remove('no');a.replaceChildren();if(/^(data:image\/|https:\/\/)/.test(f.photo)){const i=new Image;i.alt='';i.src=f.photo;a.append(i)}else{a.classList.toggle('no',true);a.innerHTML=/^<svg[\s>]/.test(d.blank||'')?d.blank:''}}
   m.el.lastChild.textContent=f.name;const n=document.createElement('b'),s=document.createElement('span'),k=document.createElement('button');n.textContent=f.name;s.textContent=f.ago+(f.note?' · '+f.note:'');k.type='button';k.textContent=d.profile;k.onclick=()=>parent.postMessage({type:'muffin:profile',uid:f.id},location.origin);m.card.replaceChildren(n,s,k)}
  for(const id in frM)if(!seen.has(id)){frM[id].mk.remove();delete frM[id]}}
 // 실시간 내 위치: 위치 권한이 허락되면 파란 점이 내 움직임을 계속 따라감
 // (Claude 안에서는 위치가 막혀 있어 조용히 아무 일도 일어나지 않고, 직접 올린 https 웹사이트나 앱에서 작동)
 let watchId=null;
-function showMe(lng,lat){if(meMarker)meMarker.setLngLat([lng,lat]);else{const d=document.createElement('div');d.className='medot';meMarker=new maplibregl.Marker({element:d}).setLngLat([lng,lat]).addTo(map)}if(coneMk)coneMk.setLngLat([lng,lat]);else drawHead()}
+function showMe(lng,lat){if(meMarker)glide(meMarker,lng,lat);else{const d=document.createElement('div');d.className='medot';meMarker=new maplibregl.Marker({element:d}).setLngLat([lng,lat]).addTo(map)}if(coneMk)glide(coneMk,lng,lat);else drawHead()}
 // ── 바라보는 방향 ── 폰의 나침반으로 파란 점 앞에 파랑→보라→핑크 빛을 그려요. 지도에 눕혀 붙여서 지도를 돌리거나 기울여도 실제 방향을 가리켜요
 // 아이폰은 '내 위치' 버튼을 눌렀을 때 한 번 허락을 받아야 해요. 나침반이 없는 기기(컴퓨터 등)에서는 안 보여요
 let coneMk=null,headTo=null,headNow=0,headRaf=0,headOn=false,mapHidden=false;
@@ -1207,6 +1244,34 @@ function askHead(){try{const D=window.DeviceOrientationEvent;if(!D||headOn)retur
 askHead(); // 아이폰에서 이미 허락했으면 바로 켜지고, 아니면 조용히 넘어가요
 function startWatch(){if(watchId!=null||!navigator.geolocation)return;try{watchId=navigator.geolocation.watchPosition(p=>showMe(p.coords.longitude,p.coords.latitude),()=>{},{enableHighAccuracy:true,maximumAge:3000,timeout:20000})}catch(_){}}
 try{navigator.permissions&&navigator.permissions.query({name:'geolocation'}).then(r=>{if(r.state==='granted')startWatch()}).catch(()=>{})}catch(_){}
+// 말랑한 버튼: app.js 의 pressFeel 과 같은 코드
+function pressFeel(own, root = document) {
+  if (!Element.prototype.animate) return;
+  const bnc = CSS.supports('transition-timing-function', 'linear(0, 1)') ? getComputedStyle(document.documentElement).getPropertyValue('--bounce').trim() : '';
+  const BNC = bnc.startsWith('linear') ? bnc : 'cubic-bezier(.34,1.45,.64,1)';
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+  let cur = null;
+  const free = () => {
+    if (!cur) return;
+    const { el, a, k } = cur; cur = null;
+    const now = parseFloat(getComputedStyle(el).scale) || 1;
+    a.cancel();
+    el.animate([{ scale: now, easing: 'ease-out' }, { scale: k, offset: now - k > 0.01 ? 0.1 : 0.001, easing: BNC }, { scale: 1 }], { duration: 640 });
+  };
+  root.addEventListener('pointerdown', (e) => {
+    free();
+    if (calm.matches || e.button > 0 || !e.isPrimary) return;
+    const el = e.target.closest?.('button, a[href], [role="button"], .row, .toggle-row, summary');
+    if (!el || el.disabled || el.closest(own)) return;
+    const w = el.offsetWidth, hh = el.offsetHeight;
+    if (!w || (w > 200 && hh > 200)) return; // 화면만 한 누름 자리(스토리 넘기기 등)는 제외
+    const k = w > 240 ? 0.98 : w > 130 ? 0.96 : w > 64 ? 0.93 : 0.87;
+    cur = { el, k, x: e.clientX, y: e.clientY, a: el.animate([{ scale: parseFloat(getComputedStyle(el).scale) || 1 }, { scale: k }], { duration: 150, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' }) };
+  }, { capture: true, passive: true });
+  root.addEventListener('pointermove', (e) => { if (cur && Math.hypot(e.clientX - cur.x, e.clientY - cur.y) > 12) free(); }, { capture: true, passive: true });
+  for (const t of ['pointerup', 'pointercancel']) root.addEventListener(t, free, { capture: true, passive: true });
+}
+pressFeel('.write, .maplibregl-marker, .maplibregl-popup-close-button, .no-press');
 const hint=t=>{const open=$('compose').classList.contains('on');$('err').textContent=open?t:'';$('hint').textContent=open?'':t;$('hint').classList.toggle('on',!!t&&!open)};
 function inRing(x,y,r){let c=false;for(let i=0,j=r.length-1;i<r.length;j=i++){const[xi,yi]=r[i],[xj,yj]=r[j];if((yi>y)!==(yj>y)&&x<(xj-xi)*(y-yi)/(yj-yi)+xi)c=!c}return c}
 function placeAt(lat,lng){if(!geo)return'';for(const f of geo.features){const g=f.geometry,polys=g.type==='Polygon'?[g.coordinates]:g.coordinates;for(const p of polys)if(inRing(lng,lat,p[0])&&!p.slice(1).some(h=>inRing(lng,lat,h)))return f.properties.n}return''}
@@ -1410,7 +1475,7 @@ function openMedia(o){
  if(p.music){const f=document.createElement('iframe');f.src=playerURL(p.music);f.height={apple:175,deezer:150}[p.music.s]||152;f.style.height=f.height+'px';f.title=[p.music.t,p.music.a].filter(Boolean).join(' · ')||'music';f.allow='autoplay *; encrypted-media *; clipboard-write';f.setAttribute('sandbox','allow-forms allow-popups allow-popups-to-escape-sandbox allow-same-origin allow-scripts allow-storage-access-by-user-activation');
   const a=document.createElement('a');a.className='mlink';a.href=songURL(p.music);a.target='_blank';a.rel='noopener';a.textContent=BRAND[p.music.s]+' ↗';el.append(f,a)}
  // 창이 커져서 화면 위로 잘리면 지도를 조금 내려요
- const fit=()=>{if(!o.pop.isOpen())return;const t=o.box.getBoundingClientRect().top-($('map').getBoundingClientRect().top+26);if(t<-2)map.panBy([0,t],{duration:240})};
+ const fit=()=>{if(!o.pop.isOpen())return;const t=o.box.getBoundingClientRect().top-($('map').getBoundingClientRect().top+26);if(t<-2)map.panBy([0,t],{duration:reduceMotion?0:560,easing:softEase})};
  document.body.classList.add('mopen');setTimeout(fit,40);setTimeout(fit,360);
 }
 $('compose').addEventListener('submit',async e=>{
@@ -1603,7 +1668,7 @@ function cluTap(k){// 묶음을 눌렀으면 true
   movedByHand=true;const bd=new maplibregl.LngLatBounds();for(const p of all)bd.extend([p.lng,p.lat]);
   const cam=map.cameraForBounds(bd,{padding:{top:120,bottom:190,left:60,right:60},maxZoom:Z});
   const z=Math.min(Z,Math.max(cam?cam.zoom:0,map.getZoom()+1.2));
-  map.easeTo({center:bd.getCenter(),zoom:z,offset:[0,-20],duration:reduceMotion?0:650,essential:true});return true;
+  map.easeTo({center:bd.getCenter(),zoom:z,offset:[0,-20],duration:reduceMotion?0:900,easing:softEase,essential:true});return true;
  }
  const box=document.createElement('div');box.className='clist';box.innerHTML=`<b>${__tt("핀 {0}개", all.length)}</b><ul></ul>`;const ul=box.querySelector('ul');
  for(const p of all){
@@ -1614,10 +1679,12 @@ function cluTap(k){// 묶음을 눌렀으면 true
  cluPop=new maplibregl.Popup({offset:[0,-pinSize(c.p)[1]],anchor:'bottom',closeButton:false,maxWidth:'270px'}).setLngLat([c.p.lng,c.p.lat]).setDOMContent(box).addTo(map);
  // 화면 끝에서 잘리지 않게 지도를 살짝 옮김
  const r=cluPop.getElement().getBoundingClientRect(),M=$('map').getBoundingClientRect(),dx=r.left<M.left+12?r.left-M.left-12:r.right>M.right-12?r.right-M.right+12:0,dy=r.top<M.top+76?r.top-M.top-76:0;
- if(dx||dy)map.panBy([dx,dy],{duration:reduceMotion?0:260});
+ if(dx||dy)map.panBy([dx,dy],{duration:reduceMotion?0:560,easing:softEase});
  return true;
 }
+const born=(el,ms)=>{if(reduceMotion||!el)return;el.style.setProperty('--bd',ms+'ms');el.classList.add('born');setTimeout(()=>{el.classList.remove('born');el.style.removeProperty('--bd')},ms+760)};
 async function render(){
+ let bornN=0;
  pins.sort((a,b)=>b.at-a.at);rebuildNames();
  const keys=new Set(pins.map(keyOf));
  for(const k in markers)if(!keys.has(k)){markers[k].remove();delete markers[k];if(pops[k]&&pops[k].cm)pops[k].cm.off();delete pops[k]}
@@ -1634,6 +1701,7 @@ async function render(){
    const el=pinEl(p.color||COLORS[0],0,p.cf,p);
    el.addEventListener('click',e=>{if(cluTap(k))e.stopPropagation()});el.addEventListener('keypress',e=>{if((e.key==='Enter'||e.key===' ')&&cluTap(k)){e.preventDefault();e.stopImmediatePropagation()}});
    markers[k]=new maplibregl.Marker({element:el,anchor:'bottom'}).setLngLat([p.lng,p.lat]).setPopup(pop).addTo(map);
+   born(el,Math.min(bornN++,9)*32);
   }
   drawPop(p);
  }
