@@ -1,24 +1,24 @@
 // inbox 검색 서버 (음악 · 머핀 장소). inbox 사이트에서 온 요청만 받아요.
 // - 음악: 아이폰에서 Apple 노래 검색이 막혀서, 이 서버가 대신 물어보고 결과만 돌려줘요.
-// - 장소: 카카오 장소 검색에 대신 물어봐요. 열쇠(KAKAO_KEY)는 Cloudflare 의 비밀 값에만 있고 코드·앱에는 없어요.
+// - 장소·길찾기: 카카오에 대신 물어봐요. 열쇠(KAKAO_KEY)는 Cloudflare 의 비밀 값에만 있고 코드·앱에는 없어요.
 //   ⚠️ 카카오 정책: 결과를 저장·캐시하면 안 돼요 → 그때그때 물어보고 바로 돌려주기만 해요.
 const SITES = ['https://inboxmessenger.com', 'https://www.inboxmessenger.com'];
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 
-const KA = 'https://dapi.kakao.com/v2/local/';
+const KA = 'https://dapi.kakao.com/v2/';
 const CATS = new Set(['MT1', 'CS2', 'PS3', 'SC4', 'AC5', 'PK6', 'OL7', 'SW8', 'BK9', 'CT1', 'AG2', 'PO3', 'AT4', 'AD5', 'FD6', 'CE7', 'HP8', 'PM9']);
 const hits = new Map(); // 한 사람이 너무 많이 부르지 않게 (주소별 1분에 90번, 이 서버 안에서만 잠깐 기억)
-function tooMany(ip) {
+function tooMany(ip, max = 90) {
   const m = Math.floor(Date.now() / 60000), h = hits.get(ip);
   if (hits.size > 5000) hits.clear();
   if (!h || h.m !== m) { hits.set(ip, { m, n: 1 }); return false; }
-  return ++h.n > 90;
+  return ++h.n > max;
 }
 const flat = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
 const place = (d) => ({ id: d.id, n: d.place_name, cat: d.category_name, c: d.category_group_code, tel: d.phone, road: d.road_address_name, old: d.address_name, lng: +d.x, lat: +d.y, url: String(d.place_url || '').replace(/^http:/, 'https:') });
 async function kakao(path, params, key) {
-  const r = await fetch(`${KA}${path}.json?${new URLSearchParams(params)}`, { headers: { Authorization: `KakaoAK ${key}` }, cf: { cacheTtl: 0 } });
-  if (!r.ok) throw Object.assign(new Error('kakao'), { status: r.status });
+  const r = await fetch(`${KA}${path}${path.startsWith('local/') ? '.json' : ''}?${new URLSearchParams(params)}`, { headers: { Authorization: `KakaoAK ${key}` }, cf: { cacheTtl: 0 } });
+  if (!r.ok) { const e = await r.json().catch(() => ({})); throw Object.assign(new Error('kakao'), { status: e.code === -10 ? 429 : r.status }); } // -10: 오늘 쓸 수 있는 양을 다 씀
   return r.json();
 }
 // 장소 찾기: 이름이 똑같은 곳 → 보고 있는 곳 근처 → 전국 순서
@@ -28,15 +28,15 @@ async function findPlaces(q, key) {
   const near = x != null && y != null ? { x, y } : null;
   if (CATS.has(cat)) {
     if (!near) return { items: [], end: true };
-    const d = await kakao('search/category', { category_group_code: cat, ...near, radius: Math.round(num('r', 100, 20000) || 2000), sort: 'distance', size: 15, page }, key);
+    const d = await kakao('local/search/category', { category_group_code: cat, ...near, radius: Math.round(num('r', 100, 20000) || 2000), sort: 'distance', size: 15, page }, key);
     return { items: d.documents.map(place), end: d.meta.is_end || page >= 3 };
   }
   const text = (q.get('q') || '').trim().slice(0, 80);
   if (!text) return { items: [], end: true };
   const dist = q.get('sort') === 'distance' && near;
-  const asks = [near && kakao('search/keyword', { query: text, ...near, radius: 20000, sort: dist ? 'distance' : 'accuracy', size: 15, page }, key),
-    dist ? null : kakao('search/keyword', { query: text, size: 15, page }, key),
-    page === 1 && /\d/.test(text) ? kakao('search/address', { query: text, size: 5 }, key) : null];
+  const asks = [near && kakao('local/search/keyword', { query: text, ...near, radius: 20000, sort: dist ? 'distance' : 'accuracy', size: 15, page }, key),
+    dist ? null : kakao('local/search/keyword', { query: text, size: 15, page }, key),
+    page === 1 && /\d/.test(text) ? kakao('local/search/address', { query: text, size: 5 }, key) : null];
   const [a, b, c] = await Promise.allSettled(asks), ok = (r) => (r.status === 'fulfilled' ? r.value : null);
   if (!ok(a) && !ok(b) && !ok(c)) throw (b.reason || a.reason || new Error('kakao'));
   const A = ok(a), B = ok(b), C = ok(c), named = B?.meta?.same_name?.selected_region; // '강남 맛집'처럼 지역을 적었으면 근처 결과는 빼기
@@ -47,6 +47,19 @@ async function findPlaces(q, key) {
   return { items, end: page >= 3 || ((named || !A || A.meta.is_end) && (!B || B.meta.is_end)) };
 }
 
+// 길찾기 (대중교통·도보·자전거). 하루 1,000건씩이라 고른 방법 하나만 물어봐요
+const WAYS = { transit: 'publictraffic', walk: 'walk', bike: 'bicycle' };
+const pts = (p) => (p?.points || []).filter((a) => Array.isArray(a) && isFinite(a[0]) && isFinite(a[1])).map((a) => [+(+a[0]).toFixed(6), +(+a[1]).toFixed(6)]);
+async function findRoute(q, key) {
+  const m = q.get('m'), c = ['sx', 'sy', 'ex', 'ey'].map((k) => parseFloat(q.get(k)));
+  if (!WAYS[m] || c.some((v, i) => !(i % 2 ? v > 32 && v < 39.5 : v > 124 && v < 132.5))) return { error: 'bad' };
+  const d = await kakao(`routing/${WAYS[m]}`, { start_x: c[0], start_y: c[1], end_x: c[2], end_y: c[3] }, key);
+  if (d.status && d.status !== 'OK') return { error: d.status };
+  const one = (x, steps) => { const p = x.properties || {}, f = p.fare; return { type: p.type || '', dist: p.totalDistance || 0, time: p.totalTime || 0, change: p.transfers || 0, fare: (f && typeof f === 'object' ? f.value ?? f.min : f) || 0, steps: steps.map((s) => { const v = { ...s, ...s.properties }; return { t: v.type || '', g: v.guidance || '', d: v.distance || 0, s: v.time || 0, stops: (v.stops || []).map((a) => a.name || a).filter((a) => typeof a === 'string'), v: (v.vehicles || []).map((a) => ({ n: a.name || '', t: a.type || '' })), p: pts(s.path || v.path) }; }) }; };
+  if (m === 'transit') return { url: d.properties?.landingURL || d.properties?.landingUrl || '', routes: (d.routes || []).slice(0, 8).map((x) => one(x, x.steps || [])) };
+  return { url: d.route?.properties?.landingUrl || d.route?.properties?.landingURL || '', routes: d.route ? [one(d.route, (d.route.legs || []).flatMap((l) => l.steps || []))] : [] };
+}
+
 export default {
   async fetch(request, env = {}) {
     const url = new URL(request.url), origin = request.headers.get('Origin') || '';
@@ -54,12 +67,13 @@ export default {
     const send = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers });
     if (request.method !== 'GET') return send({ error: 'not found' }, 404);
     if (url.pathname === '/') return send({ ok: true, message: '음악 검색 서버가 잘 작동하고 있어요', place: env.KAKAO_KEY ? '카카오 장소 검색 준비됨' : '카카오 열쇠(KAKAO_KEY)가 아직 없어요' });
-    if (url.pathname === '/place') {
+    if (url.pathname === '/place' || url.pathname === '/route') {
+      const way = url.pathname === '/route';
       if (!SITES.includes(origin)) return send({ error: 'inbox에서만 쓸 수 있어요' }, 403);
       headers['Cache-Control'] = 'no-store';
       if (!env.KAKAO_KEY) return send({ error: 'nokey' }, 503);
-      if (tooMany(request.headers.get('CF-Connecting-IP') || '')) return send({ error: 'slow' }, 429);
-      try { return send(await findPlaces(url.searchParams, env.KAKAO_KEY)); }
+      if (tooMany((way ? 'r' : '') + (request.headers.get('CF-Connecting-IP') || ''), way ? 20 : 90)) return send({ error: 'slow' }, 429);
+      try { return send(await (way ? findRoute : findPlaces)(url.searchParams, env.KAKAO_KEY)); }
       catch (e) { return send({ error: `place ${e.status || ''}`.trim() }, e.status === 429 ? 429 : 502); }
     }
     if (url.pathname !== '/music') return send({ error: 'not found' }, 404);
