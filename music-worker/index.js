@@ -60,20 +60,43 @@ async function findRoute(q, key) {
   return { url: d.route?.properties?.landingUrl || d.route?.properties?.landingURL || '', routes: d.route ? [one(d.route, (d.route.legs || []).flatMap((l) => l.steps || []))] : [] };
 }
 
+// 해외 길찾기 (도보·자전거·자동차): openrouteservice (오픈스트리트맵). 하루 약 2,000건이라 고른 방법만 물어봐요. 열쇠는 비밀 값 ORS_KEY
+const ORS = { walk: 'foot-walking', bike: 'cycling-regular', car: 'driving-car' };
+async function worldRoute(q, key) {
+  const m = q.get('m'), c = ['sx', 'sy', 'ex', 'ey'].map((k) => parseFloat(q.get(k)));
+  if (!ORS[m] || c.some((v, i) => !(Math.abs(v) <= (i % 2 ? 85 : 180)))) return { error: 'bad' };
+  const r = await fetch(`https://api.heigit.org/openrouteservice/v2/directions/${ORS[m]}/geojson`, {
+    method: 'POST', headers: { Authorization: key, 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(12000),
+    body: JSON.stringify({ coordinates: [[c[0], c[1]], [c[2], c[3]]], instructions: true, language: 'en' }),
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const code = d.error?.code;
+    if (code === 2004) return { error: 'TOO_FAR' };
+    if (code === 2009 || code === 2010 || code === 2099) return { error: 'NONE' };
+    throw Object.assign(new Error('ors'), { status: r.status === 403 ? 429 : r.status });
+  }
+  const f = d.features?.[0], g = f?.geometry?.coordinates || [], p = f?.properties || {};
+  if (!g.length) return { error: 'NONE' };
+  const steps = (p.segments || []).flatMap((s) => s.steps || []).map((s) => ({ t: '', k: s.type, n: s.name && s.name !== '-' ? s.name : '', d: s.distance || 0, s: s.duration || 0, stops: [], v: [], p: pts({ points: g.slice(s.way_points?.[0] || 0, (s.way_points?.[1] || 0) + 1) }) }));
+  return { url: '', routes: [{ type: '', dist: p.summary?.distance || 0, time: p.summary?.duration || 0, change: 0, fare: 0, steps }] };
+}
+
 export default {
   async fetch(request, env = {}) {
     const url = new URL(request.url), origin = request.headers.get('Origin') || '';
     const headers = { 'Content-Type': 'application/json; charset=utf-8', Vary: 'Origin', ...(SITES.includes(origin) ? { 'Access-Control-Allow-Origin': origin } : {}) };
     const send = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers });
     if (request.method !== 'GET') return send({ error: 'not found' }, 404);
-    if (url.pathname === '/') return send({ ok: true, message: '음악 검색 서버가 잘 작동하고 있어요', place: env.KAKAO_KEY ? '카카오 장소 검색 준비됨' : '카카오 열쇠(KAKAO_KEY)가 아직 없어요' });
+    if (url.pathname === '/') return send({ ok: true, message: '음악 검색 서버가 잘 작동하고 있어요', place: env.KAKAO_KEY ? '카카오 장소 검색 준비됨' : '카카오 열쇠(KAKAO_KEY)가 아직 없어요', world: env.ORS_KEY ? '해외 길찾기 준비됨' : '해외 길찾기 열쇠(ORS_KEY)가 아직 없어요' });
     if (url.pathname === '/place' || url.pathname === '/route') {
       const way = url.pathname === '/route';
       if (!SITES.includes(origin)) return send({ error: 'inbox에서만 쓸 수 있어요' }, 403);
       headers['Cache-Control'] = 'no-store';
-      if (!env.KAKAO_KEY) return send({ error: 'nokey' }, 503);
+      const world = way && url.searchParams.get('w') === '1', key = world ? env.ORS_KEY : env.KAKAO_KEY;
+      if (!key) return send({ error: 'nokey' }, 503);
       if (tooMany((way ? 'r' : '') + (request.headers.get('CF-Connecting-IP') || ''), way ? 20 : 90)) return send({ error: 'slow' }, 429);
-      try { return send(await (way ? findRoute : findPlaces)(url.searchParams, env.KAKAO_KEY)); }
+      try { return send(await (world ? worldRoute : way ? findRoute : findPlaces)(url.searchParams, key)); }
       catch (e) { return send({ error: `place ${e.status || ''}`.trim() }, e.status === 429 ? 429 : 502); }
     }
     if (url.pathname !== '/music') return send({ error: 'not found' }, 404);
