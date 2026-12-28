@@ -455,7 +455,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '18.2';
+const APP_VERSION = '18.3';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -2949,13 +2949,27 @@ function enablePullToRefresh(scrollEl, onRefresh = softRefresh) {
       }
     }
   };
+  // 옆으로 넘기는 줄에서 시작한 손짓: 방향이 정해질 때까지 기다리고, 옆이면 끝까지 그 줄에 맡겨요
+  // (손가락이 위아래로 1px만 흔들려도 당겨서 새로고침이 가로채서 줄이 안 밀리던 문제)
+  let side = '', sideX = 0, sideY = 0;
+  scrollEl.addEventListener('touchstart', (e) => {
+    const c = e.touches[0]; sideX = c?.clientX || 0; sideY = c?.clientY || 0;
+    side = e.target.closest?.('.no-tab-swipe, .no-swipe-back') || inSideScroll(e.target) ? '?' : '';
+  }, { passive: true });
+  const sideBusy = (e) => {
+    if (side === '?') {
+      const ax = Math.abs(e.touches[0].clientX - sideX), ay = Math.abs(e.touches[0].clientY - sideY);
+      if (Math.max(ax, ay) >= 7) side = ay > ax * 1.4 ? '' : 'h';
+    }
+    return side !== '';
+  };
   scrollEl.addEventListener('touchstart', (e) => {
     if (busy || e.touches.length !== 1 || scrollEl.scrollTop > 0 || e.target.closest?.('.peekable')) { startY = null; return; }
     startY = e.touches[0].clientY;
     pull = 0;
   }, { passive: true });
   scrollEl.addEventListener('touchmove', (e) => {
-    if (startY === null || busy) return;
+    if (startY === null || busy || sideBusy(e)) return;
     if (tabSwipeActive) { if (pull) { pull = 0; set(0, true); } startY = null; return; }
     const dy = e.touches[0].clientY - startY;
     if (dy <= 0 || scrollEl.scrollTop > 0) { if (pull) { pull = 0; set(0); } return; }
@@ -2996,7 +3010,7 @@ function enablePullToRefresh(scrollEl, onRefresh = softRefresh) {
   };
   scrollEl.addEventListener('touchstart', (e) => { bStart = null; lastY = e.touches[0]?.clientY || 0; }, { passive: true });
   scrollEl.addEventListener('touchmove', (e) => {
-    if (busy || pull || e.touches.length !== 1) return;
+    if (busy || pull || e.touches.length !== 1 || sideBusy(e)) return;
     const y = e.touches[0].clientY;
     if (tabSwipeActive) { if (bounce) { bounce = 0; setB(0, true); } bStart = null; lastY = y; return; }
     const atBottom = scrollEl.scrollTop + scrollEl.clientHeight >= scrollEl.scrollHeight - 1;
@@ -6337,6 +6351,46 @@ function viewSaved() {
 }
 
 // ── 검색 탭 아래 피드 ────────────────────────────────────────────────
+const TH_TABS = ['all', 'following', 'town'];
+// 칸 나눔 줄(추천·팔로잉·동네)을 옆으로 밀면 고른 칸이 손가락을 따라오고, 놓은 곳이 골라져요 (아래 탭 바와 같은 느낌)
+// 고른 칸의 자리는 CSS 변수 --i (0, 1, 2… 사이 소수도 됨) 하나로 정해요
+function dragSeg(bar, cur, pick) {
+  const btns = () => [...bar.querySelectorAll('button')];
+  let pid = null, sx = 0, sy = 0, st = 0, on = false, over = -1, skip = false;
+  const at = (x) => { // 손가락 가로 위치 → 칸 번호(소수)
+    const b = btns(), c = (e) => { const r = e.getBoundingClientRect(); return r.left + r.width / 2; };
+    const a = c(b[0]), z = c(b[b.length - 1]);
+    return Math.min(b.length - 1, Math.max(0, (x - a) / (z - a) * (b.length - 1)));
+  };
+  bar.addEventListener('pointerdown', (e) => { if (e.button > 0 || pid !== null) return; pid = e.pointerId; sx = e.clientX; sy = e.clientY; st = performance.now(); on = false; });
+  bar.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== pid) return;
+    const dx = e.clientX - sx;
+    if (!on) {
+      if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(e.clientY - sy)) return;
+      on = true; over = cur(); bar.classList.add('drag');
+      try { bar.setPointerCapture(pid); } catch { /* 무시 */ }
+    }
+    const i = at(e.clientX), n = Math.round(i);
+    bar.style.setProperty('--i', i.toFixed(3));
+    if (n !== over) { over = n; haptic(); }
+    btns().forEach((b, k) => b.classList.toggle('over', k === n));
+  });
+  const end = (e) => {
+    if (e.pointerId !== pid) return;
+    pid = null;
+    if (!on) return;
+    on = false; skip = true; setTimeout(() => { skip = false; }, 60);
+    bar.classList.remove('drag'); btns().forEach((b) => b.classList.remove('over'));
+    const c = cur(), dx = e.clientX - sx, v = Math.abs(dx) / Math.max(1, performance.now() - st);
+    let n = e.type === 'pointercancel' ? c : Math.round(at(e.clientX));
+    if (e.type !== 'pointercancel' && n === c && Math.abs(dx) > 24 && v > 0.35) n = Math.min(btns().length - 1, Math.max(0, c + Math.sign(dx))); // 짧게 휙
+    if (n === c) bar.style.setProperty('--i', c); else pick(n);
+  };
+  bar.addEventListener('pointerup', end);
+  bar.addEventListener('pointercancel', end);
+  bar.addEventListener('click', (e) => { if (skip && e.isTrusted) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+}
 let thTab = 'all';
 // ── 추천 알고리즘 ────────────────────────────────────────────────────
 //  엽서가 적을 때(THR_MIN개 미만)는 그냥 모두 최신순.
@@ -6391,7 +6445,7 @@ function thRank(posts) {
 
 function threadFeed(onTab) {
   const box = h('div', { class: 'th-feed' });
-  const tabs = h('div', { class: 'th-tabs' });
+  const tabs = h('div', { class: 'th-tabs no-tab-swipe' }, h('div', { class: 'th-pill', 'aria-hidden': 'true' }));
   const list = h('div', {});
   const more = h('button', { class: 'th-moreload', type: 'button' }, t("더 보기"));
   const people = h('div', {}, peopleStrip()); // 알 수도 있는 사람 ('추천'에서만)
@@ -6405,6 +6459,7 @@ function threadFeed(onTab) {
   const draw = () => {
     if (!alive) return;
     tabs.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.k === thTab));
+    if (!tabs.classList.contains('drag')) tabs.style.setProperty('--i', TH_TABS.indexOf(thTab));
     people.hidden = thTab !== 'all';
     onTab?.(thTab);
     list.hidden = thTab === 'town'; town.hidden = thTab !== 'town';
@@ -6455,7 +6510,15 @@ function threadFeed(onTab) {
     if (privPosts.length) { reRank(); draw(); }
   };
   more.addEventListener('click', () => { shown += 30; draw(); });
-  for (const [k, l] of [['all', t("추천")], ['following', t("팔로잉")], ['town', t("동네")]]) tabs.append(h('button', { type: 'button', 'data-k': k, onclick: () => { if (thTab === k && k === 'all') reRank(); thTab = k; shown = 30; draw(); } }, l));
+  const pick = (k) => {
+    const d = Math.sign(TH_TABS.indexOf(k) - TH_TABS.indexOf(thTab));
+    if (!d && k === 'all') reRank();
+    thTab = k; shown = 30; draw();
+    // 고른 쪽에서 내용이 살짝 밀려 들어오기
+    if (d && !REDUCED()) [people, list, town].forEach((x) => { if (!x.hidden) x.animate([{ transform: `translateX(${d * 36}px)`, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 420, easing: 'cubic-bezier(.2,.8,.2,1)' }); });
+  };
+  for (const [k, l] of [['all', t("추천")], ['following', t("팔로잉")], ['town', t("동네")]]) tabs.append(h('button', { type: 'button', 'data-k': k, onclick: () => pick(k) }, l));
+  dragSeg(tabs, () => TH_TABS.indexOf(thTab), (i) => pick(TH_TABS[i]));
   draw();
   if (!offTarget) { listen(); loadPrivate(); }
   box.stop = () => { alive = false; unsub?.(); townEl?.stop(); };

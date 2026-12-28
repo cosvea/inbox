@@ -3368,3 +3368,21 @@ html[data-ui="dot"] .cc-circle, html[data-ui="dot"] .cc-grid, html[data-ui="dot"
 /* 눌림은 app.js 의 pressFeel 이 맡아요 (짧게 톡 눌러도 보이게) */
 :is(.btn, .icon-btn, .menu-item, .sheet-item, .set-row, .conv-row, .cv-row, .mini-chips button, .mini-seg button, .th-act, .dutch-pm, .alba-wk button, .lang-btn, .fab, .tabs .tab, .story-item):active { scale: none; }
 .th-fab:active, .alba-d:active { transform: none; scale: none; }
+
+/* ── 추천·팔로잉·동네: 밀면 고른 칸이 손가락을 따라와요 (18.3) ── */
+.th-tabs { --i: 0; --tp: 0px; --tg: 0px; touch-action: pan-y; -webkit-user-select: none; user-select: none; }
+html[data-ui="insta"] .th-tabs { --tp: 12px; --tg: 4px; }
+.th-pill { position: absolute; left: var(--tp); top: 0; bottom: 0; width: calc((100% - 2 * var(--tp) - 2 * var(--tg)) / 3); transform: translateX(calc(var(--i) * (100% + var(--tg)))); transition: transform .55s var(--spring); pointer-events: none; }
+.th-pill::before { content: ''; position: absolute; left: 30%; right: 30%; bottom: -1px; height: 2px; border-radius: 1px; background: var(--fg); transition: scale .5s var(--bounce); }
+html[data-ui="insta"] .th-pill { top: 4px; bottom: 2px; }
+html[data-ui="insta"] .th-pill::before { inset: 0; height: auto; border-radius: 15px; background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.th-tabs.drag .th-pill { transition: transform .12s linear; }
+.th-tabs.drag .th-pill::before { scale: 1.3 1.5; }
+html[data-ui="insta"] .th-tabs.drag .th-pill::before { scale: 1.05 1.1; background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.th-tabs button.on::after { display: none; }
+html[data-ui="insta"] .th-tabs button.on { background: none; }
+.th-tabs.drag button.on { color: var(--fg2); } .th-tabs.drag button.over { color: var(--fg); }
+html[data-ui="insta"] .th-tabs.drag button.on:not(.over) { color: var(--fg2); } html[data-ui="insta"] .th-tabs.drag button.over { color: var(--accent); }
+/* 옆으로 넘기는 줄: 아이폰은 바깥(.scroll)의 '세로만' 설정을 안쪽까지 물려줘서, 줄마다 가로도 된다고 따로 적어야 해요 */
+.tw-chips, .hl-row, .mini-chips, .srch-kws, .wx-hours, .pp-row { touch-action: pan-x pan-y; }
+.tw-chips, .hl-row, .mini-chips, .srch-kws, .wx-hours { overscroll-behavior-x: contain; }
