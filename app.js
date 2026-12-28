@@ -112,6 +112,7 @@ const ACTIVE_APP = lsGet(ACTIVE_KEY) || '[DEFAULT]';
 const fbApp = ACTIVE_APP === '[DEFAULT]' ? initializeApp(firebaseConfig) : initializeApp(firebaseConfig, ACTIVE_APP);
 const auth = getAuth(fbApp);
 const db = getFirestore(fbApp);
+auth.languageCode = { ko: 'ko', en: 'en', zh: 'zh-CN', zht: 'zh-TW', hi: 'hi', ja: 'ja' }[LANG] || 'en'; // 인증·비밀번호 메일을 쓰는 언어로
 
 // 아이디로만 가입하기 위해, 내부적으로 "아이디@가짜도메인" 형태의 이메일을 써요.
 // 실제로 메일이 가지는 않아요. (한 번 정하면 바꾸지 마세요. 바꾸면 기존 계정 로그인이 안 돼요.)
@@ -455,7 +456,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '18.8';
+const APP_VERSION = '18.9';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -1463,6 +1464,14 @@ function authErrorText(e) {
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+// 메일을 보내는 주소 (Firebase 콘솔에서 발신 도메인을 바꾸면 여기도 바꾸기)
+const MAIL_FROM = `noreply@${firebaseConfig.authDomain}`;
+// 자주 하는 오타: 보내도 도착하지 않는 주소라 가입 전에 한 번 물어봐요
+const MAIL_FIX = { 'naver.con': 'naver.com', 'naver.cm': 'naver.com', 'naver.co': 'naver.com', 'naver.net': 'naver.com', 'nave.com': 'naver.com', 'naer.com': 'naver.com', 'navar.com': 'naver.com', 'never.com': 'naver.com', 'gmail.con': 'gmail.com', 'gmail.cm': 'gmail.com', 'gmail.co': 'gmail.com', 'gmial.com': 'gmail.com', 'gamil.com': 'gmail.com', 'gmai.com': 'gmail.com', 'gmil.com': 'gmail.com', 'gmaill.com': 'gmail.com', 'hanmail.com': 'hanmail.net', 'hanmail.con': 'hanmail.net', 'daum.com': 'daum.net', 'daum.con': 'daum.net', 'kakao.con': 'kakao.com', 'icloud.con': 'icloud.com', 'iclould.com': 'icloud.com', 'hotmail.con': 'hotmail.com', 'nate.con': 'nate.com' };
+const mailFix = (email) => { const [a, d] = email.split('@'); return MAIL_FIX[d] ? `${a}@${MAIL_FIX[d]}` : ''; };
+const MAIL_BOX = [[/@naver\.com$/i, 'https://mail.naver.com'], [/@(gmail|googlemail)\.com$/i, 'https://mail.google.com'], [/@(daum|hanmail)\.net$/i, 'https://mail.daum.net'], [/@kakao\.com$/i, 'https://mail.kakao.com'], [/@nate\.com$/i, 'https://mail.nate.com'], [/@(outlook|hotmail|live)\./i, 'https://outlook.live.com/mail/'], [/@(icloud|me|mac)\.com$/i, 'https://www.icloud.com/mail']];
+let mailAsked = ''; // 오타 같아서 한 번 물어본 주소 (그대로 다시 누르면 보내기)
+const mailTypo = (email) => { const f = mailFix(email); if (!f || mailAsked === email) return ''; mailAsked = email; return tt("혹시 {0} 아닌가요? 맞게 적었다면 한 번 더 눌러 주세요.", f); };
 
 function renderAuth(mode = 'login', opts = {}) {
   hideLaunch();
@@ -1524,6 +1533,7 @@ function renderAuth(mode = 'login', opts = {}) {
           if (!USERNAME_RE.test(id)) throw new Error(t("아이디는 영문 소문자, 숫자, 마침표(.), 밑줄(_)로 3~20자예요."));
           const email = eIn.value.trim().toLowerCase();
           if (!EMAIL_RE.test(email)) throw new Error(t("이메일 주소를 정확히 입력해 주세요."));
+          const typo = mailTypo(email); if (typo) throw new Error(typo);
           if (pw !== p2In.value) throw new Error(t("비밀번호가 서로 달라요."));
           if (!agreeIn.checked) throw new Error(t("만 14세 이상인지와 약관 동의를 확인해 주세요."));
           await signUp(id, pw, nIn.value.trim(), email);
@@ -13350,15 +13360,26 @@ function renderVerifyGate(user) {
   const doneBtn = h('button', { class: 'btn primary block', style: 'display:none' }, t("인증 완료했어요"));
   const resendBtn = h('button', { class: 'btn block', style: 'display:none' }, t("메일 다시 보내기"));
   const changeBtn = h('button', { class: 'forgot-link', style: 'display:none' }, t("다른 이메일로 바꾸기"));
-  let sentTo = '';
+  let sentTo = '', wait = null;
+  const sentKey = `mailSent_${user.uid}`; // 실제로 보낸 주소 (보내기에 실패했는데 '보냈어요'라고 하지 않게)
+  // 너무 자주 누르면 막히니 30초 기다리기
+  function cool() {
+    clearInterval(wait); let n = 30; const paint = () => { resendBtn.disabled = n > 0; resendBtn.textContent = n > 0 ? tt("다시 보내기 ({0}초)", n) : t("메일 다시 보내기"); };
+    paint(); wait = setInterval(() => { n--; paint(); if (n <= 0 || !resendBtn.isConnected) clearInterval(wait); }, 1000);
+  }
 
   function showSent(email) {
     sentTo = email;
+    const boxUrl = MAIL_BOX.find(([re]) => re.test(email))?.[1];
     info.replaceChildren(
       h('div', { class: 'verify-icon' }, '✉️'),
       h('div', { style: 'font-weight:700;font-size:16px;margin-bottom:6px' }, t("메일함을 확인해 주세요")),
       h('div', {}, h('b', {}, email), t("으로 인증 메일을 보냈어요.")),
-      h('div', { style: 'margin-top:4px' }, t("메일 속 링크를 누른 뒤, 이 화면으로 돌아와 아래 버튼을 눌러 주세요. 메일이 안 보이면 스팸함도 확인해 주세요.")),
+      h('div', { style: 'margin-top:4px' }, t("메일 속 링크를 누른 뒤, 이 화면으로 돌아와 아래 버튼을 눌러 주세요.")),
+      h('div', { class: 'verify-tip' }, h('b', {}, t("메일이 안 보이나요?")),
+        h('span', {}, t("스팸함을 먼저 확인해 주세요. 이 주소에서 보내요:")), h('code', {}, MAIL_FROM),
+        h('span', {}, t("여러 번 보냈다면 가장 최근 메일의 링크를 눌러 주세요."))),
+      ...(boxUrl ? [h('a', { class: 'btn sm', href: boxUrl, target: '_blank', rel: 'noopener', style: 'margin-top:10px;display:inline-flex' }, t("메일함 열기"))] : []),
       h('div', { style: 'margin-top:4px;font-size:12px' }, t("몇 분이 지나도 안 오면, 이미 다른 계정에서 쓰는 이메일일 수 있어요. 다른 이메일로 바꿔 보세요.")));
     eIn.style.display = 'none'; pwIn.style.display = 'none'; sendBtn.style.display = 'none';
     doneBtn.style.display = ''; resendBtn.style.display = ''; changeBtn.style.display = '';
@@ -13375,7 +13396,8 @@ function renderVerifyGate(user) {
   async function send(email) {
     err.textContent = '';
     if (!EMAIL_RE.test(email)) { err.textContent = t("이메일 주소를 정확히 입력해 주세요."); return; }
-    sendBtn.disabled = true; resendBtn.disabled = true;
+    const typo = mailTypo(email); if (typo) { err.textContent = typo; showForm(); return; }
+    sendBtn.disabled = true; resendBtn.disabled = true; let ok = false;
     try {
       // Firebase는 이미 쓰는 이메일이면 오류 없이 메일을 안 보내서, 미리 확인해요
       const owner = await emailOwner(email);
@@ -13398,7 +13420,7 @@ function renderVerifyGate(user) {
         if (String(e4?.code || '').includes('continue-uri')) await verifyBeforeUpdateEmail(user, email);
         else throw e4;
       }
-      lsSet(pendingKey, email);
+      lsSet(pendingKey, email); lsSet(sentKey, email); ok = true;
       showSent(email);
       toast(t("인증 메일을 보냈어요"));
     } catch (e) {
@@ -13417,7 +13439,7 @@ function renderVerifyGate(user) {
       } else {
         err.textContent = authErrorText(e);
       }
-    } finally { sendBtn.disabled = false; resendBtn.disabled = false; }
+    } finally { sendBtn.disabled = false; if (ok) cool(); else resendBtn.disabled = false; }
   }
 
   async function check(silent = false) {
@@ -13436,7 +13458,7 @@ function renderVerifyGate(user) {
     const cur = auth.currentUser;
     if (cur && cur.emailVerified && !String(cur.email || '').endsWith('@' + ID_DOMAIN)) {
       await cur.getIdToken(true).catch(() => {});
-      lsDel(pendingKey);
+      lsDel(pendingKey); lsDel(sentKey);
       toast(t("이메일 인증이 완료됐어요"));
       startApp(cur);
     } else if (!silent) {
@@ -13466,8 +13488,8 @@ function renderVerifyGate(user) {
   if (lsGet(`autoSendVerify_${user.uid}`) === '1' && lsGet(pendingKey)) {
     lsDel(`autoSendVerify_${user.uid}`);
     send(lsGet(pendingKey));
-  } else if (lsGet(pendingKey)) {
-    showSent(lsGet(pendingKey));
+  } else if (lsGet(sentKey) && lsGet(sentKey) === lsGet(pendingKey)) {
+    showSent(lsGet(sentKey));
   }
 }
 

@@ -3388,3 +3388,6 @@ html[data-ui="insta"] .th-tabs.drag button.on:not(.over) { color: var(--fg2); } 
 .tw-chips, .hl-row, .mini-chips, .srch-kws, .wx-hours { overscroll-behavior-x: contain; }
 /* 저장 항목 › 머핀 */
 .sv-pin { display: flex; align-items: center; border-bottom: 1px solid var(--line); } .sv-pin .hist-pin { flex: 1; min-width: 0; border: 0; } .sv-pin .hp-go { display: none; } .sv-pin .th-save { flex: none; width: 48px; height: 48px; margin-right: -8px; display: grid; place-items: center; }
+/* 인증 메일이 안 보일 때 */
+.verify-tip { display: flex; flex-direction: column; gap: 5px; margin-top: 12px; padding: 12px 14px; border-radius: 16px; background: var(--bg2); font-size: 13px; line-height: 1.5; word-break: keep-all; }
+.verify-tip code { font: inherit; font-weight: 700; color: var(--fg); word-break: break-all; -webkit-user-select: text; user-select: text; }
