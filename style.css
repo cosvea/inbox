@@ -3386,3 +3386,5 @@ html[data-ui="insta"] .th-tabs.drag button.on:not(.over) { color: var(--fg2); } 
 /* 옆으로 넘기는 줄: 아이폰은 바깥(.scroll)의 '세로만' 설정을 안쪽까지 물려줘서, 줄마다 가로도 된다고 따로 적어야 해요 */
 .tw-chips, .hl-row, .mini-chips, .srch-kws, .wx-hours, .pp-row { touch-action: pan-x pan-y; }
 .tw-chips, .hl-row, .mini-chips, .srch-kws, .wx-hours { overscroll-behavior-x: contain; }
+/* 저장 항목 › 머핀 */
+.sv-pin { display: flex; align-items: center; border-bottom: 1px solid var(--line); } .sv-pin .hist-pin { flex: 1; min-width: 0; border: 0; } .sv-pin .hp-go { display: none; } .sv-pin .th-save { flex: none; width: 48px; height: 48px; margin-right: -8px; display: grid; place-items: center; }

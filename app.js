@@ -455,7 +455,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '18.6';
+const APP_VERSION = '18.7';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -2216,7 +2216,7 @@ function showMapLayer(animate) {
     setMapX(-w, 0);
     requestAnimationFrame(() => requestAnimationFrame(() => setMapX(0, 420)));
   } else setMapX(0, 0);
-  setTimeout(() => { mapFrame?.contentWindow?.postMessage(mapShownMsg(), location.origin); sendLive(); if (live?.on) liveRun(); else if (!live) liveSync(); }, animate ? 300 : 30);
+  setTimeout(() => { mapFrame?.contentWindow?.postMessage(mapShownMsg(), location.origin); thWatchSaved(); sendPinSaves(); sendLive(); if (live?.on) liveRun(); else if (!live) liveSync(); }, animate ? 300 : 30);
 }
 function hideMapLayer(animate) {
   if (!mapLayer || !mapShown) return;
@@ -2246,6 +2246,7 @@ addEventListener('message', (e) => {
     mapLayer?.classList.add('ready');
     // 지도가 다 준비되기 전에 탭을 열었으면, 준비된 지금 '보이는 중'이라고 다시 알려 줌 (처음 내 위치 맞추기용)
     if (mapShown) mapFrame?.contentWindow?.postMessage(mapShownMsg(), location.origin);
+    sendPinSaves();
     sendLive();
   }
   else if (d.type === 'muffin:pinok') mapPin = null; // 지도가 받았어요
@@ -2255,6 +2256,7 @@ addEventListener('message', (e) => {
   else if (d.type === 'muffin:close') go('#/');
   else if (d.type === 'muffin:photo' && typeof d.src === 'string' && d.src.startsWith('data:image/jpeg;base64,')) showLightbox(d.src, Number(d.at) || 0);
   else if (d.type === 'muffin:report' && typeof d.uid === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(d.uid)) openReportSheet({ kind: 'user', target: d.uid, label: t("머핀 핀"), excerpt: `[머핀 핀 ${String(d.id || '').slice(0, 60)}] ${String(d.text || '').slice(0, 200)}` });
+  else if (d.type === 'muffin:save' && typeof d.id === 'string' && /^[A-Za-z0-9_-]{1,120}$/.test(d.id)) setSaved(pinKey(d.id, !!d.cf), !!d.on, sendPinSaves);
   else if (d.type === 'muffin:profile' && typeof d.uid === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(d.uid)) go(`#/u/${d.uid}`);
 });
 // 컴퓨터: Alt+M 으로 지도 탭 ↔ 메시지 탭
@@ -6328,9 +6330,13 @@ function thCard(p, { detail = false, onDeleted, inTown = false } = {}) {
   return card;
 }
 
-// ── 엽서 저장 (북마크): saves/{내 uid}/items/{엽서 id} = { at } · 나만 보고 쓰기 ──
+// ── 저장 (북마크): saves/{내 uid}/items/{엽서 id} = { at } · 나만 보고 쓰기 ──
+//  머핀 핀도 같은 곳에, 앞에 'pin~'(전체 공개)·'pincf~'(친한 친구)를 붙여 구분해요 (규칙을 바꾸지 않아도 돼요)
+const pinKey = (id, cf) => (cf ? 'pincf~' : 'pin~') + id;
+const isPinKey = (k) => /^pin(cf)?~/.test(k);
+const sendPinSaves = () => mapFrame?.contentWindow?.postMessage({ type: 'muffin:saves', ids: [...(thSaved || [])].filter(isPinKey) }, location.origin);
 let thSaved = null; // 저장한 엽서 id 모음 (처음 쓸 때 한 번 불러와서 계속 지켜봄)
-const thSavedWaiters = new Set();
+const thSavedWaiters = new Set([sendPinSaves]);
 let thSavedUnsub = null;
 function thWatchSaved() {
   if (thSavedUnsub || offTarget || !me) return;
@@ -6350,38 +6356,63 @@ function thSaveBtn(p) {
   thSavedWaiters.add(waiter);
   b.addEventListener('click', async (e) => {
     e.preventDefault(); e.stopPropagation();
-    const on = !thSaved?.has(p.id);
-    thSaved = thSaved || new Set();
-    on ? thSaved.add(p.id) : thSaved.delete(p.id); paint();
-    try {
-      const ref = doc(db, 'saves', me.uid, 'items', p.id);
-      if (on) await setDoc(ref, { at: serverTimestamp() }); else await deleteDoc(ref);
-      toast(on ? t("저장했어요 · 설정 › 저장 항목에서 볼 수 있어요") : t("저장을 취소했어요"), 1600);
-    } catch (err) { console.warn(err); on ? thSaved.delete(p.id) : thSaved.add(p.id); paint(); toast(t("저장하지 못했어요")); }
+    await setSaved(p.id, !thSaved?.has(p.id), paint);
   });
   return b;
 }
-// 설정 → 저장 항목
+async function setSaved(id, on, paint = () => {}) {
+  thSaved = thSaved || new Set();
+  on ? thSaved.add(id) : thSaved.delete(id); paint();
+  try {
+    const ref = doc(db, 'saves', me.uid, 'items', id);
+    if (on) await setDoc(ref, { at: serverTimestamp() }); else await deleteDoc(ref);
+    toast(on ? t("저장했어요 · 설정 › 저장 항목에서 볼 수 있어요") : t("저장을 취소했어요"), 1600);
+  } catch (err) { console.warn(err); on ? thSaved.delete(id) : thSaved.add(id); paint(); toast(t("저장하지 못했어요")); }
+}
+// 머핀 핀 한 줄 (기록 · 저장 항목). 누르면 지도에서 그 자리로 가서 핀이 열려요
+function pinRow(p, by = '') {
+  const th = /^data:image\/jpeg;base64,/.test(p.th || '') ? p.th : '';
+  const song = p.music ? [p.music.t, p.music.a].filter(Boolean).join(' · ') : '';
+  return h('button', { class: 'hist-pin', type: 'button', onclick: () => { mapPin = { id: p.id, by: p.uid || me.uid, lat: +p.lat, lng: +p.lng }; go('#/map'); } },
+    th ? h('img', { class: 'hp-img', src: th, alt: '' }) : h('span', { class: 'hp-img', style: `color:${p.color === '#ffb400' ? '#e8392f' : '#f5a93f'}`, html: HP_PIN }),
+    h('span', { class: 'hp-main' },
+      h('b', {}, p.text || (song ? `♪ ${song}` : t("사진"))),
+      p.text && song ? h('span', { class: 'hp-song' }, `♪ ${song}`) : null,
+      h('small', {}, [by, p.cf ? `★ ${t("친한 친구")}` : '', p.place || '', fmtDay(p.at), `♥ ${p.hearts || 0}`].filter(Boolean).join(' · '))),
+    h('span', { class: 'hp-go', 'aria-hidden': 'true' }, '›'));
+}
+// 설정 → 저장 항목 (엽서 · 머핀으로 나눠서)
+let savedTab = 'posts';
 function viewSaved() {
   setTabs(null);
-  const body = h('div', { class: 'scroll hist-body' });
+  const seg = h('div', { class: 'mini-seg hist-seg' }), pane = h('div', {});
+  const body = h('div', { class: 'scroll hist-body' }, seg, pane);
   const scr = h('div', { class: 'screen hist-screen' }, header({ back: '#/settings', title: t("저장 항목") }), body);
   mount(scr);
   enableSwipeBack(scr, () => go('#/settings', { replace: true, back: true }), '#/settings');
-  body.append(h('div', { class: 'mini-loading' }, h('div', { class: 'spinner' })));
-  if (offTarget) return;
-  let alive = true;
-  (async () => {
-    const s = await getDocs(query(collection(db, 'saves', me.uid, 'items'), orderBy('at', 'desc'), limit(300))).catch(() => null);
-    const ids = s ? s.docs.map((d) => d.id) : [];
-    const posts = await Promise.all(ids.map((id) => getDoc(doc(db, 'threads', id)).then((d) => (d.exists() ? { id: d.id, ...d.data() } : { id, gone: true })).catch(() => ({ id, gone: true }))));
-    await thLoadUsers(posts.filter((p) => !p.gone).map((p) => p.uid)).catch(() => {});
-    if (!alive) return;
-    if (!posts.length) { body.replaceChildren(h('div', { class: 'empty' }, h('div', { class: 'big' }, t("저장한 엽서가 없어요")), t("엽서 아래의 🔖 버튼을 누르면 여기에 모여요."))); return; }
-    body.replaceChildren(h('div', { class: 'hist-count' }, tt("저장한 엽서 {0}개 · 나만 볼 수 있어요", posts.length)), ...posts.map((p) => (p.gone
-      ? h('div', { class: 'th-gone' }, h('span', {}, t("지워졌거나 볼 수 없는 엽서예요")), h('button', { type: 'button', class: 'btn sm', onclick: async (e) => { await deleteDoc(doc(db, 'saves', me.uid, 'items', p.id)).catch(() => {}); e.target.closest('.th-gone').remove(); } }, t("목록에서 빼기")))
-      : thCard(p))));
-  })();
+  let alive = true, token = 0, ids = null;
+  const drop = (id) => h('button', { type: 'button', class: 'btn sm', onclick: async (e) => { await deleteDoc(doc(db, 'saves', me.uid, 'items', id)).catch(() => {}); ids = ids.filter((x) => x !== id); e.target.closest('.th-gone').remove(); } }, t("목록에서 빼기"));
+  const gone = (id, text) => h('div', { class: 'th-gone' }, h('span', {}, text), drop(id));
+  const empty = (a, b) => pane.replaceChildren(h('div', { class: 'empty' }, h('div', { class: 'big' }, a), b));
+  const read = (col, id, key) => getDoc(doc(db, col, id)).then((d) => (d.exists() ? { id: d.id, key, ...d.data() } : { id, key, gone: true })).catch(() => ({ id, key, gone: true }));
+  async function show(k) {
+    savedTab = k; const my = ++token;
+    seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.k === k));
+    pane.replaceChildren(h('div', { class: 'mini-loading' }, h('div', { class: 'spinner' })));
+    if (!ids) { const s = await getDocs(query(collection(db, 'saves', me.uid, 'items'), orderBy('at', 'desc'), limit(300))).catch(() => null); if (!s) { if (alive && my === token) empty(t("목록을 볼 수 없어요."), ''); return; } ids = s.docs.map((d) => d.id); thSaved = new Set([...(thSaved || []), ...ids]); }
+    const pins = k === 'pins', mine = ids.filter((id) => isPinKey(id) === pins);
+    const rows = await Promise.all(mine.map((id) => { const cf = id.startsWith('pincf~'); return pins ? read(cf ? 'mapPostsCF' : 'mapPosts', id.slice(id.indexOf('~') + 1), id).then((p) => ({ ...p, cf })) : read('threads', id, id); }));
+    for (const p of rows) if (pins && !p.gone && myBlocks.has(p.uid)) p.gone = true;
+    await thLoadUsers(rows.filter((p) => !p.gone).map((p) => p.uid)).catch(() => {});
+    if (!alive || my !== token) return;
+    if (!rows.length) { if (pins) empty(t("저장한 머핀이 없어요"), t("머핀 지도에서 핀을 열고 🔖 버튼을 누르면 여기에 모여요.")); else empty(t("저장한 엽서가 없어요"), t("엽서 아래의 🔖 버튼을 누르면 여기에 모여요.")); return; }
+    pane.replaceChildren(h('div', { class: 'hist-count' }, tt(pins ? "저장한 머핀 {0}개 · 나만 볼 수 있어요" : "저장한 엽서 {0}개 · 나만 볼 수 있어요", rows.length)), ...rows.map((p) => {
+      if (p.gone) return gone(p.key, pins ? t("지워졌거나 볼 수 없는 머핀이에요") : t("지워졌거나 볼 수 없는 엽서예요"));
+      return pins ? h('div', { class: 'sv-pin' }, pinRow(p, thUsers.get(p.uid)?.username || ''), thSaveBtn({ id: p.key })) : thCard(p);
+    }));
+  }
+  for (const [k, l] of [['posts', t("엽서")], ['pins', t("머핀")]]) seg.append(h('button', { type: 'button', 'data-k': k, onclick: () => show(k) }, l));
+  if (!offTarget) show(savedTab);
   return () => { alive = false; };
 }
 
@@ -9831,7 +9862,7 @@ function settingsGroups() {
     ] },
     { title: t("내 활동"), items: [
       { ic: 'clock', label: t("기록"), sub: t("내가 올린 스토리·엽서·머핀 핀, 누른 좋아요"), keys: t("활동 기록 스토리 엽서 머핀 핀 좋아요 보관함 내 글"), href: '#/my-history' },
-      { ic: 'bookmark', label: t("저장 항목"), sub: t("내가 저장한 엽서"), keys: t("저장 북마크 엽서 모아보기"), href: '#/saved' },
+      { ic: 'bookmark', label: t("저장 항목"), sub: t("내가 저장한 엽서와 머핀"), keys: t("저장 북마크 엽서 모아보기"), href: '#/saved' },
     ] },
     { title: t("내 콘텐츠를 볼 수 있는 사람"), items: [
       { ic: 'lock', label: t("계정 공개 범위"), value: me.isPrivate ? t("비공개") : t("공개"), keys: t("비공개 계정 공개 팔로우 승인"), href: '#/settings/privacy' },
@@ -9901,6 +9932,7 @@ function viewSettings() {
 // =====================================================================
 let histTab = 'stories';
 // 머핀 핀 (지도의 핀과 같은 모양): 평소 핀 = 노란 머핀, 10일에 한 번 핀 = 빨간 머핀. 저장된 색 값은 예전과 반대예요
+const fmtDay = (t) => new Date(ms(t)).toLocaleDateString(LOCALE, { year: 'numeric', month: 'long', day: 'numeric' });
 const HP_PIN = '<svg viewBox="226 12 56 69" aria-hidden="true"><path d="M238.1 42L270.1 42C268.6 55 263.1 67 256.3 77Q254.1 79.4 251.9 77C245.1 67 239.6 55 238.1 42Z" fill="#ffe6b8" stroke="#3b1c12" stroke-width="3.6" stroke-linejoin="round"/><path d="M246.6 52L249.3 61M254.1 52V65M261.6 52L258.9 61" stroke="#3b1c12" stroke-width="2.2" stroke-linecap="round" fill="none"/><path d="M240.1 48C230.1 48 228.6 35 237.6 32.5C237.1 24.5 245.1 21.5 248.6 23C251.6 16.5 261.1 16.5 263.6 22.8C270.1 22 273.1 28 271.1 32.8C279.6 35.5 278.1 48 268.1 48Z" fill="currentColor" stroke="#3b1c12" stroke-width="3.6" stroke-linejoin="round"/><g fill="#3b1c12"><ellipse cx="256.500" cy="30" rx="3" ry="2.300"/><ellipse cx="246.500" cy="36" rx="3" ry="2.300"/><ellipse cx="266.500" cy="35.500" rx="3" ry="2.300"/><ellipse cx="256.500" cy="41" rx="3" ry="2.300"/></g></svg>';
 function viewMyHistory() {
   setTabs(null);
@@ -9912,7 +9944,6 @@ function viewMyHistory() {
   let alive = true, token = 0;
   const loading = () => pane.replaceChildren(h('div', { class: 'mini-loading' }, h('div', { class: 'spinner' })));
   const empty = (t, s) => pane.replaceChildren(h('div', { class: 'empty' }, h('div', { class: 'big' }, t), s || ''));
-  const fmtDay = (t) => new Date(ms(t)).toLocaleDateString(LOCALE, { year: 'numeric', month: 'long', day: 'numeric' });
   async function showStories(tk) {
     const live = myStories.filter(storyAlive).map((st) => ({ id: st.id, live: true, at: st.createdAt, st, video: !!st.video }));
     let arch = [];
@@ -9969,17 +10000,7 @@ function viewMyHistory() {
     if (!alive || tk !== token) return;
     rows.sort((a, b) => ms(b.at) - ms(a.at));
     if (!rows.length) { if (failed) empty(t("목록을 볼 수 없어요.")); else empty(t("꽂은 핀이 없어요"), t("머핀 지도에서 첫 핀을 꽂아 보세요.")); return; }
-    pane.replaceChildren(h('div', { class: 'hist-count' }, tt("머핀 핀 {0}개", rows.length)), ...rows.map((p) => {
-      const th = /^data:image\/jpeg;base64,/.test(p.th || '') ? p.th : '';
-      const song = p.music ? [p.music.t, p.music.a].filter(Boolean).join(' · ') : '';
-      return h('button', { class: 'hist-pin', type: 'button', onclick: () => { mapPin = { id: p.id, by: me.uid, lat: +p.lat, lng: +p.lng }; go('#/map'); } },
-        th ? h('img', { class: 'hp-img', src: th, alt: '' }) : h('span', { class: 'hp-img', style: `color:${p.color === '#ffb400' ? '#e8392f' : '#f5a93f'}`, html: HP_PIN }),
-        h('span', { class: 'hp-main' },
-          h('b', {}, p.text || (song ? `♪ ${song}` : t("사진"))),
-          p.text && song ? h('span', { class: 'hp-song' }, `♪ ${song}`) : null,
-          h('small', {}, [p.cf ? `★ ${t("친한 친구")}` : '', p.place || '', fmtDay(p.at), `♥ ${p.hearts || 0}`].filter(Boolean).join(' · '))),
-        h('span', { class: 'hp-go', 'aria-hidden': 'true' }, '›'));
-    }));
+    pane.replaceChildren(h('div', { class: 'hist-count' }, tt("머핀 핀 {0}개", rows.length)), ...rows.map((p) => pinRow(p)));
   }
   function show(k) {
     histTab = k; token++;
