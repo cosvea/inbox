@@ -3376,7 +3376,7 @@ html[data-ui="insta"] .th-tabs:not(:where(.mroom, .mroom *)) { --tp: 12px; --tg:
 .th-pill::before { content: ''; position: absolute; left: 30%; right: 30%; bottom: -1px; height: 2px; border-radius: 1px; background: var(--fg); transition: scale .5s var(--bounce); }
 html[data-ui="insta"] .th-pill:not(:where(.mroom, .mroom *)) { top: 4px; bottom: 2px; }
 html[data-ui="insta"] .th-pill:not(:where(.mroom, .mroom *))::before { inset: 0; height: auto; border-radius: 15px; background: color-mix(in srgb, var(--accent) 14%, transparent); }
-.th-tabs.drag .th-pill { transition: transform .12s linear; }
+.th-tabs.drag .th-pill { transition: none; }
 .th-tabs.drag .th-pill::before { scale: 1.3 1.5; }
 html[data-ui="insta"] .th-tabs.drag .th-pill:not(:where(.mroom, .mroom *))::before { scale: 1.05 1.1; background: color-mix(in srgb, var(--accent) 22%, transparent); }
 .th-tabs button.on::after { display: none; }
@@ -3406,7 +3406,6 @@ html[data-ui="insta"] .th-tabs.drag button.on:not(.over):not(:where(.mroom, .mro
 #view .search-screen[data-sp="music"] .sp-tabs .th-pill::before, #view .search-screen[data-sp="music"] .th-fab { background: var(--accent); }
 #view .search-screen[data-sp="music"] .th-fab { color: var(--accent-fg); }
 #view .search-screen[data-sp="music"] .tw-chip.on, .ms-new .tw-chip.on { background: var(--accent); color: var(--accent-fg); }
-.search-screen, .search-screen > .header, .search-screen > .scroll { transition: background-color .4s var(--out); }
 .ms-h { display: flex; align-items: center; justify-content: space-between; padding: 4px 16px 6px; } .ms-h b { font-size: 19px; font-weight: 800; }
 .ms-sort { height: 34px; padding: 0 12px; border-radius: 17px; font-size: 14px; font-weight: 700; color: var(--accent); }
 .ms-up { display: inline-flex; align-items: center; height: 44px; padding: 0 20px; margin-top: 16px; border-radius: 22px; background: var(--accent); color: var(--accent-fg); font-weight: 800; }
@@ -3521,3 +3520,10 @@ html[data-ui="dot"] #view .sp-tabs:not(:where(.mroom, .mroom *)), html[data-ui="
 .tabs.mroom .tab-pill.dragging { background: color-mix(in srgb, var(--bg) 35%, transparent); border: 1px solid rgba(255,255,255,.16); box-shadow: inset 0 1px 1px rgba(255,255,255,.3), 0 6px 18px rgba(0,0,0,.3); }
 html[data-ui="dot"] :is(.sp-say, .sh-i img):not(:where(.mroom, .mroom *)) { border-radius: 0; }
 .mroom.trk[data-st] .trk-cv .trk-play { color: #fff; } /* 커버 그림과 섞이지 않게 늘 흰색 */
+/* ── 버벅임 없애기 (18.12) ── */
+/* 아이폰은 linear(...) 로 만든 튕김을 그래픽 칩에 못 맡기고 앱이 직접 그려서 저전력 모드에서 끊겨요 → 같은 느낌의 cubic-bezier 로 */
+@supports (-webkit-touch-callout: none) { :root { --bounce: cubic-bezier(.34,1.45,.64,1); --spring: cubic-bezier(.22,1.12,.36,1); } }
+.th-pill { will-change: transform; } #view .sp-tabs.drag .th-pill::before { scale: 1.03 1.08; }
+#view .search-screen > .header { position: relative; isolation: isolate; } .sp-veil { position: absolute; inset: 0; z-index: -1; pointer-events: none; will-change: opacity; } #view .search-screen { isolation: isolate; }
+/* 검색 화면 위쪽 바는 뒤로 지나가는 것이 없어서 흐림이 보이지 않아요. 계산만 하니 꺼요 */
+.liquid-glass #view .search-screen > .header::before { -webkit-backdrop-filter: none; backdrop-filter: none; }

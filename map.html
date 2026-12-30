@@ -381,6 +381,7 @@ h1{font-size:24px}
 /* ── 부드러운 모션 (18.2): 앱의 메시지창과 같은 스프링 ── */
 :root{--bounce:linear(0, 0.027, 0.098, 0.198, 0.315, 0.437, 0.557, 0.67, 0.771, 0.858, 0.93, 0.988, 1.031, 1.062, 1.082, 1.092, 1.095, 1.092, 1.085, 1.076, 1.065, 1.053, 1.042, 1.031, 1.021, 1.013, 1.006, 1.001, 0.997, 0.994, 0.992, 0.991, 0.991, 0.991, 0.992, 0.993, 0.994, 0.995, 0.996, 0.997, 1);--spring:linear(0, 0.018, 0.064, 0.129, 0.206, 0.29, 0.375, 0.458, 0.538, 0.612, 0.679, 0.74, 0.793, 0.838, 0.878, 0.91, 0.937, 0.96, 0.977, 0.991, 1.001, 1.009, 1.014, 1.017, 1.019, 1.02, 1.02, 1.019, 1.018, 1.016, 1.015, 1.013, 1.011, 1.01, 1.008, 1.007, 1.006, 1.004, 1.004, 1.003, 1);--out:cubic-bezier(.2,.8,.2,1)}
 @supports not (transition-timing-function:linear(0,1)){:root{--bounce:cubic-bezier(.34,1.45,.64,1);--spring:cubic-bezier(.22,1.12,.36,1)}}
+@supports (-webkit-touch-callout:none){:root{--bounce:cubic-bezier(.34,1.45,.64,1);--spring:cubic-bezier(.22,1.12,.36,1)}}
 .sbar{transition:opacity .22s ease,transform .6s var(--spring)!important}
 .prof.on{animation:mpop .6s var(--spring) backwards;transform-origin:26px 0}
 .compose.on{animation:mrise .62s var(--spring) backwards}

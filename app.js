@@ -456,7 +456,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '18.11';
+const APP_VERSION = '18.12';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -6026,7 +6026,18 @@ function viewSearch() {
   const goSpace = (k) => {
     const d = Math.sign(TH_SPACES.indexOf(k) - TH_SPACES.indexOf(thSpace));
     if (!d) { list.scrollTo({ top: 0, behavior: REDUCED() ? 'auto' : 'smooth' }); return; }
-    spTop[thSpace] = list.scrollTop; thSpace = k; haptic(); feed.space(d); list.scrollTop = spTop[k] || 0;
+    const was = thSpace, head = scr.firstElementChild, bg = [head, list].map((e) => getComputedStyle(e).backgroundColor);
+    spTop[was] = list.scrollTop; thSpace = k; haptic(); feed.space(); list.scrollTop = spTop[k] || 0;
+    if (REDUCED()) return;
+    // 그래픽 칩이 혼자 그릴 수 있는 것(위치·투명도)만 움직여요. 긴 목록 대신 화면 크기만 한 판을 밀어요
+    list.animate([{ transform: `translate3d(${d * 42}%, 0, 0)`, opacity: 0 }, { transform: 'translate3d(0, 0, 0)', opacity: 1 }], { duration: 400, easing: 'cubic-bezier(.22,1,.36,1)' });
+    if (was !== 'music' && k !== 'music') return; // 배경색이 달라질 때만: 이전 색 막을 걷어내요
+    if (/^rgba\(.*, 0\)$|^transparent$/.test(bg[1])) return; // 배경이 그림인 스타일은 막 없이
+    bg[0] = bg[1];
+    [head, scr].forEach((e, n) => {
+      const v = h('div', { class: 'sp-veil' + (n ? ' body' : ''), style: `background:${bg[n]}` }); e.prepend(v);
+      v.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 320, easing: 'ease-out', fill: 'forwards' }).onfinish = () => v.remove();
+    });
   };
   if (feed) feed.toMusic = () => goSpace('music');
   scr = h('div', { class: 'screen search-screen' },
@@ -6651,16 +6662,16 @@ function musicFeed(priv) {
     if (!alive) return;
     chips.querySelectorAll('button').forEach((b) => { const on = b.dataset.k === muGenre; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
     sort.textContent = muSort === 'new' ? t("최신순") : t("인기순");
-    if (!loaded) { list.replaceChildren(h('div', { class: 'mini-loading' }, h('div', { class: 'spinner' }))); return; }
-    if (failed) { list.replaceChildren(h('div', { class: 'empty' }, h('div', { class: 'big' }, t("음악을 불러오지 못했어요")), h('button', { type: 'button', class: 'btn sm', onclick: listen }, t("다시 시도")))); return; }
+    if (!loaded) { list.thCards = null; list.replaceChildren(h('div', { class: 'mini-loading' }, h('div', { class: 'spinner' }))); return; }
+    if (failed) { list.thCards = null; list.replaceChildren(h('div', { class: 'empty' }, h('div', { class: 'big' }, t("음악을 불러오지 못했어요")), h('button', { type: 'button', class: 'btn sm', onclick: listen }, t("다시 시도")))); return; }
     const fol = new Set([me.uid, ...[...myFollows].filter(([, s]) => s === 'accepted').map(([u]) => u)]);
     rows = [...new Map([...posts, ...priv().filter(isTrk)].map((p) => [p.id, p])).values()].filter((p) => isTrk(p) && thVisible(p) && (!muGenre || (muGenre === 'fol' ? fol.has(p.uid) : p.music.g === muGenre)));
     rows.sort((a, b) => (muSort === 'hot' ? (b.likes?.length || 0) - (a.likes?.length || 0) : 0) || (a.id < b.id ? -1 : 1));
     if (!rows.length) {
-      list.replaceChildren(h('div', { class: 'empty' }, h('div', { class: 'big' }, muGenre ? t("여기엔 아직 음악이 없어요") : t("첫 곡의 주인공이 되어 보세요")), t("흥얼거린 멜로디도, 미완성 비트도 좋아요."), h('a', { class: 'ms-up', href: '#/music/new' }, t("내 음악 올리기"))));
+      list.thCards = null; list.replaceChildren(h('div', { class: 'empty' }, h('div', { class: 'big' }, muGenre ? t("여기엔 아직 음악이 없어요") : t("첫 곡의 주인공이 되어 보세요")), t("흥얼거린 멜로디도, 미완성 비트도 좋아요."), h('a', { class: 'ms-up', href: '#/music/new' }, t("내 음악 올리기"))));
       return;
     }
-    list.replaceChildren(...rows.map((p, i) => muRow(p, () => rows, i === 0)));
+    thFill(list, rows, (p, i) => muRow(p, () => rows, i === 0), [], (p, i) => `${+(i === 0)}${thSig(p)}`);
   };
   const listen = () => {
     unsub?.(); loaded = failed = false; draw();
@@ -6748,35 +6759,38 @@ const TH_TABS = ['all', 'following', 'town'];
 function dragSeg(bar, cur, pick) {
   const btns = () => [...bar.querySelectorAll('button')];
   let pid = null, sx = 0, sy = 0, st = 0, on = false, over = -1, skip = false;
-  const at = (x) => { // 손가락 가로 위치 → 칸 번호(소수)
-    const b = btns(), c = (e) => { const r = e.getBoundingClientRect(); return r.left + r.width / 2; };
-    const a = c(b[0]), z = c(b[b.length - 1]);
-    return Math.min(b.length - 1, Math.max(0, (x - a) / (z - a) * (b.length - 1)));
-  };
+  let bs = [], a0 = 0, z0 = 1, off = 0, raf = 0, val = 0; // 밀기 시작할 때 한 번만 재요 (움직일 때마다 재면 끊겨요)
+  const pill = () => bar.querySelector('.th-pill');
+  const measure = () => { bs = btns(); const c = (e) => { const r = e.getBoundingClientRect(); return r.left + r.width / 2; }; a0 = c(bs[0]); z0 = c(bs[bs.length - 1]); };
+  const at = (x) => Math.min(bs.length - 1, Math.max(0, (x - a0) / (z0 - a0) * (bs.length - 1))); // 손가락 가로 위치 → 칸 번호(소수)
+  // 알약만 직접 옮겨요. 한 프레임에 한 번, 따라오는 효과(transition) 없이: 효과를 겹치면 앞뒤로 떨려요
+  const paint = () => { raf = 0; if (on) pill().style.transform = `translate3d(calc(${val.toFixed(4)} * (100% + var(--tg))), 0, 0)`; };
   bar.addEventListener('pointerdown', (e) => { if (e.button > 0 || pid !== null) return; pid = e.pointerId; sx = e.clientX; sy = e.clientY; st = performance.now(); on = false; });
   bar.addEventListener('pointermove', (e) => {
     if (e.pointerId !== pid) return;
     const dx = e.clientX - sx;
     if (!on) {
       if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(e.clientY - sy)) return;
-      on = true; over = cur(); bar.classList.add('drag');
+      on = true; over = cur(); measure(); off = over - at(sx); bar.classList.add('drag');
       try { bar.setPointerCapture(pid); } catch { /* 무시 */ }
     }
+    // 다른 칸 위에서 밀기 시작해도 튀지 않게, 60px 미는 동안 알약이 손가락 밑으로 와요
     const i = at(e.clientX), n = Math.round(i);
-    bar.style.setProperty('--i', i.toFixed(3));
-    if (n !== over) { over = n; haptic(); }
-    btns().forEach((b, k) => b.classList.toggle('over', k === n));
+    val = Math.min(bs.length - 1, Math.max(0, i + off * Math.max(0, 1 - Math.abs(dx) / 60)));
+    if (!raf) raf = requestAnimationFrame(paint);
+    if (n !== over || !bs[n].classList.contains('over')) { if (n !== over) haptic(); over = n; bs.forEach((b, k) => b.classList.toggle('over', k === n)); }
   });
   const end = (e) => {
     if (e.pointerId !== pid) return;
     pid = null;
     if (!on) return;
     on = false; skip = true; setTimeout(() => { skip = false; }, 60);
-    bar.classList.remove('drag'); btns().forEach((b) => b.classList.remove('over'));
+    cancelAnimationFrame(raf); raf = 0; bar.classList.remove('drag'); bs.forEach((b) => b.classList.remove('over'));
     const c = cur(), dx = e.clientX - sx, v = Math.abs(dx) / Math.max(1, performance.now() - st);
     let n = e.type === 'pointercancel' ? c : Math.round(at(e.clientX));
-    if (e.type !== 'pointercancel' && n === c && Math.abs(dx) > 24 && v > 0.35) n = Math.min(btns().length - 1, Math.max(0, c + Math.sign(dx))); // 짧게 휙
-    if (n === c) bar.style.setProperty('--i', c); else pick(n);
+    if (e.type !== 'pointercancel' && n === c && Math.abs(dx) > 24 && v > 0.35) n = Math.min(bs.length - 1, Math.max(0, c + Math.sign(dx))); // 짧게 휙
+    bar.style.setProperty('--i', n); pill().style.transform = ''; // 놓은 자리에서 고른 칸까지 부드럽게
+    if (n !== c) pick(n);
   };
   bar.addEventListener('pointerup', end);
   bar.addEventListener('pointercancel', end);
@@ -6842,24 +6856,36 @@ function thRank(posts) {
   return [...out, ...wait];
 }
 
+// 목록을 다시 그릴 때 바뀐 것만 새로 만들어요 (사진을 매번 다시 풀지 않게). el 마다 지난번 카드를 기억해요
+const thSig = (p) => { const u = thUser(p.uid); return [p.likes?.length || 0, +!!p.likes?.includes(me.uid), p.replyCount || 0, +(p.pub !== false), +!!thSaved?.has(p.id), u.username, (u.photo || '').length, (u.photo || '').slice(-24), relAgo(p.createdAt), p.text || '', p.music?.t || ''].join('\u0001'); };
+function thFill(el, rows, make, extra = [], sig = thSig) {
+  const old = el.thCards || new Map(), now = new Map();
+  const want = [...rows.map((p, i) => { const k = sig(p, i), c = old.get(p.id), v = c?.k === k ? c : { k, el: make(p, i) }; now.set(p.id, v); return v.el; }), ...extra];
+  el.thCards = now;
+  const keep = new Set(want);
+  [...el.childNodes].forEach((x) => { if (!keep.has(x)) x.remove(); });
+  want.forEach((x, i) => { if (el.childNodes[i] !== x) el.insertBefore(x, el.childNodes[i] || null); });
+}
 function threadFeed(onTab) {
   const box = h('div', { class: 'th-feed' });
   const tabs = h('div', { class: 'th-tabs no-tab-swipe' }, h('div', { class: 'th-pill', 'aria-hidden': 'true' }));
-  const list = h('div', {});
-  const more = h('button', { class: 'th-moreload', type: 'button' }, t("더 보기"));
+  // 전체·포스트(추천)·포스트(팔로잉)는 목록을 따로 두고 보였다 숨겨요. 칸을 바꿀 때 새로 만들지 않아요
+  const lists = Object.fromEntries(['all', 'posts', 'following'].map((k) => { const more = h('button', { class: 'th-moreload', type: 'button', onclick: () => { shown += 30; draw(); } }, t("더 보기")); return [k, { el: h('div', { hidden: true }), more }]; }));
+  let list = lists.all.el;
   const people = h('div', {}, peopleStrip()); // 알 수도 있는 사람 ('추천'에서만)
   const town = h('div', { class: 'tw-slot', hidden: true }); let townEl = null; // '동네' 탭
   const shelf = h('div', {}); // 전체: 새 음악 줄
   const say = h('a', { class: 'sp-say', href: '#/write' }, avatar(me, 36), h('span', {}, t("지금 무슨 생각해요?")), h('i', { html: ICON.photo })); // 글: 쓰기 줄
   const mus = h('div', { hidden: true }); let musEl = null; // 음악 칸
-  box.append(tabs, say, shelf, people, list, town, mus);
+  box.append(tabs, say, shelf, people, ...Object.values(lists).map((x) => x.el), town, mus);
   // 추천: 최근 공개 엽서 200개 + 내가 팔로우한 비공개 계정의 엽서 → 나에게 맞춰 순서 정하기
   let pubPosts = [], privPosts = [], shown = 30, unsub = null, loaded = false, alive = true;
   let order = null; // 추천 순서 (한 번 정하면 좋아요 수가 바뀌어도 화면이 뒤섞이지 않게 유지)
   const byId = () => new Map([...pubPosts, ...privPosts].map((p) => [p.id, p]));
   const reRank = () => { order = thRank([...byId().values()].filter(thVisible)).map((p) => p.id); };
   const drawShelf = (rows) => {
-    const m = rows.filter(isTrk).sort((a, b) => (a.id < b.id ? -1 : 1)).slice(0, 10);
+    const m = rows.filter(isTrk).sort((a, b) => (a.id < b.id ? -1 : 1)).slice(0, 10), k = m.map((p) => p.id + p.music.t + thUser(p.uid).username).join();
+    if (shelf.k === k) return; shelf.k = k;
     if (m.length < 3) { shelf.replaceChildren(); return; }
     shelf.replaceChildren(h('div', { class: 'sh-h' }, h('b', {}, t("새 음악")), h('button', { type: 'button', onclick: () => box.toMusic?.() }, t("모두 보기"))),
       h('div', { class: 'sh-row tw-chips no-swipe-back no-tab-swipe' }, ...m.map((p) => h('button', { type: 'button', class: 'sh-i', onclick: () => { haptic(); mpPlay(p, m); } }, h('img', { src: trkCover(p.music), alt: '' }), h('b', {}, p.music.t || t("제목 없음")), h('small', {}, thUser(p.uid).username)))));
@@ -6872,13 +6898,20 @@ function threadFeed(onTab) {
     tabs.hidden = sp !== 'posts'; mus.hidden = sp !== 'music'; say.hidden = sp !== 'posts' || tab === 'town';
     people.hidden = shelf.hidden = sp !== 'all';
     onTab?.(tab);
-    list.hidden = sp === 'music' || tab === 'town'; town.hidden = sp === 'music' || tab !== 'town';
+    const lk = sp === 'posts' ? (tab === 'following' ? 'following' : 'posts') : 'all'; list = lists[lk].el;
+    for (const k in lists) lists[k].el.hidden = k !== lk || sp === 'music' || tab === 'town';
+    town.hidden = sp === 'music' || tab !== 'town';
     if (sp === 'music') { if (!musEl) { musEl = musicFeed(() => privPosts); mus.replaceChildren(musEl); } else musEl.draw(); return; }
     if (tab === 'town') { if (!townEl) { townEl = townFeed(); town.replaceChildren(townEl); } return; }
-    if (!loaded) { list.replaceChildren(h('div', { class: 'mini-loading' }, h('div', { class: 'spinner' }))); return; }
-    const all = byId();
+    if (!loaded) { list.thCards = null; list.replaceChildren(h('div', { class: 'mini-loading' }, h('div', { class: 'spinner' }))); return; }
+    fill(lk, true);
+    clearTimeout(pre); if (lk === 'all') pre = setTimeout(() => { if (alive && loaded && !lists.posts.el.thCards) fill('posts'); }, 700); // 포스트 칸은 한가할 때 미리
+  };
+  let pre = 0;
+  const fill = (lk, seen) => {
+    const all = byId(), { el, more } = lists[lk];
     let rows;
-    if (tab === 'all') {
+    if (lk !== 'following') {
       if (!order) reRank();
       // 새로 올라온 엽서(순서에 없던 것)는 맨 위에
       const fresh = [...all.values()].filter((p) => !order.includes(p.id) && thVisible(p)).sort((a, b) => (a.id < b.id ? -1 : 1));
@@ -6888,16 +6921,16 @@ function threadFeed(onTab) {
       const fol = new Set([me.uid, ...[...myFollows].filter(([, s]) => s === 'accepted').map(([u]) => u)]);
       rows = [...all.values()].filter((p) => fol.has(p.uid) && thVisible(p)).sort((a, b) => (a.id < b.id ? -1 : 1));
     }
-    if (sp === 'posts') rows = rows.filter((p) => !isTrk(p)); else drawShelf(rows);
+    if (lk === 'all') drawShelf(rows); else rows = rows.filter((p) => !isTrk(p));
     if (!rows.length) {
-      list.replaceChildren(h('div', { class: 'empty' }, h('div', { class: 'big' }, tab === 'all' ? t("아직 엽서가 없어요") : t("팔로우한 사람의 엽서가 없어요")),
+      el.thCards = null;
+      el.replaceChildren(h('div', { class: 'empty' }, h('div', { class: 'big' }, lk !== 'following' ? t("아직 엽서가 없어요") : t("팔로우한 사람의 엽서가 없어요")),
         t("오른쪽 아래 연필을 눌러 첫 엽서를 써 보세요.")));
       return;
     }
     const page = rows.slice(0, shown);
-    list.replaceChildren(...page.map((p) => thCard(p)));
-    if (rows.length > shown) list.append(more);
-    thMarkSeen(page.slice(0, 10).map((p) => p.id));
+    thFill(el, page, (p) => thCard(p), rows.length > shown ? [more] : []);
+    if (seen) thMarkSeen(page.slice(0, 10).map((p) => p.id));
   };
   const listen = () => {
     unsub?.();
@@ -6922,7 +6955,6 @@ function threadFeed(onTab) {
     privPosts = res.flat();
     if (privPosts.length) { reRank(); draw(); }
   };
-  more.addEventListener('click', () => { shown += 30; draw(); });
   const pick = (k) => {
     const d = Math.sign(TH_TABS.indexOf(k) - TH_TABS.indexOf(thTab));
     if (!d && k === 'all') reRank();
@@ -6934,12 +6966,8 @@ function threadFeed(onTab) {
   dragSeg(tabs, () => TH_TABS.indexOf(thTab), (i) => pick(TH_TABS[i]));
   draw();
   if (!offTarget) { listen(); loadPrivate(); }
-  // 칸을 바꾸면 새 화면이 옆에서 밀려 들어와요
-  box.space = (d) => {
-    shown = 30; draw();
-    if (d && !REDUCED()) box.animate([{ transform: `translateX(${d * 70}%)`, opacity: 0.2 }, { transform: 'none', opacity: 1 }], { duration: 460, easing: 'cubic-bezier(.22,1,.36,1)' });
-  };
-  box.stop = () => { alive = false; unsub?.(); townEl?.stop(); musEl?.stop(); };
+  box.space = () => { shown = 30; draw(); };
+  box.stop = () => { alive = false; clearTimeout(pre); unsub?.(); townEl?.stop(); musEl?.stop(); };
   return box;
 }
 
