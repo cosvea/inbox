@@ -1166,7 +1166,20 @@ service cloud.firestore {
         && (!('thumb' in v) || (v.thumb is string && v.thumb.size() <= 120000 && v.thumb.matches('^data:image/jpeg;base64,.*')))
         && (!('dur' in v) || v.dur is number) && (!('w' in v) || v.w is number) && (!('h' in v) || v.h is number);
     }
-    // 엽서 동영상 조각: 올린 사람만 쓰고 지우기, 로그인한 사람은 읽기 (조각 이름은 엽서 안에만 적혀 있어요)
+    function validTrack(m, tid) {
+      return m is map && m.keys().hasOnly(['id', 'n', 'size', 'type', 'dur', 't', 'g', 'pk', 'c'])
+        && m.keys().hasAll(['id', 'n', 'size', 'type', 'dur', 't', 'g', 'pk'])
+        && m.id == tid
+        && m.n is int && m.n >= 1 && m.n <= 21
+        && m.size is int && m.size > 0 && m.size <= 12582912
+        && m.type is string && m.type.matches('audio/.*') && m.type.size() <= 120
+        && m.dur is number && m.dur >= 1 && m.dur <= 600
+        && m.t is string && m.t.size() > 0 && m.t.size() <= 60
+        && m.g in ['beat', 'hiphop', 'rnb', 'ballad', 'pop', 'band', 'edm', 'lofi', 'acoustic', 'etc']
+        && m.pk is string && m.pk.matches('^[0-9a-z]{64}$')
+        && (!('c' in m) || (m.c is string && m.c.size() <= 100000 && m.c.matches('^data:image/jpeg;base64,.*')));
+    }
+    // 엽서 동영상·음악 조각: 올린 사람만 쓰고 지우기, 로그인한 사람은 읽기 (조각 이름은 엽서 안에만 적혀 있어요)
     match /tmedia/{cid} {
       allow read: if signedIn();
       allow create: if signedIn()
@@ -1180,7 +1193,7 @@ service cloud.firestore {
       allow read: if signedIn() && canReadThread(resource.data);
       allow read: if signedIn() && inMyTown(resource.data);
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['uid', 'text', 'tags', 'image', 'video', 'pub', 'town', 'cat', 'likes', 'replyCount', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['uid', 'text', 'tags', 'image', 'video', 'kind', 'music', 'pub', 'town', 'cat', 'likes', 'replyCount', 'createdAt'])
         && request.resource.data.keys().hasAll(['uid', 'text', 'image', 'pub', 'likes', 'replyCount', 'createdAt'])
         // 해시태그: 최대 10개
         && (!('tags' in request.resource.data) || (request.resource.data.tags is list && request.resource.data.tags.size() <= 10))
@@ -1188,7 +1201,11 @@ service cloud.firestore {
         && request.resource.data.text is string && request.resource.data.text.size() <= 500
         && request.resource.data.image is string && request.resource.data.image.size() <= 700000
         && (request.resource.data.image == '' || request.resource.data.image.matches('^data:image/jpeg;base64,.*'))
-        && (request.resource.data.text.size() > 0 || request.resource.data.image.size() > 0 || 'video' in request.resource.data)
+        && (request.resource.data.text.size() > 0 || request.resource.data.image.size() > 0 || 'video' in request.resource.data || 'music' in request.resource.data)
+        // 음악(조각은 tmedia/{엽서id}_{번호}): 사진·영상·동네 글과 함께는 안 됨. kind 는 음악만 모아 볼 때 써요
+        && ('music' in request.resource.data) == ('kind' in request.resource.data)
+        && (!('music' in request.resource.data) || (request.resource.data.kind == 'music' && request.resource.data.image == ''
+          && !request.resource.data.keys().hasAny(['video', 'town', 'cat']) && validTrack(request.resource.data.music, tid)))
         // 동영상(조각은 tmedia/{엽서id}_{번호}): 사진과 함께는 안 됨
         && (!('video' in request.resource.data) || (request.resource.data.image == '' && validThreadVideo(request.resource.data.video, tid)))
         && (('town' in request.resource.data || 'cat' in request.resource.data)
@@ -1211,7 +1228,9 @@ service cloud.firestore {
       match /replies/{rid} {
         allow read: if signedIn() && (canReadThread(get(threadPath(tid)).data) || inMyTown(get(threadPath(tid)).data));
         allow create: if signedIn() && (canReadThread(get(threadPath(tid)).data) || inMyTown(get(threadPath(tid)).data))
-          && request.resource.data.keys().hasOnly(['uid', 'text', 'createdAt'])
+          && request.resource.data.keys().hasOnly(['uid', 'text', 'at', 'createdAt'])
+          // 음악의 몇 초에 남긴 답장인지
+          && (!('at' in request.resource.data) || (request.resource.data.at is number && request.resource.data.at >= 0 && request.resource.data.at <= 600))
           && request.resource.data.uid == request.auth.uid
           && request.resource.data.text is string
           && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 500
