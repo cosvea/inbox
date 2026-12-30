@@ -456,7 +456,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '18.10';
+const APP_VERSION = '18.11';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -1706,7 +1706,7 @@ function teardown() {
   globalUnsubs = [];
   if (viewCleanup) { viewCleanup(); viewCleanup = null; }
   convs = []; followReqs = []; followers = []; myFollows = new Map(); myFollowsReady = false; mutualCache.clear(); peopleLoading = null; outbox.clear(); me = null; userCache.clear();
-  liveStop();
+  liveStop(); mpStop();
   storiesFeed = []; myStories = [];
 }
 
@@ -1892,7 +1892,7 @@ function setTabs(active) {
   if (sideRendering || offTarget) return; // 왼쪽 메시지 목록·미리 그리기 중에는 탭 상태를 건드리지 않음
   if (isSplit() && !active && /^#\/(c\/|requests|new|memo$)/.test(location.hash)) active = 'inbox';
   if (isSplit() && !active && /^#\/(app\/|apps$)/.test(location.hash)) active = 'inbox';
-  if (isSplit() && !active && /^#\/(write$|t\/|tag\/)/.test(location.hash)) active = 'search';
+  if (isSplit() && !active && /^#\/(write$|music\/|t\/|tag\/)/.test(location.hash)) active = 'search';
   currentTab = active || null;
   document.getElementById('view')?.classList.toggle('tab-view', !!active);
   const tabs = document.getElementById('tabs');
@@ -1911,7 +1911,8 @@ function setTabs(active) {
       slot.innerHTML = ICON[icons[name][on ? 1 : 0]];
     }
   });
-  placeTabPill(active);
+  muTabs(); placeTabPill(active);
+  if (mp.cur) requestAnimationFrame(() => mpPaint());
 }
 
 // =====================================================================
@@ -1984,7 +1985,7 @@ function enableTabPill() {
     return best;
   };
   tabs.addEventListener('pointerdown', (e) => {
-    if (!document.documentElement.classList.contains('liquid-glass') || e.button > 0) return;
+    if (!(document.documentElement.classList.contains('liquid-glass') || tabs.classList.contains('mroom')) || e.button > 0) return;
     pid = e.pointerId; sx = e.clientX; dragging = false;
     const cur = currentTab && tabs.querySelector(`.tab[data-tab="${currentTab}"]`);
     startLeft = cur ? cur.offsetLeft : 0;
@@ -2064,6 +2065,7 @@ const ROUTES = [
   [/^#\/memo$/, () => viewMemo()],
   [/^#\/apps$/, () => viewApps()],
   [/^#\/write$/, () => viewThreadWrite()],
+  [/^#\/music\/new$/, () => viewMusicNew()],
   [/^#\/town$/, () => viewTown()],
   [/^#\/town\/write$/, () => viewThreadWrite(true)],
   [/^#\/t\/([\w-]+)$/, (m) => viewThread(m[1])],
@@ -4698,7 +4700,7 @@ function viewChat(cid) {
   }
   function toggleVoice(m, ui) {
     if (voice.id === m.id && voice.audio) {
-      if (voice.audio.paused) { voice.audio.play(); ui.play.innerHTML = VM_PAUSE; ui.el.classList.add('playing'); tick(); }
+      if (voice.audio.paused) { mpPause(); voice.audio.play(); ui.play.innerHTML = VM_PAUSE; ui.el.classList.add('playing'); tick(); }
       else { voice.audio.pause(); ui.play.innerHTML = VM_PLAY; ui.el.classList.remove('playing'); }
       return;
     }
@@ -4719,6 +4721,7 @@ function viewChat(cid) {
     };
     a.addEventListener('ended', () => { const u = voice.ui; stopVoice(); if (u) u.timeEl.textContent = u.fmt(m.dur || 0); });
     a.addEventListener('error', () => { stopVoice(); toast(t("이 기기에서는 이 음성을 재생할 수 없어요")); });
+    mpPause(); voiceStop = stopVoice;
     a.play().then(() => { if (voice.ui) { voice.ui.play.innerHTML = VM_PAUSE; voice.ui.el.classList.add('playing'); } tick(); })
       .catch(() => { stopVoice(); toast(t("재생하지 못했어요")); });
   }
@@ -6004,19 +6007,42 @@ function viewSearch() {
   setTabs('search');
   const input = h('input', { class: 'field', placeholder: inFocus() ? t("아이디 또는 이름 검색") : t("사람, 엽서, #태그 검색"), autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', type: 'search' });
   const list = h('div', { class: 'scroll' });
+  let timer, searching = !!lastSearch || inFocus();
   // 검색창 아래: 엽서 피드 (검색창을 누르면 최근 검색/검색 결과로 바뀜). 집중모드 중엔 피드 없음
   const fab = inFocus() ? null : h('a', { class: 'th-fab', href: '#/write', 'aria-label': t("새 엽서 쓰기"), html: TH_IC.pen });
-  const feed = inFocus() ? null : threadFeed((k) => { fab.setAttribute('href', k === 'town' ? '#/town/write' : '#/write'); fab.setAttribute('aria-label', k === 'town' ? t("동네 글 쓰기") : t("새 엽서 쓰기")); });
-  mount(h('div', { class: 'screen search-screen' },
-    h('div', { class: 'header' }, h('div', { class: 'search-box' }, clearable(input))),
-    list, fab));
+  // 엽서는 전체·음악·글 세 칸. 칸마다 색과 화면이 달라요
+  const spaces = inFocus() ? null : h('div', { class: 'th-tabs sp-tabs no-tab-swipe', role: 'tablist' }, h('div', { class: 'th-pill', 'aria-hidden': 'true' }));
+  let scr = null; const spTop = {};
+  const feed = inFocus() ? null : threadFeed((k) => {
+    const [to, l] = thSpace === 'music' ? ['#/music/new', t("내 음악 올리기")] : k === 'town' ? ['#/town/write', t("동네 글 쓰기")] : ['#/write', t("새 엽서 쓰기")];
+    fab.setAttribute('href', to); fab.setAttribute('aria-label', l); fab.innerHTML = thSpace === 'music' ? SP_IC.up : TH_IC.pen;
+    paintSp();
+  });
+  function paintSp() {
+    spaces.querySelectorAll('button').forEach((b) => { const on = b.dataset.k === thSpace; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); });
+    if (!spaces.classList.contains('drag')) spaces.style.setProperty('--i', TH_SPACES.indexOf(thSpace));
+    if (scr) { scr.dataset.sp = searching ? '' : thSpace; scr.classList.toggle('mroom', scr.dataset.sp === 'music'); if (!offTarget && currentTab === 'search') muTabs(); }
+  }
+  const goSpace = (k) => {
+    const d = Math.sign(TH_SPACES.indexOf(k) - TH_SPACES.indexOf(thSpace));
+    if (!d) { list.scrollTo({ top: 0, behavior: REDUCED() ? 'auto' : 'smooth' }); return; }
+    spTop[thSpace] = list.scrollTop; thSpace = k; haptic(); feed.space(d); list.scrollTop = spTop[k] || 0;
+  };
+  if (feed) feed.toMusic = () => goSpace('music');
+  scr = h('div', { class: 'screen search-screen' },
+    h('div', { class: 'header' }, h('div', { class: 'search-box' }, clearable(input)), spaces),
+    list, fab);
+  if (spaces) {
+    for (const [k, l, ic] of [['all', t("전체"), SP_IC.all], ['music', t("음악"), SP_IC.music], ['posts', t("포스트"), SP_IC.posts]]) spaces.append(h('button', { type: 'button', role: 'tab', 'data-k': k, onclick: () => goSpace(k) }, h('i', { html: ic, 'aria-hidden': 'true' }), l));
+    dragSeg(spaces, () => TH_SPACES.indexOf(thSpace), (i) => goSpace(TH_SPACES[i])); paintSp();
+  }
+  mount(scr);
   enablePullToRefresh(list);
-  let timer, searching = !!lastSearch || !feed;
   // 집중모드 중에는 프로필(담벼락·Q&A) 대신 바로 그 사람과의 채팅으로
   const target = (u) => (inFocus() ? `#/c/${dmId(me.uid, u.uid)}` : `#/u/${u.uid}`);
   const setQ = (q) => { input.value = q; lastSearch = q; if (q) addRecentKw(q); input.focus(); render(q); };
   const render = (q) => {
-    if (fab) fab.hidden = searching;
+    if (fab) { fab.hidden = spaces.hidden = searching; paintSp(); }
     if (!q && !searching) { list.replaceChildren(feed); return; }
     if (!q) { renderSearchHome(list, target, setQ); return; }
     renderSearchResults(list, q, target, () => render(input.value.trim()));
@@ -6281,7 +6307,7 @@ async function thToggleLike(p, btn) {
   try {
     await updateDoc(doc(db, 'threads', p.id), { likes: on ? arrayUnion(me.uid) : arrayRemove(me.uid) });
     // 글쓴이에게 알림 (취소하면 알림도 지움)
-    if (on) sendNotif(p.uid, 'like', p.id, { nid: `like_${p.id}_${me.uid}`, text: (p.text || '').slice(0, 60) }); else dropNotif(p.uid, `like_${p.id}_${me.uid}`);
+    if (on) sendNotif(p.uid, 'like', p.id, { nid: `like_${p.id}_${me.uid}`, text: thSum(p).slice(0, 60) }); else dropNotif(p.uid, `like_${p.id}_${me.uid}`);
   } catch (e) { console.warn(e); toast(t("좋아요를 누르지 못했어요")); }
 }
 function thPaintLike(btn, p) {
@@ -6291,33 +6317,34 @@ function thPaintLike(btn, p) {
 }
 function thShare(p) {
   const url = `${location.origin}${location.pathname}#/t/${p.id}`;
-  if (navigator.share) navigator.share({ url, text: (p.text || '').slice(0, 80) }).catch(() => {});
+  if (navigator.share) navigator.share({ url, text: thSum(p).slice(0, 80) }).catch(() => {});
   else copyText(url);
 }
 async function thDelete(p) {
   if (!confirm(p.town ? t("이 글을 삭제할까요? 답장도 함께 지워져요.") : t("이 엽서를 삭제할까요? 답장도 함께 지워져요."))) return false;
   try {
     const rs = await getDocs(collection(db, 'threads', p.id, 'replies'));
-    const media = p.video?.id ? Array.from({ length: Math.min(FILE_MAX_CHUNKS, p.video.n || 0) }, (_, i) => (b) => b.delete(doc(db, 'tmedia', `${p.video.id}_${i}`))) : [];
+    const mv = p.video || p.music, media = mv?.id ? Array.from({ length: Math.min(FILE_MAX_CHUNKS, mv.n || 0) }, (_, i) => (b) => b.delete(doc(db, 'tmedia', `${mv.id}_${i}`))) : [];
+    if (mp.cur?.id === p.id) mpStop();
     await runInBatches([...rs.docs.map((d) => (b) => b.delete(d.ref)), ...media, (b) => b.delete(doc(db, 'threads', p.id))]);
     toast(t("삭제했어요"));
     return true;
   } catch (e) { console.warn(e); toast(t("삭제하지 못했어요")); return false; }
 }
 function thMenu(p, onDeleted) {
-  const back = h('div', { class: 'sheet-back fixed' });
+  const back = h('div', { class: 'sheet-back fixed' + (isTrk(p) ? ' mroom' : '') });
   const close = () => back.remove();
   back.addEventListener('click', (e) => { if (e.target === back) close(); });
   const mine = p.uid === me.uid;
   back.append(h('div', { class: 'sheet' },
     p.town ? '' : h('button', { class: 'menu-item', onclick: () => { close(); thShare(p); } }, t("링크 공유")),
     mine ? h('button', { class: 'menu-item danger', onclick: async () => { close(); if (await thDelete(p)) onDeleted?.(); } }, t("삭제"))
-      : h('button', { class: 'menu-item danger', onclick: () => { close(); openReportSheet({ kind: 'thread', target: p.uid, targetName: thUser(p.uid).username, threadId: p.id, excerpt: p.text || '', ...(p.town ? { label: t("동네 글") } : {}) }); } }, t("신고")),
+      : h('button', { class: 'menu-item danger', onclick: () => { close(); openReportSheet({ kind: 'thread', target: p.uid, targetName: thUser(p.uid).username, threadId: p.id, excerpt: thSum(p), ...(p.town ? { label: t("동네 글") } : {}) }); } }, t("신고")),
     h('button', { class: 'menu-item cancel', onclick: close }, t("취소"))));
   document.body.append(back);
 }
 // 글 한 개 (피드·상세 공용)
-function thCard(p, { detail = false, onDeleted, inTown = false } = {}) {
+function thCard(p, { detail = false, onDeleted, inTown = false, queue = null } = {}) {
   const u = thUser(p.uid);
   const like = h('button', { type: 'button', class: 'th-act like', 'aria-label': t("좋아요") });
   thPaintLike(like, p);
@@ -6330,6 +6357,7 @@ function thCard(p, { detail = false, onDeleted, inTown = false } = {}) {
         p.town ? h('span', { class: 'tw-pill' }, detail || !inTown ? `${townName(p.town)} · ${townCat(p.cat)}` : townCat(p.cat)) : p.pub === false ? h('span', { class: 'th-lock', title: t("팔로워에게만 보여요") }, '🔒') : '',
         h('span', { class: 'th-time' }, relAgo(p.createdAt)),
         h('button', { type: 'button', class: 'th-more', 'aria-label': t("더 보기"), html: TH_IC.more, onclick: (e) => { e.preventDefault(); e.stopPropagation(); thMenu(p, onDeleted); } })),
+      isTrk(p) ? trkEl(p, queue) : '',
       p.text ? thRichText(p.text) : '',
       p.image ? h('img', { class: 'th-img', src: p.image, alt: '', loading: 'lazy', onclick: (e) => { e.preventDefault(); e.stopPropagation(); showLightbox(p.image, p.createdAt); } }) : '',
       p.video ? videoThumb(p.video, () => openVideoViewer(p.video, () => loadChunks(collection(db, 'tmedia'), p.video.id, p.video.n, p.video.type)), 'th-vid') : '',
@@ -6426,6 +6454,293 @@ function viewSaved() {
   return () => { alive = false; };
 }
 
+// =====================================================================
+//  음악 엽서: 직접 만든 음악을 올리고, 파형을 눌러 듣는 곳
+//  threads/{id} 에 kind:'music', music = { id, n, size, type, dur, t(제목), g(장르), pk(파형 64칸), c?(커버) }
+//  소리는 영상처럼 tmedia/{id}_{번호} 에 조각내서 올려요. 답장의 at 은 '몇 초에 남긴 말'인지예요.
+// =====================================================================
+const TRK_MAX = 12 * 1024 * 1024, TRK_SEC = 600, TRK_BARS = 64;
+const TRK_GENRES = [['beat', t("비트")], ['hiphop', t("힙합")], ['rnb', t("알앤비")], ['ballad', t("발라드")], ['pop', t("팝")], ['band', t("밴드")], ['edm', t("일렉트로닉")], ['lofi', t("로파이")], ['acoustic', t("어쿠스틱")], ['etc', t("그 외 음악")]];
+const trkGenre = (k) => (TRK_GENRES.find((x) => x[0] === k) || TRK_GENRES[TRK_GENRES.length - 1])[1];
+const isTrk = (p) => !!p?.music?.id;
+const thSum = (p) => (isTrk(p) ? `🎵 ${p.music.t || ''}` : p.text || '');
+// 재생 단추: 세모가 반으로 갈라져 막대 두 개가 돼요. (모양은 style.css .trk-pp)
+const TRK_PP = '<i class="trk-pp" aria-hidden="true"><b></b><b></b></i>';
+const TRK_NEXT = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M5 5.8v12.4a.9.9 0 001.4.74l8.6-6.2a.9.9 0 000-1.48l-8.6-6.2A.9.9 0 005 5.8z"/><rect x="16.5" y="5" width="3" height="14" rx="1.2"/></svg>';
+const trkPeaks = (m) => { const a = /^[0-9a-z]{16,96}$/.test(m.pk || '') ? [...m.pk].map((c) => parseInt(c, 36) / 35) : Array(TRK_BARS).fill(0.3); return a; };
+// 파형 그림(마스크로 써요. 색은 CSS 가 칠해요)
+function trkMask(m) {
+  const a = trkPeaks(m), w = 4;
+  const d = a.map((v, i) => { const hh = Math.max(3, v * 40); return `<rect x="${i * w}" y="${(20 - hh / 2).toFixed(1)}" width="2.5" height="${hh.toFixed(1)}" rx="1.2"/>`; }).join('');
+  return `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${a.length * w - 1.5} 40" preserveAspectRatio="none">${d}</svg>`)}")`;
+}
+// 커버를 안 넣은 곡: 그 곡의 파형으로 그려요. 검정·형광연두 안에서 곡마다 모양과 색 배치가 달라요
+const TRK_INK = [['#0d0d0d', '#c8ff00'], ['#c8ff00', '#0a0a0a'], ['#1d1f19', '#f2f5e9'], ['#26330a', '#c8ff00']];
+function trkCover(m) {
+  if (/^data:image\/jpeg;base64,/.test(m.c || '')) return m.c;
+  const a = trkPeaks(m); let k = 7; for (const c of `${m.t || ''}${m.pk || ''}`) k = (k * 31 + c.codePointAt(0)) % 9973;
+  const [bg, ink] = TRK_INK[k % 4], f = (x) => x.toFixed(1); let d = '';
+  if (k % 3 === 0) d = `<path d="${a.map((v, i) => { const g = (i / a.length) * Math.PI * 2, x = Math.cos(g), y = Math.sin(g), q = 20 + v * 24; return `M${f(50 + x * 17)} ${f(50 + y * 17)}L${f(50 + x * q)} ${f(50 + y * q)}`; }).join('')}" stroke="${ink}" stroke-width="1.6"/>`; // 둥글게
+  else if (k % 3 === 1) d = `<path d="${a.slice(0, 16).map((v, i) => `M${f(5 + i * 6)} 100V${f(94 - v * 76)}`).join('')}" stroke="${ink}" stroke-width="4.4"/>`; // 바닥에서 솟은 기둥
+  else d = `<path d="${a.slice(0, 13).map((v, i) => `M${f(50 - v * 42)} ${f(14 + i * 6)}H${f(50 + v * 42)}`).join('')}" stroke="${ink}" stroke-width="3" stroke-linecap="round"/>`; // 가운데에서 퍼지는 줄
+  return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none"><rect width="100" height="100" fill="${bg}"/>${d}</svg>`)}`;
+}
+
+// ── 재생기: 앱 전체에 하나. 다른 화면으로 가도 계속 들려요 ──
+const mp = { a: null, cur: null, q: [], url: '', on: false, load: false, seek: 0, raf: 0, free: false, kept: [] };
+const mpDur = () => (mp.a && isFinite(mp.a.duration) && mp.a.duration > 0 && !mp.load ? mp.a.duration : mp.cur?.music.dur || 1);
+const mpTime = () => (mp.load ? mp.seek * mpDur() : mp.a?.currentTime || 0);
+function mpAudio() {
+  if (mp.a) return mp.a;
+  const a = mp.a = new Audio(); a.preload = 'auto';
+  a.addEventListener('play', () => { if (!mp.load) { mp.on = true; mpPaint(); } });
+  a.addEventListener('pause', () => { if (!mp.load) { mp.on = false; mpPaint(); } });
+  a.addEventListener('ended', () => { if (!mp.load) mpNext(true); });
+  a.addEventListener('error', () => { if (!mp.load && mp.cur) { toast(t("이 음악을 재생하지 못했어요")); mpStop(); } });
+  const ms2 = navigator.mediaSession;
+  if (ms2) for (const [k, f] of [['play', () => mpToggle()], ['pause', () => mpToggle()], ['nexttrack', () => mpNext()], ['seekto', (e) => mpSeek(e.seekTime / mpDur())]]) { try { ms2.setActionHandler(k, f); } catch { /* 무시 */ } }
+  return a;
+}
+// 소리 없는 짧은 파일: 아이폰은 '누른 순간' 틀어야 허락해 줘서, 불러오는 동안 이걸 먼저 틀어요
+const MP_SILENT = 'data:audio/wav;base64,UklGRiwAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQgAAACAgICAgICAgA==';
+async function mpPlay(p, q = null, at = 0) {
+  const a = mpAudio();
+  if (q) mp.q = q.slice();
+  if (mp.cur?.id === p.id) { if (at) mpSeek(at); if (!mp.on) mpToggle(); return; }
+  if (voiceStop) voiceStop();
+  mp.load = true; a.pause(); mp.cur = p; mp.on = false; mp.seek = at;
+  if (!mp.free) { a.src = MP_SILENT; a.play().then(() => { mp.free = true; }, () => {}); }
+  mpPaint();
+  try {
+    const blob = p.file || await loadChunks(collection(db, 'tmedia'), p.music.id, p.music.n, p.music.type);
+    if (!p.file) { mp.kept = [...mp.kept.filter((x) => x !== p.music.id), p.music.id]; while (mp.kept.length > 4) videoBlobCache.delete(mp.kept.shift()); }
+    if (mp.cur !== p) return; // 그새 다른 곡을 눌렀어요
+    const old = mp.url; mp.url = URL.createObjectURL(blob);
+    a.src = mp.url; if (old) URL.revokeObjectURL(old);
+    await new Promise((ok, no) => { a.addEventListener('loadedmetadata', ok, { once: true }); a.addEventListener('error', no, { once: true }); a.load(); });
+    if (mp.cur !== p) return;
+    mp.load = false;
+    if (mp.seek) a.currentTime = mp.seek * mpDur();
+    if ('mediaSession' in navigator) { try { navigator.mediaSession.metadata = new MediaMetadata({ title: p.music.t || '', artist: thUser(p.uid).username || '', artwork: [{ src: trkCover(p.music), sizes: '512x512' }] }); } catch { /* 무시 */ } }
+    await a.play();
+  } catch (e) {
+    if (mp.cur !== p) return;
+    mp.load = false; mpPaint();
+    if (e?.name === 'NotAllowedError') return; // 한 번 더 누르면 재생돼요
+    console.warn('음악', e); toast(e?.message === 'missing' ? t("음악이 지워졌거나 아직 다 올라가지 않았어요") : t("이 음악을 재생하지 못했어요")); mpStop();
+  }
+}
+function mpToggle() { if (!mp.cur || mp.load) return; if (mp.a.paused) { voiceStop?.(); mp.a.play().catch(() => {}); } else mp.a.pause(); }
+function mpPause() { if (!mp.cur) return; if (mp.load) mpStop(); else mp.a.pause(); }
+function mpSeek(f) { f = Math.min(0.999, Math.max(0, f || 0)); if (mp.load) mp.seek = f; else if (mp.a) mp.a.currentTime = f * mpDur(); mpPaint(); }
+function mpNext(auto = false) {
+  const i = mp.q.findIndex((x) => x.id === mp.cur?.id), n = mp.q[i + 1];
+  if (i >= 0 && n) mpPlay(n); else if (auto) { mp.a.currentTime = 0; mp.on = false; mpPaint(); }
+}
+function mpStop() { if (!mp.cur) return; mp.load = true; mp.a?.pause(); mp.cur = null; mp.on = false; mp.q = []; mp.a?.removeAttribute('src'); if (mp.url) URL.revokeObjectURL(mp.url); mp.url = ''; mp.load = false; if (navigator.mediaSession) navigator.mediaSession.metadata = null; mpPaint(); }
+let voiceStop = null; // 채팅의 음성 메시지 멈추기 (채팅방이 열려 있을 때만)
+// 영상·스토리처럼 소리 나는 다른 것이 시작되면 음악은 멈춰요
+document.addEventListener('play', (e) => { if (e.target !== mp.a && !e.target.muted && mp.on) mpPause(); }, true);
+// 화면에 보이는 모든 음악 칸과 아래 재생 막대를 지금 상태로
+function mpPaint() {
+  cancelAnimationFrame(mp.raf);
+  const c = mp.cur, f = c ? Math.min(1, mpTime() / mpDur()) : 0;
+  document.querySelectorAll('.trk').forEach((e) => trkPaint(e, f));
+  mpBar(f);
+  if (mp.on) mp.raf = requestAnimationFrame(mpTick);
+}
+let mpLast = 0;
+function mpTick(n) { if (!mp.on) return; if (n - mpLast < 60) { mp.raf = requestAnimationFrame(mpTick); return; } mpLast = n; mpPaint(); }
+function trkPaint(e, f) {
+  const mine = e.dataset.id === mp.cur?.id, on = mine && mp.on, load = mine && mp.load;
+  if (e.classList.contains('scrub')) return;
+  e.style.setProperty('--p', mine ? `${(f * 100).toFixed(2)}%` : '0%');
+  const st = load ? 'load' : on ? 'on' : mine ? 'pause' : '';
+  if (e.dataset.st !== st) {
+    e.dataset.st = st;
+    const b = e.querySelector('.trk-play'); b.setAttribute('aria-label', on ? t("일시정지") : t("재생"));
+  }
+  const tm = e.querySelector('.trk-time'), dur = +e.dataset.dur, x = mine ? `${fmtClip(f * dur)} / ${fmtClip(dur)}` : fmtClip(dur);
+  if (tm.textContent !== x) tm.textContent = x;
+  e.onTick?.(mine ? f * dur : -1);
+}
+// 음악 한 곡 (엽서 카드 안·상세·올리기 미리보기에서 같이 써요)
+function trkEl(p, queue = null, wide = false) {
+  trkSeen.add(p.id);
+  const m = p.music, dur = +m.dur || 1;
+  const wave = h('div', { class: 'trk-wave no-tab-swipe no-swipe-back', role: 'slider', 'aria-label': t("듣고 싶은 곳을 눌러요"), style: `--m:${trkMask(m)}` });
+  const play = h('button', { class: 'trk-play', type: 'button', 'aria-label': t("재생"), html: TRK_PP });
+  const el = wide ? h('div', { class: 'trk wide mroom', 'data-id': p.id, 'data-dur': String(dur) }, // 음악 칸: 제목 줄 아래로 파형이 화면 끝까지
+    h('div', { class: 'trk-top' }, h('div', { class: 'trk-cv' }, h('img', { src: trkCover(m), alt: '', draggable: 'false' }), play),
+      h('div', { class: 'trk-in' }, h('div', { class: 'trk-t' }, m.t || t("제목 없음")), h('div', { class: 'trk-by' }, h('a', { href: `#/u/${p.uid}`, onclick: (e) => e.stopPropagation() }, thUser(p.uid).username), h('span', {}, trkGenre(m.g))))),
+    wave, h('div', { class: 'trk-ft' }, h('span', { class: 'trk-time' }, fmtClip(dur)), h('span', {}, relAgo(p.createdAt)))) : h('div', { class: 'trk mroom', 'data-id': p.id, 'data-dur': String(dur) },
+    h('div', { class: 'trk-cv' }, h('img', { src: trkCover(m), alt: '', draggable: 'false' }), play),
+    h('div', { class: 'trk-in' },
+      h('div', { class: 'trk-t' }, m.t || t("제목 없음")),
+      h('div', { class: 'trk-s' }, h('span', {}, trkGenre(m.g)), h('span', { class: 'trk-time' }, fmtClip(dur))),
+      wave));
+  const q = () => (typeof queue === 'function' ? queue() : queue) || [p];
+  play.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); haptic(); if (mp.cur?.id === p.id) mpToggle(); else mpPlay(p, q()); });
+  // 파형: 누르면 그 자리부터, 옆으로 밀면 따라오다가 놓은 자리부터
+  let pid = null, sx = 0, sy = 0;
+  const at = (e) => { const r = wave.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); };
+  wave.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); });
+  wave.addEventListener('pointerdown', (e) => { if (e.button > 0) return; pid = e.pointerId; sx = e.clientX; sy = e.clientY; });
+  wave.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== pid) return;
+    if (!el.classList.contains('scrub')) { if (Math.abs(e.clientX - sx) < 6 || Math.abs(e.clientX - sx) < Math.abs(e.clientY - sy)) return; el.classList.add('scrub'); try { wave.setPointerCapture(pid); } catch { /* 무시 */ } }
+    el.style.setProperty('--p', `${at(e) * 100}%`); el.querySelector('.trk-time').textContent = `${fmtClip(at(e) * dur)} / ${fmtClip(dur)}`;
+  });
+  wave.addEventListener('pointerup', (e) => { if (e.pointerId !== pid) return; pid = null; el.classList.remove('scrub'); if (mp.cur?.id === p.id) { mpSeek(at(e)); if (!mp.on) mpToggle(); } else mpPlay(p, q(), at(e)); });
+  wave.addEventListener('pointercancel', () => { pid = null; el.classList.remove('scrub'); mpPaint(); });
+  trkPaint(el, mp.cur?.id === p.id ? Math.min(1, mpTime() / mpDur()) : 0);
+  return el;
+}
+// 아래 재생 막대: 탭이 보이는 화면에서만 (지도는 핀꽂기 단추와 겹쳐서 빼요)
+let mpEl = null;
+function mpBar(f) {
+  const c = mp.cur, show = !!c && c.id !== 'draft' && !!currentTab && currentTab !== 'map' && !document.getElementById('tabs')?.classList.contains('hidden');
+  document.documentElement.classList.toggle('mp-on', show);
+  if (!show) { mpEl?.remove(); mpEl = null; return; }
+  if (!mpEl || mpEl.dataset.id !== c.id) {
+    mpEl?.remove();
+    mpEl = h('div', { class: 'mp-bar mroom', 'data-id': c.id },
+      h('button', { class: 'mp-go', type: 'button', onclick: () => go(`#/t/${c.id}`) }, h('img', { src: trkCover(c.music), alt: '' }), h('span', {}, h('b', {}, c.music.t || t("제목 없음")), h('small', {}, thUser(c.uid).username))),
+      h('button', { class: 'mp-b mp-pp', type: 'button', html: TRK_PP, onclick: () => { haptic(); mpToggle(); } }),
+      h('button', { class: 'mp-b mp-nx', type: 'button', 'aria-label': t("다음 곡"), html: TRK_NEXT, onclick: () => mpNext() }),
+      h('button', { class: 'mp-b mp-x', type: 'button', 'aria-label': t("닫기"), onclick: mpStop }, '✕'));
+    document.body.append(mpEl);
+  }
+  const st = mp.load ? 'load' : mp.on ? 'on' : 'off';
+  if (mpEl.dataset.st !== st) { mpEl.dataset.st = st; const b = mpEl.querySelector('.mp-pp'); b.setAttribute('aria-label', mp.on ? t("일시정지") : t("재생")); }
+  mpEl.querySelector('.mp-nx').disabled = mp.q.findIndex((x) => x.id === c.id) >= mp.q.length - 1;
+  mpEl.style.setProperty('--p', (f || 0).toFixed(4));
+  const r = document.getElementById('tabs').getBoundingClientRect();
+  mpEl.style.bottom = `${Math.max(0, innerHeight - r.top) + 8}px`; mpEl.style.left = `${r.left + 10}px`; mpEl.style.width = `${Math.max(0, r.width - 20)}px`;
+}
+addEventListener('resize', () => { if (mp.cur) mpPaint(); });
+
+// 음악 화면은 고른 스타일(테마)을 따르지 않아요. mroom 이 붙은 곳에는 style.css 의 테마 규칙이 닿지 않아요
+function muTabs() {
+  const tabs = document.getElementById('tabs'); if (!tabs) return;
+  const was = tabs.classList.contains('mroom'), on = currentTab === 'search' && thSpace === 'music' && !lastSearch;
+  tabs.classList.toggle('mroom', on);
+  if (was !== on) { placeTabPill(currentTab, false); if (mp.cur) requestAnimationFrame(() => mpPaint()); }
+}
+const trkSeen = new Set(); // 음악인 걸 이미 아는 엽서: 상세를 처음부터 검게 열어요
+// 음악 칸의 한 곡. 맨 위 곡은 제목과 파형을 크게
+function muRow(p, q, lead) {
+  const like = h('button', { type: 'button', class: 'th-act like', 'aria-label': t("좋아요") }); thPaintLike(like, p);
+  const stop = (f) => (e) => { e.preventDefault(); e.stopPropagation(); f(); };
+  like.addEventListener('click', stop(() => thToggleLike(p, like)));
+  return h('div', { class: 'mu' + (lead ? ' lead' : ''), role: 'link', tabindex: '0', onclick: (e) => { if (!e.target.closest('a,button')) go(`#/t/${p.id}`); }, onkeydown: (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) go(`#/t/${p.id}`); } },
+    trkEl(p, q, true),
+    p.text ? thRichText(p.text) : '',
+    h('div', { class: 'th-acts' }, like,
+      h('button', { type: 'button', class: 'th-act', 'aria-label': t("답장 남기기..."), html: TH_IC.reply + (p.replyCount ? `<span>${p.replyCount}</span>` : ''), onclick: stop(() => go(`#/t/${p.id}`)) }),
+      h('button', { type: 'button', class: 'th-act', 'aria-label': t("공유"), html: TH_IC.share, onclick: stop(() => thShare(p)) }),
+      thSaveBtn(p), h('button', { type: 'button', class: 'th-act', 'aria-label': t("더 보기"), html: TH_IC.more, onclick: stop(() => thMenu(p)) })));
+}
+// ── 음악 칸 (엽서 › 음악) ──
+let muGenre = '', muSort = 'new';
+function musicFeed(priv) {
+  const box = h('div', { class: 'ms' }), list = h('div', {}), chips = h('div', { class: 'tw-chips no-swipe-back no-tab-swipe' });
+  const sort = h('button', { class: 'ms-sort', type: 'button', onclick: () => { muSort = muSort === 'new' ? 'hot' : 'new'; haptic(); draw(); } });
+  let posts = [], loaded = false, failed = false, unsub = null, alive = true, rows = [];
+  const draw = () => {
+    if (!alive) return;
+    chips.querySelectorAll('button').forEach((b) => { const on = b.dataset.k === muGenre; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+    sort.textContent = muSort === 'new' ? t("최신순") : t("인기순");
+    if (!loaded) { list.replaceChildren(h('div', { class: 'mini-loading' }, h('div', { class: 'spinner' }))); return; }
+    if (failed) { list.replaceChildren(h('div', { class: 'empty' }, h('div', { class: 'big' }, t("음악을 불러오지 못했어요")), h('button', { type: 'button', class: 'btn sm', onclick: listen }, t("다시 시도")))); return; }
+    const fol = new Set([me.uid, ...[...myFollows].filter(([, s]) => s === 'accepted').map(([u]) => u)]);
+    rows = [...new Map([...posts, ...priv().filter(isTrk)].map((p) => [p.id, p])).values()].filter((p) => isTrk(p) && thVisible(p) && (!muGenre || (muGenre === 'fol' ? fol.has(p.uid) : p.music.g === muGenre)));
+    rows.sort((a, b) => (muSort === 'hot' ? (b.likes?.length || 0) - (a.likes?.length || 0) : 0) || (a.id < b.id ? -1 : 1));
+    if (!rows.length) {
+      list.replaceChildren(h('div', { class: 'empty' }, h('div', { class: 'big' }, muGenre ? t("여기엔 아직 음악이 없어요") : t("첫 곡의 주인공이 되어 보세요")), t("흥얼거린 멜로디도, 미완성 비트도 좋아요."), h('a', { class: 'ms-up', href: '#/music/new' }, t("내 음악 올리기"))));
+      return;
+    }
+    list.replaceChildren(...rows.map((p, i) => muRow(p, () => rows, i === 0)));
+  };
+  const listen = () => {
+    unsub?.(); loaded = failed = false; draw();
+    unsub = onSnapshot(query(collection(db, 'threads'), where('pub', '==', true), where('kind', '==', 'music'), limit(100)), async (s) => {
+      posts = s.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) }));
+      await thLoadUsers(posts.map((p) => p.uid)).catch(() => {}); loaded = true; draw();
+    }, (e) => { console.warn('음악', e); loaded = failed = true; draw(); });
+  };
+  for (const [k, l] of [['', t("전체")], ['fol', t("팔로잉")], ...TRK_GENRES]) chips.append(h('button', { type: 'button', class: 'tw-chip', 'data-k': k, onclick: () => { muGenre = k; draw(); } }, l));
+  box.append(chips, h('div', { class: 'ms-h' }, h('b', {}, t("방금 올라온 음악")), sort), list);
+  draw(); if (!offTarget) listen();
+  box.draw = draw; box.stop = () => { alive = false; unsub?.(); };
+  return box;
+}
+
+// ── 음악 올리기 ──
+// 파일을 풀어 길이와 파형을 재요. 8kHz로 낮춰 풀어서 긴 곡도 메모리를 적게 써요
+async function trkRead(file) {
+  const C = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  let ctx = null; for (const r of [8000, 22050, 44100]) { try { ctx = new C(1, 1, r); break; } catch { /* 다음 */ } }
+  const data = await file.arrayBuffer();
+  const buf = await new Promise((ok, no) => { const pr = ctx.decodeAudioData(data, ok, no); pr?.catch?.(no); });
+  const d = buf.getChannelData(0), w = Math.floor(d.length / TRK_BARS), out = [];
+  for (let i = 0; i < TRK_BARS; i++) { let s = 0, n = 0; for (let j = i * w; j < (i + 1) * w; j += 4) { s += d[j] * d[j]; n++; } out.push(Math.sqrt(s / Math.max(1, n))); }
+  const top = Math.max(...out, 1e-4);
+  return { dur: buf.duration, pk: out.map((v) => Math.max(2, Math.round((v / top) ** 0.8 * 35)).toString(36)).join('') };
+}
+const TRK_TYPES = { mp3: 'audio/mpeg', m4a: 'audio/mp4', mp4: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', oga: 'audio/ogg', webm: 'audio/webm' };
+function viewMusicNew() {
+  setTabs(null);
+  const bk = thBack();
+  let file = null, info = null, cover = '', g = '', busy = false;
+  const post = h('button', { class: 'btn primary th-post-btn', type: 'button', disabled: true }, t("올리기"));
+  const title = h('input', { class: 'field', maxlength: '60', placeholder: t("곡 제목"), oninput: () => { upd(); prev(); } });
+  const desc = h('textarea', { class: 'field ms-desc', rows: '3', maxlength: String(TH_MAX), placeholder: t("어떤 곡인가요? #태그 도 달 수 있어요") });
+  const own = h('input', { type: 'checkbox', onchange: () => upd() });
+  const slot = h('div', {}), rest = h('div', { class: 'ms-rest', hidden: true });
+  const music = () => ({ id: 'draft', dur: info.dur, pk: info.pk, t: title.value.trim(), g: g || 'etc', ...(cover ? { c: cover } : {}) });
+  const upd = () => { post.disabled = busy || !file || !title.value.trim() || !g || !own.checked; };
+  const prev = () => { if (!file) return; slot.replaceChildren(trkEl({ id: 'draft', uid: me.uid, file, music: music() }), h('div', { class: 'ms-acts' }, h('button', { type: 'button', class: 'btn sm', onclick: addCover }, cover ? t("커버 바꾸기") : t("커버 넣기")), h('button', { type: 'button', class: 'btn sm', onclick: pickFile }, t("다른 곡 고르기")))); };
+  async function addCover() { const f = await pickImage(); if (!f) return; try { cover = (await compressImage(f, 480, 90_000, true)).url; prev(); } catch { toast(t("사진을 넣지 못했어요")); } }
+  const drop = () => slot.replaceChildren(h('button', { class: 'ms-pick', type: 'button', onclick: pickFile }, h('span', { class: 'ms-pick-w', 'aria-hidden': 'true', style: `--m:${trkMask({ pk: 'kinqwzyupjfcegjotyzxsnjgfikpuxwtoiebadgkpsvusojgecdfilorqnkheb42' })}` }), h('b', {}, t("음악 파일 고르기")), h('small', {}, t("MP3·M4A·WAV, 12MB·10분까지"))));
+  function pickFile() {
+    const inp = h('input', { type: 'file', accept: 'audio/*,.mp3,.m4a,.wav,.aac,.flac', style: 'display:none' });
+    inp.addEventListener('change', async () => {
+      const f = inp.files?.[0]; inp.remove(); if (!f || busy) return;
+      const ext = (f.name.split('.').pop() || '').toLowerCase(), type = /^audio\//.test(f.type) ? f.type : TRK_TYPES[ext];
+      if (!type) { toast(t("음악 파일만 올릴 수 있어요")); return; }
+      if (f.size > TRK_MAX) { toast(ext === 'wav' ? t("WAV는 용량이 커요. MP3나 M4A로 바꿔서 올려 주세요") : t("12MB까지 올릴 수 있어요")); return; }
+      mpStop(); slot.replaceChildren(h('div', { class: 'mini-loading' }, h('div', { class: 'spinner' })));
+      let r; try { r = await trkRead(f); } catch (e) { console.warn(e); }
+      if (!r || !(r.dur >= 1) || r.dur > TRK_SEC) { toast(!r ? t("이 파일은 읽을 수 없어요. MP3나 M4A로 해 주세요") : r.dur > TRK_SEC ? t("10분까지 올릴 수 있어요") : t("곡이 너무 짧아요")); if (file) prev(); else drop(); return; }
+      file = f.type === type ? f : new File([f], f.name, { type }); info = { ...r, dur: Math.round(r.dur * 10) / 10 };
+      if (!title.value.trim()) title.value = f.name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim().slice(0, 60);
+      rest.hidden = false; prev(); upd();
+    });
+    document.body.append(inp); inp.click();
+  }
+  const gs = h('div', { class: 'ms-gs' }, ...TRK_GENRES.map(([k, l]) => h('button', { type: 'button', class: 'tw-chip', 'aria-pressed': 'false', onclick: (e) => { g = k; gs.querySelectorAll('button').forEach((b) => { const on = b === e.currentTarget; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }); prev(); upd(); } }, l)));
+  rest.append(title, h('div', { class: 'ms-l' }, t("장르")), gs, desc,
+    h('label', { class: 'ms-own' }, own, h('span', {}, h('b', {}, t("내가 만들었거나 올려도 된다고 허락받은 음악이에요")), h('small', {}, t("다른 가수의 음원이나 그 위에 부른 곡은 허락 없이 올릴 수 없어요.")))),
+    h('div', { class: 'ms-note' }, me.isPrivate ? t("🔒 비공개 계정이라 팔로워에게만 들려요.") : t("🌏 누구나 들을 수 있어요.")));
+  post.addEventListener('click', async () => {
+    if (post.disabled) return;
+    busy = true; upd(); post.textContent = t("올리는 중...");
+    const id = thNewId(); let n = 0;
+    try {
+      n = await uploadChunks(collection(db, 'tmedia'), id, file, (pct) => { post.textContent = `${pct}%`; });
+      await setDoc(doc(db, 'threads', id), { uid: me.uid, kind: 'music', text: desc.value.trim(), tags: thTagsOf(desc.value), image: '', music: { ...music(), id, n, size: file.size, type: file.type.slice(0, 120) }, pub: !me.isPrivate, likes: [], replyCount: 0, createdAt: serverTimestamp() });
+      thPool = null; mpStop(); thSpace = 'music'; muGenre = ''; muSort = 'new'; toast(t("음악을 올렸어요")); go('#/search', { replace: true });
+    } catch (e) {
+      console.warn(e); for (let i = 0; i < Math.ceil(file.size / FILE_CHUNK); i++) deleteDoc(doc(db, 'tmedia', `${id}_${i}`)).catch(() => {});
+      toast(t("음악을 올리지 못했어요. 잠시 후 다시 해 주세요")); busy = false; post.textContent = t("올리기"); upd();
+    }
+  });
+  const scr = h('div', { class: 'screen ms-new mroom' }, header({ back: bk.back, title: t("내 음악 올리기"), right: post }), h('div', { class: 'scroll ms-body' }, slot, rest));
+  drop(); mount(scr); enableSwipeBack(scr, bk.go, bk.to);
+  return () => { if (mp.cur?.id === 'draft') mpStop(); };
+}
+
 // ── 검색 탭 아래 피드 ────────────────────────────────────────────────
 const TH_TABS = ['all', 'following', 'town'];
 // 칸 나눔 줄(추천·팔로잉·동네)을 옆으로 밀면 고른 칸이 손가락을 따라오고, 놓은 곳이 골라져요 (아래 탭 바와 같은 느낌)
@@ -6468,6 +6783,14 @@ function dragSeg(bar, cur, pick) {
   bar.addEventListener('click', (e) => { if (skip && e.isTrusted) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
 }
 let thTab = 'all';
+const TH_SPACES = ['all', 'music', 'posts'];
+let thSpace = 'all';
+const SP_IC = {
+  all: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="7" height="9" rx="2"/><rect x="13" y="4" width="7" height="5" rx="2"/><rect x="4" y="15" width="7" height="5" rx="2"/><rect x="13" y="11" width="7" height="9" rx="2"/></svg>',
+  music: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="3.5" y="9" width="2.6" height="6" rx="1.3"/><rect x="8.1" y="5" width="2.6" height="14" rx="1.3"/><rect x="12.7" y="8" width="2.6" height="8" rx="1.3"/><rect x="17.3" y="3.5" width="2.6" height="17" rx="1.3"/></svg>',
+  posts: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 7h14M5 12h14M5 17h8"/></svg>',
+  up: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4.5M7 9l5-4.8L17 9M5 19.5h14"/></svg>',
+};
 // ── 추천 알고리즘 ────────────────────────────────────────────────────
 //  엽서가 적을 때(THR_MIN개 미만)는 그냥 모두 최신순.
 //  넉넉해지면 '나'에게 맞춰 점수를 매겨 섞어요 (이 기기 안에서만 계산, 서버로 보내지 않음):
@@ -6503,7 +6826,7 @@ function thRank(posts) {
     if (fol.has(p.uid)) sc += 1.5;
     sc += Math.min(2, (likedAuthor.get(p.uid) || 0) * 0.6);
     sc += Math.min(2.5, (p.tags || []).reduce((a, t) => a + (tagW.get(t) || 0), 0) * 0.7);
-    if (p.image || p.video) sc += 0.2;
+    if (p.image || p.video || p.music) sc += 0.2;
     if (seen.has(p.id) && ageH > 1) sc *= 0.75;
     if (p.uid === me.uid) sc *= 0.6;
     return sc;
@@ -6526,24 +6849,36 @@ function threadFeed(onTab) {
   const more = h('button', { class: 'th-moreload', type: 'button' }, t("더 보기"));
   const people = h('div', {}, peopleStrip()); // 알 수도 있는 사람 ('추천'에서만)
   const town = h('div', { class: 'tw-slot', hidden: true }); let townEl = null; // '동네' 탭
-  box.append(tabs, people, list, town);
+  const shelf = h('div', {}); // 전체: 새 음악 줄
+  const say = h('a', { class: 'sp-say', href: '#/write' }, avatar(me, 36), h('span', {}, t("지금 무슨 생각해요?")), h('i', { html: ICON.photo })); // 글: 쓰기 줄
+  const mus = h('div', { hidden: true }); let musEl = null; // 음악 칸
+  box.append(tabs, say, shelf, people, list, town, mus);
   // 추천: 최근 공개 엽서 200개 + 내가 팔로우한 비공개 계정의 엽서 → 나에게 맞춰 순서 정하기
   let pubPosts = [], privPosts = [], shown = 30, unsub = null, loaded = false, alive = true;
   let order = null; // 추천 순서 (한 번 정하면 좋아요 수가 바뀌어도 화면이 뒤섞이지 않게 유지)
   const byId = () => new Map([...pubPosts, ...privPosts].map((p) => [p.id, p]));
   const reRank = () => { order = thRank([...byId().values()].filter(thVisible)).map((p) => p.id); };
+  const drawShelf = (rows) => {
+    const m = rows.filter(isTrk).sort((a, b) => (a.id < b.id ? -1 : 1)).slice(0, 10);
+    if (m.length < 3) { shelf.replaceChildren(); return; }
+    shelf.replaceChildren(h('div', { class: 'sh-h' }, h('b', {}, t("새 음악")), h('button', { type: 'button', onclick: () => box.toMusic?.() }, t("모두 보기"))),
+      h('div', { class: 'sh-row tw-chips no-swipe-back no-tab-swipe' }, ...m.map((p) => h('button', { type: 'button', class: 'sh-i', onclick: () => { haptic(); mpPlay(p, m); } }, h('img', { src: trkCover(p.music), alt: '' }), h('b', {}, p.music.t || t("제목 없음")), h('small', {}, thUser(p.uid).username)))));
+  };
   const draw = () => {
     if (!alive) return;
     tabs.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.k === thTab));
     if (!tabs.classList.contains('drag')) tabs.style.setProperty('--i', TH_TABS.indexOf(thTab));
-    people.hidden = thTab !== 'all';
-    onTab?.(thTab);
-    list.hidden = thTab === 'town'; town.hidden = thTab !== 'town';
-    if (thTab === 'town') { if (!townEl) { townEl = townFeed(); town.replaceChildren(townEl); } return; }
+    const sp = thSpace, tab = sp === 'posts' ? thTab : 'all';
+    tabs.hidden = sp !== 'posts'; mus.hidden = sp !== 'music'; say.hidden = sp !== 'posts' || tab === 'town';
+    people.hidden = shelf.hidden = sp !== 'all';
+    onTab?.(tab);
+    list.hidden = sp === 'music' || tab === 'town'; town.hidden = sp === 'music' || tab !== 'town';
+    if (sp === 'music') { if (!musEl) { musEl = musicFeed(() => privPosts); mus.replaceChildren(musEl); } else musEl.draw(); return; }
+    if (tab === 'town') { if (!townEl) { townEl = townFeed(); town.replaceChildren(townEl); } return; }
     if (!loaded) { list.replaceChildren(h('div', { class: 'mini-loading' }, h('div', { class: 'spinner' }))); return; }
     const all = byId();
     let rows;
-    if (thTab === 'all') {
+    if (tab === 'all') {
       if (!order) reRank();
       // 새로 올라온 엽서(순서에 없던 것)는 맨 위에
       const fresh = [...all.values()].filter((p) => !order.includes(p.id) && thVisible(p)).sort((a, b) => (a.id < b.id ? -1 : 1));
@@ -6553,8 +6888,9 @@ function threadFeed(onTab) {
       const fol = new Set([me.uid, ...[...myFollows].filter(([, s]) => s === 'accepted').map(([u]) => u)]);
       rows = [...all.values()].filter((p) => fol.has(p.uid) && thVisible(p)).sort((a, b) => (a.id < b.id ? -1 : 1));
     }
+    if (sp === 'posts') rows = rows.filter((p) => !isTrk(p)); else drawShelf(rows);
     if (!rows.length) {
-      list.replaceChildren(h('div', { class: 'empty' }, h('div', { class: 'big' }, thTab === 'all' ? t("아직 엽서가 없어요") : t("팔로우한 사람의 엽서가 없어요")),
+      list.replaceChildren(h('div', { class: 'empty' }, h('div', { class: 'big' }, tab === 'all' ? t("아직 엽서가 없어요") : t("팔로우한 사람의 엽서가 없어요")),
         t("오른쪽 아래 연필을 눌러 첫 엽서를 써 보세요.")));
       return;
     }
@@ -6578,6 +6914,7 @@ function threadFeed(onTab) {
   // 비공개 계정인 팔로잉의 엽서는 사람마다 따로 불러와요 (수락된 팔로워만 볼 수 있어서) → 추천·팔로잉 둘 다에
   const loadPrivate = async () => {
     const fol = [...myFollows].filter(([, s]) => s === 'accepted').map(([u]) => u);
+    if (me.isPrivate) fol.push(me.uid); // 비공개 계정인 내 글도 내 피드에
     if (!fol.length) return;
     await thLoadUsers(fol);
     const priv = fol.filter((u) => thUsers.get(u)?.isPrivate).slice(0, 30);
@@ -6597,7 +6934,12 @@ function threadFeed(onTab) {
   dragSeg(tabs, () => TH_TABS.indexOf(thTab), (i) => pick(TH_TABS[i]));
   draw();
   if (!offTarget) { listen(); loadPrivate(); }
-  box.stop = () => { alive = false; unsub?.(); townEl?.stop(); };
+  // 칸을 바꾸면 새 화면이 옆에서 밀려 들어와요
+  box.space = (d) => {
+    shown = 30; draw();
+    if (d && !REDUCED()) box.animate([{ transform: `translateX(${d * 70}%)`, opacity: 0.2 }, { transform: 'none', opacity: 1 }], { duration: 460, easing: 'cubic-bezier(.22,1,.36,1)' });
+  };
+  box.stop = () => { alive = false; unsub?.(); townEl?.stop(); musEl?.stop(); };
   return box;
 }
 
@@ -7041,10 +7383,15 @@ function viewThread(id) {
   const ta = h('textarea', { rows: '1', maxlength: String(TH_MAX), placeholder: t("답장 남기기...") });
   const send = h('button', { class: 'send-btn', type: 'button', disabled: true }, t("보내기"));
   const composer = h('div', { class: 'composer' }, h('div', { class: 'composer-inner' }, ta, send));
-  const scr = h('div', { class: 'screen th-detail' }, header({ back: bk.back, titleEl: ttl }), body, composer);
+  const scr = h('div', { class: 'screen th-detail' + (trkSeen.has(id) ? ' ms-dt mroom' : '') }, header({ back: bk.back, titleEl: ttl }), body, composer);
+  if (trkSeen.has(id)) ttl.textContent = t("음악");
   mount(scr);
   enableSwipeBack(scr, bk.go, bk.to);
-  let p = null, replies = [], busy = false;
+  let p = null, replies = [], busy = false, stamp = null;
+  // 음악: 듣는 중에 답장을 쓰기 시작하면 그 순간(초)에 남겨요. 칩을 누르면 빼요
+  const chip = h('button', { type: 'button', class: 'trk-stamp', hidden: true, onclick: () => { stamp = null; chip.hidden = true; } });
+  composer.prepend(chip);
+  ta.addEventListener('focus', () => { if (!isTrk(p) || mp.cur?.id !== id || !mpTime()) return; stamp = Math.min(600, Math.floor(mpTime())); chip.textContent = tt("{0}에 남기기 ✕", fmtClip(stamp)); chip.hidden = false; });
   const upd = () => { send.disabled = busy || !ta.value.trim() || !p; ta.style.height = 'auto'; ta.style.height = `${Math.min(ta.scrollHeight, 120)}px`; };
   ta.addEventListener('input', upd);
   send.addEventListener('pointerdown', (e) => e.preventDefault());
@@ -7053,24 +7400,34 @@ function viewThread(id) {
     busy = true; upd();
     try {
       const b = writeBatch(db);
-      b.set(doc(collection(db, 'threads', id, 'replies')), { uid: me.uid, text: ta.value.trim(), createdAt: serverTimestamp() });
+      b.set(doc(collection(db, 'threads', id, 'replies')), { uid: me.uid, text: ta.value.trim(), ...(stamp !== null ? { at: stamp } : {}), createdAt: serverTimestamp() });
       b.update(doc(db, 'threads', id), { replyCount: increment(1) });
       await b.commit();
       sendNotif(p.uid, 'reply', id, { text: ta.value.trim().slice(0, 100) });
-      ta.value = '';
+      ta.value = ''; stamp = null; chip.hidden = true;
     } catch (e) { console.warn(e); toast(t("답장을 남기지 못했어요")); }
     busy = false; upd();
   });
   const draw = () => {
     if (!p) return;
     if (p.town) ttl.textContent = t("동네 글");
-    body.replaceChildren(thCard(p, { detail: true, onDeleted: bk.go }),
+    for (const c of ['ms-dt', 'mroom']) scr.classList.toggle(c, isTrk(p)); if (isTrk(p)) ttl.textContent = t("음악"); // 음악은 상세도 검은 화면
+    const card = thCard(p, { detail: true, onDeleted: bk.go });
+    const jump = (r) => { const f = r.at / (p.music.dur || 1); if (mp.cur?.id === id) { mpSeek(f); if (!mp.on) mpToggle(); } else mpPlay(p, [p], f); };
+    if (isTrk(p)) { // 파형 아래: 남긴 사람 얼굴과, 그 순간에 뜨는 말
+      const on = replies.filter((r) => typeof r.at === 'number' && r.at <= p.music.dur && !myBlocks.has(r.uid)), tk = card.querySelector('.trk'), line = h('div', { class: 'trk-say' });
+      if (on.length) {
+        tk.querySelector('.trk-in').append(h('div', { class: 'trk-pins' }, ...on.slice(0, 40).map((r) => h('button', { type: 'button', style: `left:${(r.at / p.music.dur * 100).toFixed(1)}%`, 'aria-label': `${thUser(r.uid).username} ${fmtClip(r.at)}`, onclick: () => jump(r) }, avatar(thUser(r.uid), 18)))), line);
+        tk.onTick = (s) => { const r = s < 0 ? null : on.filter((x) => s >= x.at && s < x.at + 4).pop(), k = r?.id || ''; if (line.dataset.k === k) return; line.dataset.k = k; line.replaceChildren(...(r ? [h('b', {}, thUser(r.uid).username), ` ${r.text}`] : [])); };
+      }
+    }
+    body.replaceChildren(card,
       h('div', { class: 'th-replies-h' }, tt("답장 {0}", replies.length)),
       ...replies.filter((r) => !myBlocks.has(r.uid)).map((r) => {
         const u = thUser(r.uid), canDel = r.uid === me.uid || p.uid === me.uid;
         return h('div', { class: 'th-reply' }, h('a', { href: `#/u/${r.uid}` }, avatar(u, 32)),
           h('div', { class: 'th-main' },
-            h('div', { class: 'th-head' }, h('a', { class: 'th-name', href: `#/u/${r.uid}` }, u.username), h('span', { class: 'th-time' }, relAgo(r.createdAt)),
+            h('div', { class: 'th-head' }, h('a', { class: 'th-name', href: `#/u/${r.uid}` }, u.username), h('span', { class: 'th-time' }, relAgo(r.createdAt)), typeof r.at === 'number' && isTrk(p) ? h('button', { type: 'button', class: 'trk-at', onclick: () => jump(r) }, fmtClip(r.at)) : '',
               canDel ? h('button', { type: 'button', class: 'th-del', onclick: async () => {
                 if (!confirm(t("이 답장을 삭제할까요?"))) return;
                 try { const b = writeBatch(db); b.delete(doc(db, 'threads', id, 'replies', r.id)); b.update(doc(db, 'threads', id), { replyCount: increment(-1) }); await b.commit(); }
@@ -7195,7 +7552,7 @@ async function renderSearchResults(list, q, target, onTab) {
     inFocus() ? [] : thRecentPool().catch(() => []),
   ]);
   if (!list.isConnected) return;
-  const posts = word ? pool.filter((p) => (isTag ? (p.tags || []).includes(word) : (p.text || '').toLowerCase().includes(word) || (p.tags || []).some((t) => t.includes(word)))) : [];
+  const posts = word ? pool.filter((p) => (isTag ? (p.tags || []).includes(word) : `${p.text || ''} ${p.music?.t || ''}`.toLowerCase().includes(word) || (p.tags || []).some((t) => t.includes(word)))) : [];
   const tagSet = new Map();
   pool.forEach((p) => (p.tags || []).forEach((t) => { if (t.includes(word)) tagSet.set(t, (tagSet.get(t) || 0) + 1); }));
   const tags = [...tagSet].sort((a, b) => (b[0] === word) - (a[0] === word) || b[1] - a[1]).slice(0, 20);
@@ -9183,7 +9540,7 @@ function recomputeFollowPosts() {
   const all = [...fpPub.list, ...[...fpPriv.values()].flatMap((x) => x.list)];
   const seen = new Set();
   const next = all.filter((p) => !p.town && fol.has(p.uid) && !myBlocks.has(p.uid) && ms(p.createdAt) >= since && !seen.has(p.id) && seen.add(p.id))
-    .map((p) => ({ id: `np_${p.id}`, from: p.uid, type: 'new_post', ref: p.id, text: (p.text || (p.video ? t("🎬 동영상") : p.image ? t("📷 사진") : '')).slice(0, 60), at: p.createdAt }));
+    .map((p) => ({ id: `np_${p.id}`, from: p.uid, type: 'new_post', ref: p.id, text: (thSum(p) || (p.video ? t("🎬 동영상") : p.image ? t("📷 사진") : '')).slice(0, 60), at: p.createdAt }));
   // 앱을 쓰는 중에 새로 올라온 팔로잉 엽서는 위에 잠깐 띄워요
   if (followPostsReady) {
     const old = new Set(followPosts.map((n) => n.id));
@@ -10111,6 +10468,7 @@ function fmtDuration(sec) {
 }
 
 function buildCallUI(other, video) {
+  mpPause();
   const remoteVideo = h('video', { class: 'call-remote', autoplay: true, playsinline: true });
   const localVideo = h('video', { class: 'call-local', autoplay: true, playsinline: true });
   localVideo.muted = true; // 내 목소리가 내 스피커로 나오지 않게
@@ -10900,7 +11258,7 @@ async function deleteAccount(password, onProgress = () => {}) {
   try { const nf = await getDocs(collection(db, 'notifs', uid, 'items')); await runInBatches(nf.docs.map((d) => (b) => b.delete(d.ref))); } catch { /* 무시 */ }
   try {
     const tt = await getDocs(query(collection(db, 'threads'), where('uid', '==', uid)));
-    const media = tt.docs.flatMap((d) => { const v = d.data().video; return v?.id ? Array.from({ length: Math.min(FILE_MAX_CHUNKS, v.n || 0) }, (_, i) => (b) => b.delete(doc(db, 'tmedia', `${v.id}_${i}`))) : []; });
+    const media = tt.docs.flatMap((d) => { const v = d.data().video || d.data().music; return v?.id ? Array.from({ length: Math.min(FILE_MAX_CHUNKS, v.n || 0) }, (_, i) => (b) => b.delete(doc(db, 'tmedia', `${v.id}_${i}`))) : []; });
     await runInBatches([...media, ...tt.docs.map((d) => (b) => b.delete(d.ref))]);
   } catch { /* 무시 */ }
 
