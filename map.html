@@ -906,6 +906,8 @@ new MutationObserver(recolor).observe(document.documentElement,{attributes:true,
 
 // 양옆 가장자리 확대/축소 (범프처럼): 화면 왼쪽·오른쪽 끝을 누르고 위로 쓸면 확대, 아래로 쓸면 축소.
 // 누른 자리에서 하얀 물방울 같은 볼록한 모양이 가장자리에서 튀어나와 손가락을 따라 다니고, 떼면 출렁이며 들어감.
+let edgeZoom=0; // 옆 스와이프로 확대·축소하는 중: 2=누르고 있음, 1=떼고 미끄러지는 중 (테두리 효과는 이때만)
+addEventListener('pointerdown',e=>{if(edgeZoom===1)edgeZoom=0},true);
 {
  const sides=[{z:$('el'),svg:$('bl')},{z:$('er'),svg:$('br')}];
  const H=()=>$('map').clientHeight||1;
@@ -931,18 +933,18 @@ new MutationObserver(recolor).observe(document.documentElement,{attributes:true,
  const range=()=>[map.getMinZoom(),map.getMaxZoom()];
  for(const s of sides){
   let y0=0,z0=0,hist=[];
-  const zoomAt=y=>{const[a,b]=range();return Math.min(b,Math.max(a,z0+(y0-y)/H()*10))};
+  const zoomAt=y=>{const[a,b]=range();return Math.min(b,Math.max(a,z0+(y0-y)/H()*16))};
   const yIn=e=>e.clientY-$('map').getBoundingClientRect().top;
   s.z.addEventListener('pointerdown',e=>{if(e.pointerType!=='mouse'&&fingers>1)return;e.preventDefault();e.stopPropagation();map.stop();s.z.setPointerCapture(e.pointerId);
-   s.active=true;s.target=34;s.ty=s.y=yIn(e);y0=e.clientY;z0=map.getZoom();hist=[[performance.now(),z0]];kick()});
+   edgeZoom=2;s.active=true;s.target=34;s.ty=s.y=yIn(e);y0=e.clientY;z0=map.getZoom();hist=[[performance.now(),z0]];kick()});
   s.z.addEventListener('pointermove',e=>{if(!s.active)return;s.ty=yIn(e);zTarget=zoomAt(e.clientY);
    hist.push([performance.now(),zTarget]);if(hist.length>6)hist.shift();
    s.target=34+Math.min(14,Math.abs(zTarget-(hist[hist.length-2]||hist[0])[1])*60);
    if(!raf)raf=requestAnimationFrame(apply);kick()});
-  const end=()=>{if(!s.active)return;s.active=false;s.target=0;zTarget=null;kick();
+  const end=()=>{if(!s.active)return;s.active=false;s.target=0;zTarget=null;edgeZoom=0;kick();
    // 손을 떼면 쓸던 속도만큼 조금 더 미끄러지며 멈춤
    const a=hist[0],b=hist[hist.length-1];if(a&&b&&b[0]-a[0]>0){const v=(b[1]-a[1])/((b[0]-a[0])/1000);
-    if(Math.abs(v)>.6){const[lo,hi]=range();map.easeTo({zoom:Math.min(hi,Math.max(lo,map.getZoom()+v*.18)),duration:760,easing:softEase})}}};
+    if(Math.abs(v)>.6){const[lo,hi]=range();edgeZoom=1;setTimeout(()=>{if(edgeZoom===1)edgeZoom=0},780);map.easeTo({zoom:Math.min(hi,Math.max(lo,map.getZoom()+Math.max(-2.4,Math.min(2.4,v*.18)))),duration:760,easing:softEase})}}};
   s.z.addEventListener('pointerup',end);s.z.addEventListener('pointercancel',end);s.z.addEventListener('lostpointercapture',end);
   s.z.addEventListener('keydown',e=>{if(e.key==='ArrowUp'){e.preventDefault();map.easeTo({zoom:map.getZoom()+.5,duration:420,easing:softEase})}if(e.key==='ArrowDown'){e.preventDefault();map.easeTo({zoom:map.getZoom()-.5,duration:420,easing:softEase})}});
  }
@@ -950,26 +952,26 @@ new MutationObserver(recolor).observe(document.documentElement,{attributes:true,
 // ── 검색창이 열릴 때 프로필 버튼이 '펑' 하고 사라지고, 닫히면 톡 튀어나오며 돌아옴 ──
 // 버튼이 살짝 부풀었다가 줄어들고, 그 자리에서 작은 반짝이 조각들과 얇은 고리가 퍼지며 흩어짐
 const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)').matches;
-// ── 빨려드는 가장자리 ── 확대하면 화면 테두리의 지도가 바깥으로 쭉 늘어나며 빨려 들어가고, 축소하면 안쪽으로 끌려 나와요
+// ── 빨려드는 가장자리 ── 화면 양옆을 쓸어서 확대·축소할 때만 (두 손가락은 효과 없음). 확대하면 화면 테두리의 지도가 바깥으로 쭉 늘어나며 빨려 들어가고, 축소하면 안쪽으로 끌려 나와요
 // 지도가 다 그려진 직후, 그 그림을 한 번 복사해서 테두리 부분만 다시 그려요. 세기는 확대·축소 빠르기를 따라가고, 멈추면 0.2초쯤에 사라져요.
 // 가운데는 건드리지 않고(discard), 움직이지 않을 때는 아무것도 하지 않아요.
 if(!reduceMotion){
  const VS='attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}';
  const FS=`precision highp float;uniform sampler2D t;uniform vec2 R;uniform float s,D;
  void main(){
-  vec2 h=R*.5,q=gl_FragCoord.xy-h;float B=min(R.x,R.y)*.28,r=B*1.25;
+  vec2 h=R*.5,q=gl_FragCoord.xy-h;float B=min(R.x,R.y)*.22,r=B*1.25;
   vec2 k=abs(q)-(h-r);float e=length(max(k,0.))+min(max(k.x,k.y),0.)-r; // 둥근 화면 테두리까지의 거리(안쪽이 음수)
   float m=smoothstep(-B,B*.12,e);if(m<.004)discard;
   float a=abs(s);vec2 d=q/max(length(q),1.);
   // 확대: 테두리로 갈수록 안쪽 그림을 끌어다 늘여요. 축소: 바깥 그림을 안으로 당겨 오되 화면 밖은 읽지 않아요
-  float o=s>0.?-m*m*a*58.*D:m*(1.-m)*a*120.*D,L=m*a*(s>0.?64.:46.)*D;
+  float o=s>0.?-m*m*a*23.*D:m*(1.-m)*a*50.*D,L=m*a*(s>0.?16.:12.)*D;
   float n=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))); // 줄무늬가 안 보이게 흩뜨리기
   vec4 c=vec4(0.);vec3 w=vec3(0.);
   for(int i=0;i<10;i++){float f=(float(i)+n)*.1;
    vec4 x=texture2D(t,clamp((gl_FragCoord.xy+d*(o-L*f))/R,.5/R,1.-.5/R));
-   vec3 g=mix(vec3(1.),vec3(1.7-1.4*f,1.,.3+1.4*f),.55*a); // 빛이 살짝 갈라지게
+   vec3 g=mix(vec3(1.),vec3(1.7-1.4*f,1.,.3+1.4*f),.25*a); // 빛이 살짝 갈라지게
    c.rgb+=x.rgb*g;c.a+=x.a;w+=g;}
-  c.rgb/=w;c.a*=.1;c.rgb*=1.-(s>0.?.3:.18)*a*m;gl_FragColor=c;}`;
+  c.rgb/=w;c.a*=.1;c.rgb*=1.-(s>0.?.12:.07)*a*m;gl_FragColor=c;}`;
  let G=null,s=0,pz=map.getZoom(),pt=0;
  const mk=gl=>{const sh=(k,c)=>{const x=gl.createShader(k);gl.shaderSource(x,c);gl.compileShader(x);return x};
   const P=gl.createProgram();gl.attachShader(P,sh(gl.VERTEX_SHADER,VS));gl.attachShader(P,sh(gl.FRAGMENT_SHADER,FS));gl.bindAttribLocation(P,0,'p');gl.linkProgram(P);
@@ -989,10 +991,11 @@ if(!reduceMotion){
   gl.bindBuffer(gl.ARRAY_BUFFER,G.b);if(!G.f){G.f=1;gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW)}
   gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);gl.drawArrays(gl.TRIANGLES,0,3);
   ctx.setDirty()}; // 지도에게 '상태를 건드렸다'고 알려 줘요
- map.on('render',()=>{const n=performance.now(),z=map.getZoom(),dt=n-pt,dz=z-pz;pt=n;pz=z;
-  // 오래 쉬었거나 한 번에 훌쩍 옮겨 간 것은 '당긴' 게 아니에요
-  let v=dt>120||Math.abs(dz)>.6?0:dz/Math.max(dt,4)*1000;v=Math.sign(v)*Math.max(0,Math.abs(v)-.2);
-  const to=Math.sign(v)*(1-Math.exp(-Math.abs(v)/2.1));
+ map.on('render',()=>{const n=performance.now(),z=map.getZoom(),dt=n-pt,dz=z-pz;
+  if(dt<4){if(s)draw();return} // 같은 순간에 두 번 그려지면 빠르기는 다음에 이어서 재요
+  pt=n;pz=z;if(!edgeZoom&&!s)return;
+  let v=!edgeZoom||dt>120?0:dz/Math.max(dt,4)*1000;v=Math.sign(v)*Math.max(0,Math.abs(v)-.2);
+  const to=Math.sign(v)*(1-Math.exp(-Math.abs(v)/4));
   s+=(to-s)*(1-Math.exp(-Math.min(dt,50)/(Math.abs(to)>Math.abs(s)?80:190)));
   if(Math.abs(s)<.012){s=0;return}
   draw();if(!map.isMoving())map.triggerRepaint()});
