@@ -456,7 +456,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '18.17';
+const APP_VERSION = '18.18';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -2164,6 +2164,32 @@ function fmtDur(msv, withSec = false) {
   const t = Math.floor(msv / 1000), hh = Math.floor(t / 3600), mm = Math.floor((t % 3600) / 60), ss = t % 60;
   if (withSec) return hh ? tt("{0}시간 {1}분 {2}초", hh, mm, ss) : mm ? tt("{0}분 {1}초", mm, ss) : tt("{0}초", ss);
   return hh ? (mm ? tt("{0}시간 {1}분", hh, mm) : tt("{0}시간", hh)) : tt("{0}분", mm);
+}
+
+// =====================================================================
+//  가벼운 모드: 아이폰 절전모드에서도 끊기지 않게
+//  - 절전모드인지 물어볼 방법이 없어서, 화면이 1초에 몇 번 그려지는지 잠깐 재 봐요 (절전모드면 늘 30번)
+//  - 절전모드면 html 에 lite 를 붙여요 → style.css 와 지도(map.html)가 흐림·반짝임처럼 무거운 꾸밈을 줄여요
+//  - 바빠서 잠깐 느려진 것과 헷갈리지 않게, 가장 빨랐던 축의 장면들까지 느릴 때만 절전모드로 봐요
+// =====================================================================
+{
+  const de = document.documentElement; let busy = false;
+  const set = (on) => { if (de.classList.contains('lite') !== on) de.classList.toggle('lite', on); if ((lsGet('lite') === '1') !== on) on ? lsSet('lite', '1') : lsDel('lite'); };
+  if (lsGet('lite') === '1') de.classList.add('lite'); // 지난번에 절전모드였으면 켜자마자 가볍게 시작
+  const check = () => {
+    if (busy || document.hidden) return;
+    busy = true; const a = []; let last = 0;
+    const step = (n) => {
+      if (document.hidden) { busy = false; return; }
+      if (last) a.push(n - last); last = n;
+      if (a.length < 24) { requestAnimationFrame(step); return; }
+      busy = false; a.sort((x, y) => x - y); const q = a[5]; // 24장 중 빠른 쪽에서 6번째
+      if (q > 27 && q < 60) set(true); else if (q < 22) set(false);
+    };
+    requestAnimationFrame(step);
+  };
+  setTimeout(check, 2200); setInterval(check, 45000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(check, 900); });
 }
 
 // =====================================================================

@@ -1,6 +1,6 @@
 // 서비스 워커: 앱 화면 파일을 저장해 두어 빨리 열리게 하고, "홈 화면에 추가"를 가능하게 해요.
 // 파일을 고쳐서 다시 올릴 때는 아래 버전 숫자를 올려 주세요. (예: v2 → v3)
-const CACHE = 'dm-shell-18.17';
+const CACHE = 'dm-shell-18.18';
 const AR_CACHE = 'dm-ar-1'; // 얼굴 필터 파일(ar/): 크고 안 바뀌어서 앱이 바뀌어도 계속 보관 (파일을 바꾸면 숫자를 올려 주세요)
 const SHELL = [
   './',
@@ -18,6 +18,8 @@ const SHELL = [
   './icons/mufpin-192.png',
   './icons/pin-y.webp',
   './icons/pin-r.webp',
+  './icons/mk-y.webp',
+  './icons/mk-r.webp',
 ];
 
 self.addEventListener('install', (e) => {

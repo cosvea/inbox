@@ -134,10 +134,9 @@ body.mopen .sbtn,body.mopen .pbtn,body.mopen .cbtn,body.mopen .lbtn,body.mopen .
 html.lg .dnote{-webkit-backdrop-filter:blur(16px) saturate(185%);backdrop-filter:blur(16px) saturate(185%);background:rgba(255,255,255,.62)!important;border:1px solid rgba(255,255,255,.7)!important}
 
 /* 지구본 테두리 빛: 축소해서 지구본이 보일 때만, 숨 쉬듯 아주 은은하게 퍼짐 */
-#map.globe .maplibregl-canvas{animation:globeglow 3.2s ease-in-out infinite}
-@keyframes globeglow{0%,100%{filter:drop-shadow(0 0 6px rgba(255,255,255,.95)) drop-shadow(0 0 16px rgba(255,190,240,.55))}
- 50%{filter:drop-shadow(0 0 9px rgba(255,255,255,1)) drop-shadow(0 0 26px rgba(214,190,255,.7))}}
-@media (prefers-reduced-motion:reduce){#map.globe .maplibregl-canvas{animation:none;filter:drop-shadow(0 0 7px rgba(255,255,255,.95)) drop-shadow(0 0 18px rgba(255,190,240,.55))}}
+.gglow{position:absolute;left:0;top:0;width:400px;height:400px;margin:-200px 0 0 -200px;pointer-events:none;display:none;will-change:transform}#map.globe .gglow{display:block}
+.gglow i{position:absolute;inset:0;border-radius:50%;background:radial-gradient(closest-side,rgba(255,255,255,0) 78%,#fff 79.5%,rgba(255,244,255,.92) 82%,rgba(250,214,250,.5) 86%,rgba(236,190,255,.2) 92%,rgba(220,190,255,0) 100%);animation:gglow 3.2s ease-in-out infinite}
+@keyframes gglow{0%,100%{opacity:.82}50%{opacity:1}}html.lite .gglow i,html.mhide .gglow i{animation:none}@media (prefers-reduced-motion:reduce){.gglow i{animation:none}}
 
 /* 탭 전환: 리퀴드 글래스 알약이 미끄러지며 늘어났다 튕김 */
 .a2hs .tabs{position:relative;isolation:isolate}
@@ -363,10 +362,10 @@ html.lg .dnote{-webkit-backdrop-filter:blur(16px) saturate(185%);backdrop-filter
 .hint.on{display:block}
 .mecone{width:168px;height:168px;pointer-events:none;opacity:0;transition:opacity .4s}.mecone.on{opacity:1}
 .mecone i{position:absolute;inset:0;border-radius:50%;background:conic-gradient(from -40deg,rgba(63,124,255,0) 0deg,rgba(63,124,255,.75) 20deg,rgba(124,92,255,.95) 40deg,rgba(255,110,196,.75) 60deg,rgba(255,110,196,0) 80deg,transparent 80deg);-webkit-mask:radial-gradient(closest-side,#000 14%,rgba(0,0,0,.72) 38%,rgba(0,0,0,.26) 70%,transparent 98%);mask:radial-gradient(closest-side,#000 14%,rgba(0,0,0,.72) 38%,rgba(0,0,0,.26) 70%,transparent 98%)}
-.mecone svg{position:absolute;inset:0;width:100%;height:100%}.mecone path{fill:none;stroke:#fff;stroke-linecap:round;stroke-width:2.6;opacity:0;animation:hdw 2.4s ease-in-out infinite}.mecone path:nth-child(2){animation-delay:.28s}.mecone path:nth-child(3){animation-delay:.56s}
-@keyframes hdw{0%,70%,100%{opacity:0}28%{opacity:.95}}@media (prefers-reduced-motion:reduce){.mecone path{animation:none;opacity:.5}}
-.medot{z-index:1;width:18px;height:18px;border-radius:50%;background:linear-gradient(135deg,#3f7cff,#7c5cff);border:3px solid #fff;box-shadow:0 0 0 6px rgba(99,102,255,.25);animation:mepulse 2s ease-out infinite}
-@keyframes mepulse{0%{box-shadow:0 0 0 0 rgba(10,92,255,.45)}100%{box-shadow:0 0 0 16px rgba(10,92,255,0)}}
+.mecone svg{position:absolute;inset:0;width:100%;height:100%}.mecone path{fill:none;stroke:#fff;stroke-linecap:round;stroke-width:2.6}.mecone svg{opacity:0;animation:hdw 2.4s ease-in-out infinite}.mecone svg:nth-of-type(2){animation-delay:.28s}.mecone svg:nth-of-type(3){animation-delay:.56s}
+@keyframes hdw{0%,70%,100%{opacity:0}28%{opacity:.95}}@media (prefers-reduced-motion:reduce){.mecone svg{animation:none;opacity:.5}}
+.medot{z-index:1;width:18px;height:18px;border-radius:50%;background:linear-gradient(135deg,#3f7cff,#7c5cff);border:3px solid #fff;box-shadow:0 0 0 6px rgba(99,102,255,.25)}.medot::before{content:'';position:absolute;inset:-19px;border-radius:50%;background:rgba(10,92,255,.34);z-index:-1;animation:mepulse 2s ease-out infinite}
+@keyframes mepulse{0%{transform:scale(.4);opacity:1}100%{transform:scale(1);opacity:0}}@media (prefers-reduced-motion:reduce){.medot::before{display:none}}
 
 h1{font-size:24px}
 .sub{font-size:14px}
@@ -708,12 +707,14 @@ html.lg .rttop,html.lg .rtsheet{background:linear-gradient(rgba(255,255,255,.94)
 .sbar input{border:0!important;background:linear-gradient(180deg,#fff,#f5f2fc)!important;box-shadow:inset 0 1.5px 0 #fff,0 5px 0 #c8c1de,0 10px 16px rgba(52,34,92,.28)!important}.sbar input:focus{box-shadow:inset 0 1.5px 0 #fff,0 5px 0 #f08ba2,0 10px 16px rgba(150,16,60,.24)!important}.scat{margin-top:14px}
 .compose h2::before{content:none}
 /* 핀 */
-.pin:not(.ph)>svg{overflow:visible}.pin.clu>svg{filter:none}
+.pin{width:38px;height:50px}.mf{display:block;width:40.9px;height:49.7px;max-width:none;pointer-events:none;-webkit-user-select:none;user-select:none}.pin>.mf{transform-origin:19px 62%}.pin.goo>.mf{transform-origin:19px 17px}
+/* 안 보이는 동안·절전모드에서는 계속 도는 움직임을 쉬어요 */
+html.mhide .fr-g,html.lite .fr-g{animation-play-state:paused}html.mhide .medot::before,html.mhide .mecone svg,html.lite .mecone svg{animation:none}html.lite .mecone svg{opacity:.6}
 .pin .cn,.pin .mu,.pin .cfdot{border:0;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 2px 0 var(--w),0 4px 5px rgba(30,15,50,.35)}
-.pin .cn{--w:#0b0c12;background:linear-gradient(180deg,#4a5069,#242838);line-height:22px;right:-14px;top:-7px}.pin .mu{--w:#0b0c12;background:linear-gradient(180deg,#4a5069,#242838);line-height:18px}.pin .cfdot{--w:#4b189e;background:linear-gradient(180deg,#b07bff,#7433e0)}
+.pin .cn{--w:#0b0c12;background:linear-gradient(180deg,#4a5069,#242838);line-height:22px;right:-13px;top:-8px}.pin .mu{--w:#0b0c12;background:linear-gradient(180deg,#4a5069,#242838);line-height:18px}.pin .cfdot{--w:#4b189e;background:linear-gradient(180deg,#b07bff,#7433e0)}
 .pin.ph>.pf{border:3px solid #fff;border-radius:15px;box-shadow:0 5px 0 color-mix(in srgb,var(--pc) 78%,#3b1c12),0 9px 11px rgba(40,20,20,.38)}.pin.ph>.pf::after{content:'';position:absolute;inset:0;border-radius:12px;box-shadow:inset 0 2px 1px rgba(255,255,255,.55),inset 0 -2px 3px rgba(0,0,0,.18)}
-.pin.ph::before{top:51px;margin-left:-20px;width:40px;height:22px;background:url(icons/pin-y.webp) 0 -30.5px/40px 52.3px no-repeat;filter:drop-shadow(3px 2px 2px rgba(42,18,8,.32))}.pin.ph{height:72px}
-.clist .ci svg{width:30px;height:39px}
+.pin.ph{width:44px;height:66px}.pin.ph>.pf{width:44px;height:44px;border-radius:14px}.pin.ph::before{top:47px;margin-left:-18px;width:39px;height:19px;background:url(icons/mk-y.webp) 0 -28px/38.8px 47.1px no-repeat}.pin.goo>.pf{transform-origin:50% 50%}
+.clist .ci img.mf{width:32px;height:39px;border-radius:0;object-fit:contain}
 /* 내 위치: 유리구슬 */
 .medot{width:22px;height:22px;background:radial-gradient(circle at 34% 26%,#cfe0ff 0 9%,#6c9bff 26%,#3a5cf5 58%,#2a2fc0 100%)}.medot.old{animation:none;background:radial-gradient(circle at 34% 26%,#fff 0 9%,#c3cad8 30%,#8d97aa 70%,#6d778b);box-shadow:0 3px 6px rgba(40,30,80,.35)}
 /* 친구 */
@@ -795,12 +796,21 @@ const C=()=>({sea:css('--sea')||'#a3f6f9',land:css('--land')||'#fff',line:css('-
 let land=null;
 if(!maplibregl.supported||(maplibregl.supported&&!maplibregl.supported())){}
 const c0=C();
+// ── 가벼운 모드 ── 아이폰 절전모드는 화면을 1초에 30번만 그리고 칩도 느리게 돌려요. 앱(app.js)이 알아채서 html.lite 를 붙이면 지도도 따라가요
+const HTML=document.documentElement,lite=()=>HTML.classList.contains('lite');
+try{const P=parent!==window&&parent.document.documentElement;if(P){const f=()=>HTML.classList.toggle('lite',P.classList.contains('lite'));f();new MutationObserver(f).observe(P,{attributes:true,attributeFilter:['class']})}}catch(_){}
 const softEase=t=>1-Math.pow(1-t,4),springEase=t=>t>=1?1:1-Math.exp(-6.5*t)*(Math.cos(7.2*t)+.55*Math.sin(7.2*t))*(1-t*.02);
 const map=new maplibregl.Map({container:'map',localIdeographFontFamily:MFONT,pixelRatio:Math.min(window.devicePixelRatio||1,2),style:{version:8,sources:{},layers:[{id:'bg',type:'background',paint:{'background-color':c0.sea}}]},
  center:[127.8,36.4],zoom:6,minZoom:0.5,maxZoom:15.5,attributionControl:false,
- dragRotate:true,pitchWithRotate:true,touchPitch:true,renderWorldCopies:true,fadeDuration:120,maxPitch:60});
+ dragRotate:true,pitchWithRotate:true,touchPitch:true,renderWorldCopies:true,fadeDuration:120,refreshExpiredTiles:false,maxPitch:60});
 // 기울이기는 동네가 보일 만큼 확대했을 때만: 축소하고 손을 떼면 저절로 눕혀져서, 멀리까지 불러오느라 느려지지 않아요
 // (transformCameraUpdate 는 setMaxZoom 을 막아서 쓰지 않아요)
+// 그래도 지도가 버거워하면(움직임이 두 번 내리 끊기면) 그림을 조금 덜 촘촘하게 그려요. 앱을 다시 켜면 원래대로
+{const PR=Math.min(window.devicePixelRatio||1,2);let pr=PR,l=0,a=[],bad=0;
+ map.on('movestart',()=>{l=0;a=[]});
+ map.on('render',()=>{if(!map.isMoving())return;const n=performance.now();if(l&&n-l<400)a.push(n-l);l=n});
+ map.on('moveend',()=>{if(a.length<14||document.hidden)return;a.sort((x,y)=>x-y);const slow=a[a.length>>1]>(lite()?44:30);a=[];if(!slow){bad=0;return}
+  if(++bad<2||pr<=1.3)return;bad=0;pr=pr>1.6?1.6:1.3;if(pr>=PR)return;setTimeout(()=>{if(map.isMoving())return;try{map.setPixelRatio(pr);map.redraw()}catch(_){}},60)})}
 function pitchCap(z){return Math.max(0,Math.min(60,(z-12)*30))}
 // 지역 이름 글자(숫자·가운뎃점 포함)를 모두 기본 글꼴로 기기에서 직접 그리게 함 (외부 글꼴 서버 없이)
 // (MapLibre 5는 글꼴 서버가 없으면 모든 글자를 기기에서 직접 그려요)
@@ -832,7 +842,12 @@ map.on('load',async()=>{
  // ── 지구본: 많이 축소하면 평평한 지도가 둥근 지구로 자연스럽게 바뀜 (확대하면 다시 평평하게) ──
  try{map.setProjection({type:'globe'})}catch(_){}
  // 지구본이 화면 안에 다 들어올 만큼 축소했을 때만 테두리 빛을 켬 (확대하면 꺼서 휴대폰 부담을 줄임)
- const glow=()=>$('map').classList.toggle('globe',map.getZoom()<4.2);map.on('zoom',glow);glow();
+ // 빛은 지구 뒤에 둔 그림 한 장을 지구 크기에 맞춰 키우고 줄여요 (예전엔 지도 전체에 그림자를 걸어서 무거웠어요)
+ const gl=document.createElement('div');gl.className='gglow';gl.innerHTML='<i></i>';map.getCanvasContainer().insertBefore(gl,map.getCanvas());
+ const glow=()=>{const on=map.getZoom()<4.2;$('map').classList.toggle('globe',on);if(!on)return;
+  const T=map.transform,R=512*2**map.getZoom()/(2*Math.PI)/Math.cos(map.getCenter().lat*Math.PI/180),D=T.cameraToCenterDistance,q=D*R/Math.sqrt((D+R)**2-R*R),c=map.project(map.getCenter());
+  gl.style.transform=`translate3d(${c.x.toFixed(1)}px,${c.y.toFixed(1)}px,0) scale(${(q/160).toFixed(4)})`};
+ map.on('move',glow);map.on('resize',glow);glow();
  try{map.setSky({'sky-color':'#7d6cd0','horizon-color':'#f3c9ff','fog-color':'#ffffff','sky-horizon-blend':.7,'horizon-fog-blend':.6,'fog-ground-blend':.7,
   'atmosphere-blend':['interpolate',['linear'],['zoom'],0,1,4.5,1,7,0]})}catch(_){}
  const [asia,kr,rd]=await Promise.all([inl('asia'),inl('kr'),inl('roads')]).catch(()=>[null,null,null]);
@@ -1028,45 +1043,48 @@ addEventListener('pointerdown',e=>{if(edgeZoom===1)edgeZoom=0},true);
 const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)').matches;
 // ── 워프 번짐 ── 화면 양옆을 쓸어서 확대·축소할 때만 (두 손가락은 효과 없음)
 // 지도 한가운데는 또렷하고, 바깥으로 갈수록 가운데에서 뻗어 나가는 방향으로 길게 번져요. 핀·단추는 번지지 않아요.
-// 지도가 다 그려진 직후 그 그림을 복사해서 두 번에 나눠 번지게 해요: 반 크기로 촘촘히(8번) → 화면에 성기게(12번) = 96번 겹친 것처럼 매끈해요.
+// 지도가 다 그려진 직후 그 그림을 복사해서 두 번에 나눠 번지게 해요: 반 크기로 촘촘히(8번) → 반 크기로 성기게(12번) = 96번 겹친 것처럼 매끈해요. 화면 크기로는 마지막에 합치기만 해서 가벼워요.
 // 세기는 빠르기를 따라가고, 멈추면 0.4초쯤에 풀려요. 움직이지 않을 때는 아무것도 하지 않아요.
 if(!reduceMotion){
  const VS='attribute vec2 p;varying vec2 u;void main(){u=p*.5+.5;gl_Position=vec4(p,0.,1.);}';
  const HD='precision highp float;varying vec2 u;uniform sampler2D t,o;uniform float k;vec2 m(vec2 a){return 1.-abs(1.-abs(a));}'; // m: 화면 밖은 거울처럼
  const F1=HD+'void main(){vec4 c=vec4(0.);for(int i=0;i<8;i++){float f=((float(i)+.5)/8.-.5)/12.;c+=texture2D(t,m(.5+(u-.5)*(1.+k*f)));}gl_FragColor=c/8.;}';
- const F2=HD+`uniform vec2 R;void main(){
-  float L=length((u-.5)*R)*k,b=smoothstep(1.,7.,L);if(b<=0.)discard; // 가운데는 원래 그림 그대로
-  vec4 c=vec4(0.);float w=0.;
+ const F2=HD+`void main(){vec4 c=vec4(0.);float w=0.;
   for(int i=0;i<12;i++){float f=(float(i)+.5)/12.-.5,g=1.-abs(f)*1.1;c+=texture2D(t,m(.5+(u-.5)*(1.+k*f)))*g;w+=g;}
-  gl_FragColor=mix(texture2D(o,u),c/w,b);}`;
+  gl_FragColor=c/w;}`;
+ const F3=HD+`uniform vec2 R;void main(){
+  float L=length((u-.5)*R)*k,b=smoothstep(1.,7.,L);if(b<=0.)discard; // 가운데는 원래 그림 그대로
+  gl_FragColor=mix(texture2D(o,u),texture2D(t,u),b);}`;
  let G=null,s=0,pz=map.getZoom(),pt=0;
  const mk=gl=>{const sh=(k,c)=>{const x=gl.createShader(k);gl.shaderSource(x,c);gl.compileShader(x);return x};
   const pg=f=>{const P=gl.createProgram();gl.attachShader(P,sh(gl.VERTEX_SHADER,VS));gl.attachShader(P,sh(gl.FRAGMENT_SHADER,f));gl.bindAttribLocation(P,0,'p');gl.linkProgram(P);
    if(!gl.getProgramParameter(P,gl.LINK_STATUS)){console.warn('워프 효과',gl.getProgramInfoLog(P));return null}
    const u={};for(const k of'tokR')u[k]=gl.getUniformLocation(P,k);return{P,u}};
   const tx=()=>{const x=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,x);for(const[k,v]of[['MIN_FILTER','LINEAR'],['MAG_FILTER','LINEAR'],['WRAP_S','CLAMP_TO_EDGE'],['WRAP_T','CLAMP_TO_EDGE']])gl.texParameteri(gl.TEXTURE_2D,gl['TEXTURE_'+k],gl[v]);return x};
-  const a=pg(F1),b=pg(F2);if(!a||!b)return{bad:true};
+  const a=pg(F1),b=pg(F2),c=pg(F3);if(!a||!b||!c)return{bad:true};
   const v=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,v);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
-  return{a,b,v,x:tx(),y:tx(),f:gl.createFramebuffer(),w:0,h:0}};
+  return{a,b,c,v,x:tx(),y:tx(),z:tx(),f:gl.createFramebuffer(),f2:gl.createFramebuffer(),w:0,h:0,n:0}};
  const draw=()=>{const ctx=map.painter&&map.painter.context,gl=ctx&&ctx.gl;if(!gl||gl.isContextLost())return;
   if(G&&G.bad)return;
   if(gl.bindVertexArray)gl.bindVertexArray(null);gl.activeTexture(gl.TEXTURE0);
   for(const k of['UNPACK_FLIP_Y_WEBGL','UNPACK_PREMULTIPLY_ALPHA_WEBGL'])gl.pixelStorei(gl[k],false);
   if(!G)G=mk(gl);if(G.bad){ctx.setDirty();return}
-  const W=gl.drawingBufferWidth,H=gl.drawingBufferHeight,w=W>>1,h=H>>1;
+  const W=gl.drawingBufferWidth,H=gl.drawingBufferHeight,n=lite()?3:2,w=Math.max(1,W/n|0),h=Math.max(1,H/n|0);
   gl.bindFramebuffer(gl.FRAMEBUFFER,null);
-  if(G.w!==W||G.h!==H){G.w=W;G.h=H;
-   gl.bindTexture(gl.TEXTURE_2D,G.y);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+  if(G.w!==W||G.h!==H||G.n!==n){G.w=W;G.h=H;G.n=n;
+   for(const q of[G.y,G.z]){gl.bindTexture(gl.TEXTURE_2D,q);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null)}
    gl.bindTexture(gl.TEXTURE_2D,G.x);gl.copyTexImage2D(gl.TEXTURE_2D,0,gl.RGBA,0,0,W,H,0);
-   gl.bindFramebuffer(gl.FRAMEBUFFER,G.f);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,G.y,0)}
+   gl.bindFramebuffer(gl.FRAMEBUFFER,G.f);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,G.y,0);
+   gl.bindFramebuffer(gl.FRAMEBUFFER,G.f2);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,G.z,0)}
   else{gl.bindTexture(gl.TEXTURE_2D,G.x);gl.copyTexSubImage2D(gl.TEXTURE_2D,0,0,0,0,0,W,H)}
   for(const k of['BLEND','DEPTH_TEST','STENCIL_TEST','CULL_FACE','SCISSOR_TEST'])gl.disable(gl[k]);
   gl.colorMask(true,true,true,true);gl.bindBuffer(gl.ARRAY_BUFFER,G.v);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
   const k=s*.21;
   gl.bindFramebuffer(gl.FRAMEBUFFER,G.f);gl.viewport(0,0,w,h);gl.useProgram(G.a.P);gl.uniform1i(G.a.u.t,0);gl.uniform1f(G.a.u.k,k);gl.drawArrays(gl.TRIANGLES,0,3);
-  gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,W,H);gl.useProgram(G.b.P);
-  gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,G.x);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,G.y);
-  gl.uniform1i(G.b.u.t,0);gl.uniform1i(G.b.u.o,1);gl.uniform1f(G.b.u.k,k);gl.uniform2f(G.b.u.R,W,H);gl.drawArrays(gl.TRIANGLES,0,3);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,G.f2);gl.useProgram(G.b.P);gl.bindTexture(gl.TEXTURE_2D,G.y);gl.uniform1i(G.b.u.t,0);gl.uniform1f(G.b.u.k,k);gl.drawArrays(gl.TRIANGLES,0,3);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,W,H);gl.useProgram(G.c.P);
+  gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,G.x);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,G.z);
+  gl.uniform1i(G.c.u.t,0);gl.uniform1i(G.c.u.o,1);gl.uniform1f(G.c.u.k,k);gl.uniform2f(G.c.u.R,W,H);gl.drawArrays(gl.TRIANGLES,0,3);
   ctx.setDirty()}; // 지도에게 '상태를 건드렸다'고 알려 줘요
  map.on('render',()=>{const n=performance.now(),z=map.getZoom(),dt=n-pt,dz=z-pz;
   if(dt<4){if(s)draw();return} // 같은 순간에 두 번 그려지면 빠르기는 다음에 이어서 재요
@@ -1544,14 +1562,16 @@ addEventListener('message',e=>{if(e.origin!==location.origin)return;const d=e.da
  if(d.type==='muffin:friends')drawFriends(d);
  if(d.type==='muffin:saves'&&Array.isArray(d.ids)){savedPins=new Set(d.ids.map(String));for(const k in pops)pops[k].svPaint&&pops[k].svPaint()}
  if(d.type==='muffin:goto'){const m=frM[d.id];if(m){for(const k in frM)if(k!==d.id&&frM[k].mk.getPopup().isOpen())frM[k].mk.togglePopup();const pp=m.mk.getPopup();if(pp.isOpen())goSpot(m.mk.getLngLat(),m.el.classList.contains('ap')?13.5:15.5,pp);else m.mk.togglePopup()}}
- if(d.type==='muffin:shown'){mapHidden=false;drawHead()}
- if(d.type==='muffin:hidden'){mapHidden=true;for(const k in pops)if(pops[k].pop.isOpen()&&pops[k].p.music)pops[k].pop.remove()}// 다른 탭으로 가면 음악 멈춤
+ if(d.type==='muffin:shown'){mapHidden=false;HTML.classList.remove('mhide');drawHead()}
+ if(d.type==='muffin:hidden'){mapHidden=true;clearTimeout(backT);map.stop();HTML.classList.add('mhide');for(const k in pops)if(pops[k].pop.isOpen()&&pops[k].p.music)pops[k].pop.remove()}// 다른 탭으로 가면 음악 멈춤
 });
 // 핀 모양: mufpin 로고의 i (아래가 뾰족한 초코칩 머핀). 노란 핀 = 로고색 머핀(평소), 빨간 핀 = 딸기 머핀(10일에 한 번)
 const MUF_CUP='M238.1 42L270.1 42C268.6 55 263.1 67 256.3 77Q254.1 79.4 251.9 77C245.1 67 239.6 55 238.1 42Z',MUF_TOP='M240.1 48C230.1 48 228.6 35 237.6 32.5C237.1 24.5 245.1 21.5 248.6 23C251.6 16.5 261.1 16.5 263.6 22.8C270.1 22 273.1 28 271.1 32.8C279.6 35.5 278.1 48 268.1 48Z';
 // 3D로 빚어 빛을 비춘 머핀 그림(icons/pin-*.webp) + 오른쪽 뒤로 눕는 그림자. 상자(viewBox)와 끝점은 예전 그림과 같아요
-const muffinPin=c=>`<svg width="45" height="58.8" viewBox="228 13 52 68" aria-hidden="true"><ellipse cx="264" cy="73.6" rx="13" ry="3.5" transform="rotate(-15 254 77)" fill="url(#pinsh)"/><ellipse cx="254.6" cy="77.2" rx="6" ry="1.9" fill="rgba(40,18,8,.38)"/><image href="icons/pin-${c===COLORS[1]?'r':'y'}.webp" x="228" y="13" width="52" height="68"/></svg>`;
-document.body.insertAdjacentHTML('beforeend','<svg width="0" height="0" style="position:absolute" aria-hidden="true"><radialGradient id="pinsh"><stop offset="0" stop-color="#2a1208" stop-opacity=".42"/><stop offset=".55" stop-color="#2a1208" stop-opacity=".2"/><stop offset="1" stop-color="#2a1208" stop-opacity="0"/></radialGradient></svg>');
+// 그림자까지 한 장에 담은 그림이라 핀이 많아도 가벼워요. 크기는 여기 PIN 과 CSS 의 --pw/--ph 만 같이 고치면 돼요
+const PIN={w:38,h:50,pw:44,ph:66}; // 머핀 핀 · 사진 핀의 너비와 높이
+const muffinPin=c=>`<img class="mf" alt="" decoding="sync" draggable="false" src="icons/mk-${c===COLORS[1]?'r':'y'}.webp">`;
+for(const k of'yr')(new Image).src=`icons/mk-${k}.webp`;
 const pinEl=(c,op,cf,p)=>{const d=document.createElement('div');d.className='pin';if(op)d.style.opacity=op;const mu=p&&p.music?'<i class="mu">♪</i>':'';if(p&&p.th){d.classList.add('ph');d.style.setProperty('--pc',showColor(c));d.innerHTML=`<span class="pf"><img alt="" src="${esc(p.th)}"></span>${mu}`+(cf?__t("<i class=\"cfdot\" aria-label=\"친한 친구\">★</i>"):'');return d}d.innerHTML=mu+`${muffinPin(c)}${cf?__t("<i class=\"cfdot\" aria-label=\"친한 친구\">★</i>"):''}`;return d};
 const coarse=matchMedia('(pointer:coarse)').matches;
 // 휴대폰에서는 위쪽 글쓰기 창과 아래쪽 키보드 사이에 핀이 보이도록 살짝 아래로 맞춤
@@ -1589,11 +1609,11 @@ function showMe(lng,lat){if(oldMk){oldMk.remove();oldMk=null}if(meMarker)glide(m
 let coneMk=null,headTo=null,headNow=0,headRaf=0,headOn=false,mapHidden=false;
 function drawHead(){
  if(headTo==null||!meMarker)return;
- if(!coneMk){const d=document.createElement('div');d.className='mecone';d.innerHTML='<i></i><svg viewBox="0 0 168 168" aria-hidden="true"><path d="M76.1 58.2A27 27 0 0 1 91.9 58.2"/><path d="M71.9 46.9A39 39 0 0 1 96.1 46.9"/><path d="M67.4 35.8A51 51 0 0 1 100.6 35.8"/></svg>';
+ if(!coneMk){const d=document.createElement('div');d.className='mecone';d.innerHTML='<i></i>'+['M76.1 58.2A27 27 0 0 1 91.9 58.2','M71.9 46.9A39 39 0 0 1 96.1 46.9','M67.4 35.8A51 51 0 0 1 100.6 35.8'].map(q=>`<svg viewBox="0 0 168 168" aria-hidden="true"><path d="${q}"/></svg>`).join('');
   headNow=headTo;coneMk=new maplibregl.Marker({element:d,rotationAlignment:'map',pitchAlignment:'map',rotation:headNow}).setLngLat(meMarker.getLngLat()).addTo(map);requestAnimationFrame(()=>d.classList.add('on'))}
  if(!headRaf)headRaf=requestAnimationFrame(headStep);
 }
-function headStep(){headRaf=0;if(!coneMk||mapHidden)return;const d=((headTo-headNow+540)%360)-180;if(Math.abs(d)<.4)return;headNow=(headNow+d*(reduceMotion?1:.18)+360)%360;coneMk.setRotation(headNow);headRaf=requestAnimationFrame(headStep)}
+function headStep(){headRaf=0;if(!coneMk||mapHidden)return;const d=((headTo-headNow+540)%360)-180;if(Math.abs(d)<(lite()?1.5:.4))return;headNow=(headNow+d*(reduceMotion?1:.18)+360)%360;coneMk.setRotation(headNow);headRaf=requestAnimationFrame(headStep)}
 function onHead(e){
  let h=null;
  if(typeof e.webkitCompassHeading==='number'&&e.webkitCompassHeading>=0&&!(e.webkitCompassAccuracy<0))h=e.webkitCompassHeading; // 아이폰
@@ -1601,16 +1621,23 @@ function onHead(e){
   const R=Math.PI/180,a=e.alpha*R,b=e.beta*R,g=e.gamma*R,x=-Math.cos(a)*Math.sin(g)-Math.sin(a)*Math.sin(b)*Math.cos(g),y=-Math.sin(a)*Math.sin(g)+Math.cos(a)*Math.sin(b)*Math.cos(g);
   h=Math.abs(e.beta)<35&&Math.abs(e.gamma)<35?360-e.alpha:(Math.atan2(x,y)/R+360)%360}
  if(h==null||!isFinite(h))return;
- headTo=(h+((screen.orientation&&screen.orientation.angle)||0)+360)%360;drawHead();
+ if(goT){clearTimeout(goT);goT=0}headTo=(h+((screen.orientation&&screen.orientation.angle)||0)+360)%360;drawHead();if(coneMk)coneMk.getElement().classList.add('on');
 }
 const HEAD_EV=['deviceorientationabsolute','deviceorientation'];
 function listenHead(){for(const t of HEAD_EV){removeEventListener(t,onHead);addEventListener(t,onHead)}}
 // 허락이 필요 없는 기기는 바로 듣고, 아이폰은 허락받은 뒤 다시 연결해요
-function askHead(){try{const D=window.DeviceOrientationEvent;if(!D||headOn)return;listenHead();if(typeof D.requestPermission!=='function'){headOn=true;return}
- let no=0;try{no=+localStorage.getItem('head_no')||0}catch(_){}if(Date.now()-no<30*864e5)return; // 허락하지 않은 사람에게는 한 달 동안 다시 안 물어요
- D.requestPermission().then(s=>{if(s==='granted'){headOn=true;listenHead()}else if(s==='denied')try{localStorage.setItem('head_no',Date.now())}catch(_){}}).catch(()=>{})}catch(_){}}
-askHead(); // 아이폰에서 이미 허락했으면 바로 켜지고, 아니면 조용히 넘어가요
-function startWatch(){if(watchId!=null||!GEO)return;try{watchId=GEO.watchPosition(p=>showMe(p.coords.longitude,p.coords.latitude),()=>{},{enableHighAccuracy:true,maximumAge:3000,timeout:20000})}catch(_){}}
+// 아이폰은 이 허용을 '켜 있는 동안'만 기억하고, 앱을 다시 켜면 잊어요. 그때마다 창이 뜨지 않게 저절로 묻는 건 평생 한 번만.
+// 그다음부터는 걸을 때 위치의 움직임으로 방향을 그려요. 나침반으로 보고 싶으면 내 위치 버튼을 꾹 눌러요 (force)
+function askHead(force){try{const D=window.DeviceOrientationEvent;if(!D||headOn)return;listenHead();if(typeof D.requestPermission!=='function'){headOn=true;return}
+ const tap=navigator.userActivation?navigator.userActivation.isActive:true;
+ if(tap&&!force){let asked=null;try{asked=localStorage.getItem('head_ask')||localStorage.getItem('head_no')}catch(_){}if(asked)return;try{localStorage.setItem('head_ask','1')}catch(_){}}
+ D.requestPermission().then(s=>{if(s==='granted'){headOn=true;listenHead()}}).catch(()=>{})}catch(_){}}
+// 걷거나 차를 탈 때: 위치가 움직이는 쪽이 곧 바라보는 쪽. 멈추면 잠시 뒤 사라져요
+let goT=0;
+function headByMove(c){if(headOn&&headTo!=null&&!goT)return;if(!(c.speed>.7)||!isFinite(c.heading)||c.heading==null)return;headTo=c.heading;drawHead();if(coneMk)coneMk.getElement().classList.add('on');
+ clearTimeout(goT);goT=setTimeout(()=>{goT=0;if(coneMk&&!headOn)coneMk.getElement().classList.remove('on')},9000)}
+{const D=window.DeviceOrientationEvent;if(D&&typeof D.requestPermission!=='function')askHead()}
+function startWatch(){if(watchId!=null||!GEO)return;try{watchId=GEO.watchPosition(p=>{showMe(p.coords.longitude,p.coords.latitude);headByMove(p.coords)},()=>{},{enableHighAccuracy:true,maximumAge:3000,timeout:20000})}catch(_){}}
 try{(GEO.state?GEO.state():navigator.permissions.query({name:'geolocation'}).then(r=>r.state)).then(s=>{if(s==='granted')startWatch()}).catch(()=>{})}catch(_){}
 // 말랑한 버튼: app.js 의 pressFeel 과 같은 코드
 function pressFeel(own, root = document) {
@@ -1706,8 +1733,10 @@ $('write').onclick=()=>{
 };
 
 // 내 위치로 이동: 이미 위치를 받고 있으면 바로 그곳으로, 아니면 위치를 한 번 요청한 뒤 이동하고 계속 따라감
+let lHold=0;$('lbtn').addEventListener('pointerdown',()=>{lHold=performance.now()});
+$('lbtn').addEventListener('contextmenu',e=>e.preventDefault());
 $('lbtn').onclick=()=>{
- const b=$('lbtn');
+ const b=$('lbtn'),held=lHold&&performance.now()-lHold>450;lHold=0;if(held)askHead(true); // 꾹 누르면 나침반
  const goMe=(lng,lat)=>map.flyTo({center:[lng,lat],zoom:Math.max(map.getZoom(),13),speed:1.3,curve:1.4,essential:true});
  // 내 위치를 이미 보고 있을 때 한 번 더 누르면 바라보는 방향 (허용 창이 위치와 겹쳐 두 번 뜨지 않게)
  if(meMarker){const p=meMarker.getLngLat(),c=map.project(p),w=map.getContainer();if(Math.hypot(c.x-w.clientWidth/2,c.y-w.clientHeight/2)<40)askHead();goMe(p.lng,p.lat);return}
@@ -1737,12 +1766,23 @@ function focusPin(q){
   if(Date.now()-t0>9000){hint(__t("핀을 찾지 못했어요. 지워졌을 수 있어요."));setTimeout(()=>hint(''),3500);return}setTimeout(wait,200)};
  setTimeout(wait,350);
 }
+// 보던 곳에서 내 위치까지 지도 위를 미끄러져 가요. 가까우면 그대로 밀고, 멀면 살짝 떠올랐다가 내려앉아요
+let backT=0;
+function glideMe(lng,lat){
+ const z0=map.getZoom(),z=Math.max(z0,13),c=map.project([lng,lat]),W=map.transform.width,H=map.transform.height,far=Math.hypot(c.x-W/2,c.y-H/2)/Math.max(300,Math.min(W,H));
+ if(reduceMotion||!isFinite(far)){map.jumpTo({center:[lng,lat],zoom:z});return}
+ if(far<.01&&z===z0)return;
+ const ease=t=>t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;
+ if(far<1.6&&z-z0<.5)map.easeTo({center:[lng,lat],zoom:z,duration:620+330*far,easing:ease,essential:true});
+ else map.flyTo({center:[lng,lat],zoom:z,curve:1.35,duration:Math.min(2600,1100+230*Math.log2(1+far)+90*(z-z0)),easing:ease,essential:true});
+}
 function focusMeFirst(){
+ clearTimeout(backT);
  if(Date.now()<pinHold||document.body.classList.contains('rton'))return;
  movedByHand=false;
  const goNow=(lng,lat,anim)=>{if(movedByHand)return;window.__mfFocused=true;const o={center:[lng,lat],zoom:Math.max(map.getZoom(),13)};
   try{anim?map.flyTo({...o,speed:1.4,curve:1.4,essential:true}):map.jumpTo(o)}catch(_){}};
- if(meMarker){const p=meMarker.getLngLat();goNow(p.lng,p.lat,false);return}
+ if(meMarker){const p=meMarker.getLngLat();if(window.__mfFocused)backT=setTimeout(()=>{if(!movedByHand&&!mapHidden){const q=meMarker.getLngLat();glideMe(q.lng,q.lat)}},160);else goNow(p.lng,p.lat,false);return}
  if(!GEO)return;
  const b=$('lbtn');b.classList.add('busy');
  try{GEO.getCurrentPosition(p=>{b.classList.remove('busy');const{latitude:a,longitude:o}=p.coords;showMe(o,a);startWatch();goNow(o,a,true)},
@@ -1958,7 +1998,7 @@ function drawComments(p){
 // 지도를 축소해서 핀끼리 겹치면 하나만 남기고 '+3'처럼 숨은 개수를 붙임. 누르면 핀이 떨어져 보일 만큼 확대되고,
 // 같은 자리라 끝까지 확대해도 안 떨어지면 목록을 보여 줌. 열려 있는 핀은 묶지 않음
 let clus={},cluZ=null,cluB=0,cluP=0,cluT=0,cluPop=null;
-const pinSize=p=>p.th?[48,66]:[36,46];
+const pinSize=p=>p.th?[PIN.pw,PIN.ph]:[PIN.w,PIN.h];
 const overlap=(a,b)=>Math.abs(a.x-b.x)<(a.w+b.w)*.48&&Math.abs(a.y-b.y)<(a.h+b.h)*.42;
 function pinPx(p,z,rad){// 확대 z일 때의 화면 거리 (지도를 옮겨도 묶음이 바뀌지 않게 화면 위치 대신 지도 좌표로 계산)
  const s=512*2**z,mc=maplibregl.MercatorCoordinate.fromLngLat([p.lng,p.lat]),x=mc.x*s,y=mc.y*s,c=Math.cos(rad),n=Math.sin(rad),q=Math.cos(map.getPitch()*Math.PI/180),[w,h]=pinSize(p);
@@ -1977,9 +2017,9 @@ function cluster(){
  }
  for(const k in markers){
   const el=markers[k].getElement(),c=clus[k],n=c?c.in.length:0;el.classList.toggle('chide',!c);el.classList.toggle('clu',n>0);
-  let b=el.querySelector('.cn');if(!n){if(b)b.remove();el.setAttribute('aria-label',__tt("핀 {0}개", 1));continue}
+  let b=el.querySelector('.cn');if(!n){if(b)b.remove();if(el._n!==1){el._n=1;el.setAttribute('aria-label',__tt("핀 {0}개", 1))}continue}
   if(!b){b=document.createElement('i');b.className='cn';el.append(b)}
-  const t='+'+(n>99?99:n);if(b.textContent!==t)b.textContent=t;el.setAttribute('aria-label',__tt("핀 {0}개", n+1));
+  const t='+'+(n>99?99:n);if(b.textContent!==t)b.textContent=t;if(el._n!==n+1){el._n=n+1;el.setAttribute('aria-label',__tt("핀 {0}개", n+1))}
  }
  gooDiff(was,Math.abs((wasZ??cluZ)-cluZ)>1.6);
 }
@@ -1989,15 +2029,15 @@ let gooZ=null,gooRaf=0;const goo=new Map(),GOO_MAX=24,gooSvg=(()=>{const s=docum
  for(const c of['y','r']){const e=document.createElementNS('http://www.w3.org/2000/svg','path');e.setAttribute('class',c);s.append(e)}map.getCanvasContainer().insertBefore(s,map.getCanvas().nextSibling);return s})();
 const gooP=Object.fromEntries([...gooSvg.children].map(e=>[e.getAttribute('class'),e]));
 function gooLead(){const o={};for(const k in clus){o[k]=k;for(const x of clus[k].in||[])o[x.k]=k}return o}
-const gooAt=k=>{const mk=markers[k];if(!mk)return null;const q=map.project(mk.getLngLat()),ph=mk.getElement().classList.contains('ph');return{x:q.x,y:q.y,cy:q.y-(ph?41:27),r:ph?31:24}};
+const gooAt=k=>{const mk=markers[k];if(!mk)return null;const q=map.project(mk.getLngLat()),ph=mk.getElement().classList.contains('ph');return{x:q.x,y:q.y,cy:q.y-(ph?PIN.ph-PIN.pw/2:PIN.h*.63),r:ph?PIN.pw/2+7:PIN.w/2+4}}; // 원의 가운데 = 머핀 윗부분(사진 핀은 사진)의 가운데
 function gooDiff(was,far){
  const now=gooLead();
  if(reduceMotion||far||document.hidden){for(const k of[...goo.keys()])gooEnd(k);return}
- const W=$('map').clientWidth,H=$('map').clientHeight,seen=a=>a&&a.x>-50&&a.x<W+50&&a.y>-20&&a.y<H+80;
+ const W=map.transform.width,H=map.transform.height,seen=a=>a&&a.x>-50&&a.x<W+50&&a.y>-20&&a.y<H+80;
  for(const k in now){
   const a=was[k],b=now[k];if(a===undefined||(a===k)===(b===k))continue; // 새로 생긴 핀, 상태가 그대로인 핀
   const merge=b!==k,L=merge?b:a;if(!markers[L]||!merge&&now[L]===k)continue; // 대표가 서로 바뀐 것뿐이면 그대로
-  const g=goo.get(k);if(!g&&(goo.size>=GOO_MAX||!seen(gooAt(k))&&!seen(gooAt(L))))continue;
+  const g=goo.get(k);if(!g&&(goo.size>=(lite()?6:GOO_MAX)||!seen(gooAt(k))&&!seen(gooAt(L))))continue;
   goo.set(k,{L,merge,t0:performance.now(),q0:g?g.q:merge?0:1,q:g?g.q:merge?0:1,hit:false});markers[k].getElement().classList.add('goo');
  }
  if(goo.size){gooFrame();}
@@ -2033,6 +2073,7 @@ function gooFrame(){
  if(goo.size)gooRaf=requestAnimationFrame(gooFrame);
 }
 function cluSoon(force){if(!force&&cluZ!=null&&Math.abs(map.getZoom()-cluZ)<.12&&Math.abs(map.getBearing()-cluB)<6&&Math.abs(map.getPitch()-cluP)<6)return;if(!cluT)cluT=requestAnimationFrame(()=>{cluT=0;cluster()})}
+map.on('move',()=>{if(goo.size)gooFrame()}); // 지도가 움직이면 핀과 같은 순간에 원도 옮겨요 (한 장면 늦게 따라오지 않게)
 map.on('zoom',()=>cluSoon());map.on('rotate',()=>cluSoon());map.on('pitch',()=>cluSoon());map.on('moveend',()=>cluSoon(cluZ!==map.getZoom()));
 function cluTap(k){// 묶음을 눌렀으면 true
  const c=clus[k];if(!c||!c.in.length)return false;
@@ -2072,7 +2113,7 @@ async function render(){
   if(!markers[k]){
    const box=document.createElement('div');box.className='pop';
    const main=document.createElement('div'),cmEl=document.createElement('div');cmEl.className='pcm';const med=document.createElement('div');med.className='pmed';box.append(med,main,cmEl);const wide=!!(p.img||p.music);if(wide)box.classList.add('wide');
-   const pop=new maplibregl.Popup({offset:[0,p.th?-67:-46],anchor:'bottom',closeButton:false,maxWidth:wide?'300px':'290px'}).setDOMContent(box);
+   const pop=new maplibregl.Popup({offset:[0,-pinSize(p)[1]],anchor:'bottom',closeButton:false,maxWidth:wide?'300px':'290px'}).setDOMContent(box);
    const o=pops[k]={box,med,main,cmEl,pop,p,cm:null,cmOpen:false};
    // 팝업을 열면 댓글을 실시간으로 듣고, 닫으면 그만 들음
    pop.on('open',()=>{cluSoon(true);if(wide)openMedia(o);goSpot([o.p.lng,o.p.lat],15,pop);if(fbOn&&!o.cm){o.cm=FB.listenComments(o.p,list=>{if(!o.cm)return;o.cm.list=list;FB.askNicks(list.map(c=>c.uid));drawPop(o.p);if(o.cmOpen)drawComments(o.p)})}});
