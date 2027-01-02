@@ -3527,3 +3527,4 @@ html[data-ui="dot"] :is(.sp-say, .sh-i img):not(:where(.mroom, .mroom *)) { bord
 #view .search-screen > .header { position: relative; isolation: isolate; } .sp-veil { position: absolute; inset: 0; z-index: -1; pointer-events: none; will-change: opacity; } #view .search-screen { isolation: isolate; }
 /* 검색 화면 위쪽 바는 뒤로 지나가는 것이 없어서 흐림이 보이지 않아요. 계산만 하니 꺼요 */
 .liquid-glass #view .search-screen > .header::before { -webkit-backdrop-filter: none; backdrop-filter: none; }
+.hp-muf { display: grid; place-items: center; } .hp-muf img { width: 32px; height: 42px; object-fit: contain; }

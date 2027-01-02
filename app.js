@@ -456,7 +456,7 @@ function toFrame(r) {
 //  앱 버전 & 새 버전 바로 적용
 //  (sw.js의 캐시 이름 숫자와 같게 맞춰 둠. 설정 화면 맨 아래에 보여요)
 // ---------------------------------------------------------------------
-const APP_VERSION = '18.16';
+const APP_VERSION = '18.17';
 // 아이폰 화면 테스트: 설정 맨 아래 버전을 빠르게 5번 누르면 열려요.
 //  화면 전체에 색을 칠하고 맨 아래에 빨간 띠를 그려서, 어느 방법에서 빨간 띠가 화면 맨 아래까지 보이는지 확인.
 const FS_KEY = 'fsMode3'; // (예전 테스트에서 눌러 둔 방법은 무시)
@@ -1928,16 +1928,21 @@ function setTabs(active) {
 const GEO_KEY = 'geo_ok';
 const geo = navigator.geolocation ? (() => {
   const G = navigator.geolocation;
-  let last = null, lastAt = 0, okNow = false, noNow = false, first = null; // first: 허용 창이 떠 있는 동안의 첫 요청
-  const good = (p) => { last = p; lastAt = Date.now(); okNow = true; noNow = false; if (lsGet(GEO_KEY) !== '1') lsSet(GEO_KEY, '1'); };
+  let last = null, lastAt = 0, okNow = false, noNow = false, first = null, oldAt = 0; // first: 허용 창이 떠 있는 동안의 첫 요청
+  const good = (p) => {
+    if (Date.now() - oldAt > 15000) { oldAt = Date.now(); lsSet('geo_last', JSON.stringify({ lat: +p.coords.latitude.toFixed(5), lng: +p.coords.longitude.toFixed(5) })); } // 이 폰에만 적어 둬요
+    last = p; lastAt = Date.now(); okNow = true; noNow = false; if (lsGet(GEO_KEY) !== '1') lsSet(GEO_KEY, '1'); };
   const bad = (e) => { if (e?.code === 1) { okNow = false; noNow = true; last = null; if (lsGet(GEO_KEY) !== '0') lsSet(GEO_KEY, '0'); } };
   const state = async () => {
     if (okNow) return 'granted';
     try { const s = (await navigator.permissions.query({ name: 'geolocation' })).state; if (s) return s; } catch { /* 못 물어보는 기기 */ }
     return noNow ? 'denied' : 'prompt';
   };
-  const mayAsk = async (o) => { if (!o?.auto || okNow) return true; const s = await state(); return s === 'granted' || (s === 'prompt' && !noNow && lsGet(GEO_KEY) !== '0'); };
-  const no = (fail) => fail?.({ code: 1, message: 'denied' });
+  // auto: 저절로는 '처음 한 번'만 물어요. 아이폰 웹앱은 켤 때마다 허용을 잊는데, 그때마다 창을 띄우지 않고
+  // 지난번 위치를 보여 주다가 직접 버튼을 눌렀을 때만 물어요. 허용을 기억하는 기기(안드로이드 등)는 묻지 않고 바로 켜져요
+  const mayAsk = async (o) => { if (!o?.auto || okNow) return true; const s = await state(); return s === 'granted' || (s === 'prompt' && !noNow && lsGet(GEO_KEY) == null); };
+  const old = () => { try { const q = JSON.parse(lsGet('geo_last') || 'null'); return q && isFinite(q.lat) && isFinite(q.lng) ? q : null; } catch { return null; } };
+  const no = (fail) => fail?.(noNow || lsGet(GEO_KEY) === '0' ? { code: 1, message: 'denied' } : { code: 4, message: 'quiet' });
   async function getCurrentPosition(ok, fail, o = {}) {
     if (last && Date.now() - lastAt <= (o.maximumAge || 0)) { ok(last); return; }
     if (!await mayAsk(o)) { no(fail); return; }
@@ -1950,7 +1955,7 @@ const geo = navigator.geolocation ? (() => {
     G.getCurrentPosition((p) => { good(p); fin(p); ok(p); }, (e) => { bad(e); fin(e); fail?.(e); }, { enableHighAccuracy: !!o.enableHighAccuracy, timeout: o.timeout, maximumAge: o.maximumAge || 0 });
   }
   const watchPosition = (ok, fail, o = {}) => G.watchPosition((p) => { good(p); ok(p); }, (e) => { bad(e); fail?.(e); }, o);
-  return { getCurrentPosition, watchPosition, clearWatch: (id) => G.clearWatch(id), state };
+  return { getCurrentPosition, watchPosition, clearWatch: (id) => G.clearWatch(id), state, old };
 })() : null;
 window.inboxGeo = geo;
 
@@ -6423,7 +6428,7 @@ function pinRow(p, by = '') {
   const th = /^data:image\/jpeg;base64,/.test(p.th || '') ? p.th : '';
   const song = p.music ? [p.music.t, p.music.a].filter(Boolean).join(' · ') : '';
   return h('button', { class: 'hist-pin', type: 'button', onclick: () => { mapPin = { id: p.id, by: p.uid || me.uid, lat: +p.lat, lng: +p.lng }; go('#/map'); } },
-    th ? h('img', { class: 'hp-img', src: th, alt: '' }) : h('span', { class: 'hp-img', style: `color:${p.color === '#ffb400' ? '#e8392f' : '#f5a93f'}`, html: HP_PIN }),
+    th ? h('img', { class: 'hp-img', src: th, alt: '' }) : h('span', { class: 'hp-img hp-muf' }, h('img', { src: `icons/pin-${p.color === '#ffb400' ? 'r' : 'y'}.webp`, alt: '' })),
     h('span', { class: 'hp-main' },
       h('b', {}, p.text || (song ? `♪ ${song}` : t("사진"))),
       p.text && song ? h('span', { class: 'hp-song' }, `♪ ${song}`) : null,
@@ -10328,7 +10333,6 @@ function viewSettings() {
 let histTab = 'stories';
 // 머핀 핀 (지도의 핀과 같은 모양): 평소 핀 = 노란 머핀, 10일에 한 번 핀 = 빨간 머핀. 저장된 색 값은 예전과 반대예요
 const fmtDay = (t) => new Date(ms(t)).toLocaleDateString(LOCALE, { year: 'numeric', month: 'long', day: 'numeric' });
-const HP_PIN = '<svg viewBox="226 12 56 69" aria-hidden="true"><path d="M238.1 42L270.1 42C268.6 55 263.1 67 256.3 77Q254.1 79.4 251.9 77C245.1 67 239.6 55 238.1 42Z" fill="#ffe6b8" stroke="#3b1c12" stroke-width="3.6" stroke-linejoin="round"/><path d="M246.6 52L249.3 61M254.1 52V65M261.6 52L258.9 61" stroke="#3b1c12" stroke-width="2.2" stroke-linecap="round" fill="none"/><path d="M240.1 48C230.1 48 228.6 35 237.6 32.5C237.1 24.5 245.1 21.5 248.6 23C251.6 16.5 261.1 16.5 263.6 22.8C270.1 22 273.1 28 271.1 32.8C279.6 35.5 278.1 48 268.1 48Z" fill="currentColor" stroke="#3b1c12" stroke-width="3.6" stroke-linejoin="round"/><g fill="#3b1c12"><ellipse cx="256.500" cy="30" rx="3" ry="2.300"/><ellipse cx="246.500" cy="36" rx="3" ry="2.300"/><ellipse cx="266.500" cy="35.500" rx="3" ry="2.300"/><ellipse cx="256.500" cy="41" rx="3" ry="2.300"/></g></svg>';
 function viewMyHistory() {
   setTabs(null);
   const seg = h('div', { class: 'mini-seg hist-seg' });
@@ -13932,6 +13936,7 @@ async function logoutCurrent() {
   navStack.length = 0;
   obList().forEach((e) => obDrop(e.id)); await obChain;
   removeAccount(ACTIVE_APP);
+  lsDel('geo_last'); // 마지막 위치도 이 폰에서 지우기
   await signOut(auth).catch(() => {});
   const rest = loadAccounts();
   if (rest.length) switchAccount(rest[0].app, { force: true });
